@@ -1241,8 +1241,7 @@ class MainActivity : Activity() {
         val tabs = listOf(
             "ambiance" to "Ambiance",
             "persos" to "Persos",
-            "effets" to "Effets",
-            "app" to "App"
+            "effets" to "Effets"
         )
         fun updateTabChrome() {
             tabs.forEach { (tid, label) ->
@@ -1304,9 +1303,9 @@ class MainActivity : Activity() {
             override fun afterTextChanged(s: Editable?) {}
         })
 
-        // ================= APP =================
-        val cWall = card(col, "wallpaper", "app", "🎁 Fond d'écran", "activer fond ecran wallpaper apk", true)
-        button(cWall, "Activer le fond d'écran de neige", cRed) {
+        // ================= AMBIANCE =================
+        val cDecor = card(col, "decor", "ambiance", "🖼️ Décor et ciel", "activer fond ecran wallpaper apk scene foret chalet village lac sapin aurores marche photo heure", true)
+        button(cDecor, "Activer le fond d'écran de neige", cRed) {
             val i = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
             i.putExtra(
                 WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
@@ -1314,10 +1313,6 @@ class MainActivity : Activity() {
             )
             startActivity(i)
         }
-        note(cWall, "Tout est 100 % natif Kotlin (Android 8+). Touche les lutins pour les faire sauter ou les attraper, et tapote le Yéti (3 fois vite = glissade sur les fesses !).")
-
-        // ================= AMBIANCE =================
-        val cDecor = card(col, "decor", "ambiance", "🖼️ Décor et ciel", "scene foret chalet village lac sapin aurores marche photo heure", true)
         note(cDecor, "Choisis un décor de Noël : le ciel suit l'heure réelle (nuit, aube, matin, midi, après-midi, coucher de soleil).")
         choiceGrid(
             cDecor, "scene",
