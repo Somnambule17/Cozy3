@@ -1753,7 +1753,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             >
               <SettingImage src="/assets/plow.png" alt="Le chasse-neige" />
               <ToggleRow
-                label="Passage au toucher en bas écran"
+                label="Passage au toucher en bas de l'écran"
                 checked={settings.tap_plow_on}
                 onChange={(v) => handleUpdate('tap_plow_on', v)}
               />

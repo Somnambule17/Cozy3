@@ -1472,8 +1472,9 @@ class MainActivity : Activity() {
         )
 
         // Chasse-neige
-        val cPlow = card(col, "plow", "effets", "🚜 Le chasse-neige", "chasse neige lame vitesse tour ecran", false, "tap_plow_on", true)
+        val cPlow = card(col, "plow", "effets", "🚜 Le chasse-neige", "chasse neige lame vitesse tour ecran toucher bas", false)
         settingImage(cPlow, R.drawable.plow)
+        toggle(cPlow, "Passage au toucher en bas de l'écran", "tap_plow_on", true)
         slider(cPlow, "Fréquence de passage", "plowfreq", 2, 4) {
             when (it) {
                 0 -> "jamais"
