@@ -398,4 +398,54 @@ export class CozyAudio {
       src.stop(t0 + 0.72);
     });
   }
+
+  public playSantaHoHoHo() {
+    this.withRunningCtx(false, (ctx, dest) => {
+      const t0 = ctx.currentTime + 0.01;
+      // Warm jovial "Ho! Ho! Ho!" baritone rhythm + sleigh jingles
+      const laughs = [
+        { dt: 0, f: 165, to: 142 },
+        { dt: 0.24, f: 152, to: 130 },
+        { dt: 0.48, f: 138, to: 112 },
+      ];
+      for (const l of laughs) {
+        this.tone(ctx, dest, t0, l.dt, l.f, 'triangle', 0.16, 0.2, l.to);
+        this.tone(ctx, dest, t0, l.dt + 0.01, l.f * 2, 'sine', 0.055, 0.14, l.to * 2);
+      }
+      for (let k = 0; k < 4; k++) {
+        this.tone(ctx, dest, t0, 0.06 + k * 0.16, 2860 + (k % 2) * 420, 'sine', 0.045, 0.18);
+      }
+    });
+  }
+
+  public playReindeerTurbo() {
+    this.withRunningCtx(false, (ctx, dest) => {
+      const t0 = ctx.currentTime + 0.01;
+      // Sparkly sleigh bell burst + brisk wind turbo whoosh
+      for (let k = 0; k < 6; k++) {
+        const dt = k * 0.065;
+        const f = 2600 + k * 210;
+        this.tone(ctx, dest, t0, dt, f, 'sine', 0.06, 0.2);
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = this.getNoiseBuffer(ctx);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.setValueAtTime(1.6, t0);
+      bp.frequency.setValueAtTime(520, t0);
+      bp.frequency.exponentialRampToValueAtTime(1850, t0 + 0.28);
+      bp.frequency.exponentialRampToValueAtTime(420, t0 + 0.65);
+
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.001, t0);
+      nGain.gain.exponentialRampToValueAtTime(0.14, t0 + 0.08);
+      nGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.68);
+
+      src.connect(bp);
+      bp.connect(nGain);
+      nGain.connect(dest);
+      src.start(t0);
+      src.stop(t0 + 0.7);
+    });
+  }
 }

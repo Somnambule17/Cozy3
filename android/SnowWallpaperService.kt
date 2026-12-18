@@ -18,6 +18,7 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.Typeface
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -108,6 +109,9 @@ class Gift(var x: Float, var y: Float, var size: Float, var body: Int, var ribbo
     var landed: Boolean = false
     var bounced: Boolean = false
     var pushed: Boolean = false
+    var parachute: Boolean = false
+    var golden: Boolean = false
+    var swayPhase: Float = 0f
 }
 
 class ElfActor(
@@ -593,6 +597,51 @@ private class CozySoundPlayer {
             playMix(sr, mix, (durSec * 1000).toLong())
         }
     }
+
+    fun playSantaHoHoHo() {
+        if (!enabled || !visible || released) return
+        exec.execute {
+            if (!enabled || !visible || released) return@execute
+            val sr = 22050
+            val durSec = 0.85f
+            val mix = FloatArray((sr * durSec).toInt())
+            val dts = floatArrayOf(0f, 0.24f, 0.48f)
+            val froms = floatArrayOf(165f, 152f, 138f)
+            val tos = floatArrayOf(142f, 130f, 112f)
+            for (i in dts.indices) {
+                addTone(mix, sr, dts[i], froms[i], 0.26f, 0.20f, true, tos[i])
+                addTone(mix, sr, dts[i] + 0.01f, froms[i] * 2f, 0.10f, 0.14f, false, tos[i] * 2f)
+            }
+            for (k in 0 until 4) {
+                addTone(mix, sr, 0.06f + k * 0.16f, 2860f + (k % 2) * 420f, 0.07f, 0.18f, false)
+            }
+            playMix(sr, mix, (durSec * 1000).toLong())
+        }
+    }
+
+    fun playReindeerTurbo() {
+        if (!enabled || !visible || released) return
+        exec.execute {
+            if (!enabled || !visible || released) return@execute
+            val sr = 22050
+            val durSec = 0.72f
+            val mix = FloatArray((sr * durSec).toInt())
+            for (k in 0 until 6) {
+                addTone(mix, sr, k * 0.065f, 2600f + k * 210f, 0.09f, 0.20f, false)
+            }
+            var bp0 = 0f
+            var prev = 0f
+            for (i in mix.indices) {
+                val tLoc = i.toFloat() / sr
+                val env = if (tLoc < 0.08f) tLoc / 0.08f else exp(-3.8f * (tLoc - 0.08f))
+                val n = Random.nextFloat() * 2f - 1f
+                bp0 = 0.62f * bp0 + 0.38f * (n - prev)
+                prev = n
+                mix[i] += bp0 * 0.20f * env
+            }
+            playMix(sr, mix, (durSec * 1000).toLong())
+        }
+    }
 }
 
 class SnowWallpaperService : WallpaperService() {
@@ -842,6 +891,17 @@ class SnowWallpaperService : WallpaperService() {
         private var santaSpeed = 180f
         private var santaGiftCount = 4
         private var santaHeightRatio = 0.16f
+        private var santaDepth = 1f
+        private var santaWaveTimer = 0f
+        private var santaBubbleTimer = 0f
+        private var santaBubbleText = ""
+        private var santaBubbleX = 0f
+        private var santaBubbleY = 0f
+        private var reindeerTurboTimer = 0f
+        private var santaSnowmanWaveCd = 0f
+        private var santaPassHasGolden = false
+        private var santaGoldenDropped = false
+        private var santaGoldenDropIdx = -1
         private val santaArrivalFrames: List<Bitmap> by lazy {
             listOf(R.drawable.arrival_1).mapNotNull {
                 try { BitmapFactory.decodeResource(this@SnowWallpaperService.resources, it) } catch (e: Throwable) { null }
@@ -2189,20 +2249,57 @@ class SnowWallpaperService : WallpaperService() {
                     return
                 }
             }
-            // Appuyer sur un cadeau au sol lance un feu d'artifice complet
+            // Appuyer sur un cadeau au sol ou en parachute lance un feu d'artifice complet
             for (i in gifts.indices.reversed()) {
                 val g = gifts[i]
-                if (!g.landed) continue
+                if (!g.landed && !g.parachute) continue
                 val cx = g.x
                 val cy = g.y - g.size * 0.5f
-                val hitR = max(24f * d, g.size * 1.4f)
+                val hitR = max(24f * d, g.size * (if (g.parachute) 1.85f else 1.4f))
                 val dx = x - cx
                 val dy = y - cy
                 if (dx * dx + dy * dy <= hitR * hitR) {
                     gifts.removeAt(i)
                     launchGiftFirework(g)
+                    if (g.golden) {
+                        val gL = Gift(max(24f * d, cx - 34f * d), g.y, g.size, g.body, g.ribbon, g.styleIdx)
+                        val gR = Gift(min(w - 24f * d, cx + 34f * d), g.y, g.size, g.body, g.ribbon, g.styleIdx)
+                        launchGiftFirework(gL)
+                        launchGiftFirework(gR)
+                        emitFunPopups(cx, cy - 10f * d, 10, true)
+                    }
                     burst(cx, cy)
                     return
+                }
+            }
+            // Toucher le Pere Noel ou les rennes (Rudolphe turbo !)
+            if (santaState != 0) {
+                val u = d * santaScale * santaDepth
+                val lx = (x - santaX) * santaDir / max(0.1f, u)
+                val ly = (y - santaFeetY) / max(0.1f, u)
+                if (ly in -68f..22f) {
+                    if (lx in -52f..26f) {
+                        soundPlayer.playSantaHoHoHo()
+                        santaWaveTimer = 1.5f
+                        santaBubbleText = "Ho Ho Ho !"
+                        santaBubbleTimer = 1.8f
+                        santaBubbleX = santaX
+                        santaBubbleY = santaFeetY - 62f * u
+                        emitFunPopups(santaX - santaDir * 6f * u, santaFeetY - 38f * u, 9, true)
+                        dropGift(false)
+                        burst(x, y)
+                        return
+                    } else if (lx > 26f && lx <= 138f) {
+                        soundPlayer.playReindeerTurbo()
+                        reindeerTurboTimer = 1.7f
+                        santaBubbleText = "Turbo !"
+                        santaBubbleTimer = 1.3f
+                        santaBubbleX = santaX + santaDir * 72f * u
+                        santaBubbleY = santaFeetY - 52f * u
+                        emitFunPopups(santaX + santaDir * 88f * u, santaFeetY - 26f * u, 8, true)
+                        burst(x, y)
+                        return
+                    }
                 }
             }
             // Interaction Yéti (avant l'anti-rebond pour capter le triple-tap de glissade !)
@@ -2564,16 +2661,25 @@ class SnowWallpaperService : WallpaperService() {
         private fun startSanta() {
             if (w == 0 || santaState != 0) return
             soundPlayer.playWindSleigh()
-            santaDir = 1f
-            santaX = -135f * d * santaScale
-            santaBaseY = (h * santaHeightRatio).coerceIn(85f * d, (h - 40f * d).coerceAtLeast(85f * d))
+            santaDir = if (Random.nextBoolean()) 1f else -1f
+            santaDepth = 0.72f + Random.nextFloat() * 0.52f
+            val effScale = santaScale * santaDepth
+            santaX = if (santaDir > 0f) -145f * d * effScale else w + 145f * d * effScale
+            val depthYOffset = (1f - santaDepth) * 48f * d
+            santaBaseY = (h * santaHeightRatio - depthYOffset).coerceIn(76f * d, (h - 40f * d).coerceAtLeast(85f * d))
             santaFeetY = santaBaseY
             santaPitch = 0f
             santaState = 1
             santaTimer = 0f
             santaDrops = 0
             santaTotal = santaGiftCount
-            santaNextDrop = 1.15f
+            santaNextDrop = 1.05f
+            santaWaveTimer = 0f
+            reindeerTurboTimer = 0f
+            santaSnowmanWaveCd = 0f
+            santaPassHasGolden = Random.nextFloat() < 0.25f
+            santaGoldenDropped = false
+            santaGoldenDropIdx = if (santaPassHasGolden) Random.nextInt(max(1, santaTotal)) else -1
         }
 
         private fun santaWaveAt(xPos: Float): FloatArray {
@@ -2585,20 +2691,31 @@ class SnowWallpaperService : WallpaperService() {
             return floatArrayOf(y, atan2(dyDx, 1f))
         }
 
-        private fun dropGift() {
+        private fun dropGift(isScheduled: Boolean = true) {
+            val isGolden = isScheduled && santaPassHasGolden && !santaGoldenDropped && santaDrops == santaGoldenDropIdx
+            if (isGolden) santaGoldenDropped = true
+            val effScale = santaScale * santaDepth
             val side = if (santaDrops % 2 == 0) 1f else -1f
-            val sz = (14f + Random.nextFloat() * 9f) * d
+            val sz = if (isGolden) (26f + Random.nextFloat() * 6f) * d else (14f + Random.nextFloat() * 9f) * d
             val k = Random.nextInt(giftStyles.size)
             val st = giftStyles[k]
-            val giftX = santaX - 30f * d * santaScale
-            val g = Gift(giftX, santaFeetY - 6f * d * santaScale, sz, st.body, st.ribbon, k)
-            g.tx = (giftX + side * (24f + Random.nextFloat() * 26f) * d * santaScale)
+            val giftX = santaX - santaDir * 30f * d * effScale
+            val g = Gift(
+                giftX, santaFeetY - 6f * d * effScale, sz,
+                if (isGolden) Color.parseColor("#FFD166") else st.body,
+                if (isGolden) Color.parseColor("#DC2626") else st.ribbon,
+                k
+            )
+            g.tx = (giftX + side * (24f + Random.nextFloat() * 26f) * d * effScale)
                 .coerceIn(sz, max(sz + 1f, w - sz))
-            g.vx = (g.tx - g.x) / 0.45f
-            g.vy = -60f * d
-            g.rot = (Random.nextFloat() - 0.5f) * 0.4f
-            g.vrot = (if (Random.nextBoolean()) -1f else 1f) * (3.2f + Random.nextFloat() * 3.0f)
+            g.vx = if (isGolden) 0f else (g.tx - g.x) / 0.45f
+            g.vy = if (isGolden) 52f * d else -60f * d
+            g.rot = (Random.nextFloat() - 0.5f) * (if (isGolden) 0.14f else 0.4f)
+            g.vrot = if (isGolden) 0f else (if (Random.nextBoolean()) -1f else 1f) * (3.2f + Random.nextFloat() * 3.0f)
             g.landTilt = (Random.nextFloat() - 0.5f) * 0.09f
+            g.parachute = isGolden
+            g.golden = isGolden
+            g.swayPhase = Random.nextFloat() * 6.283f
             if (gifts.size >= 14) gifts.removeAt(0)
             gifts.add(g)
         }
@@ -3764,23 +3881,52 @@ class SnowWallpaperService : WallpaperService() {
                 }
             }
 
-            // Pere Noel en vagues fluides avec fine poussiere d'etoiles brillante
+            // Pere Noel en vagues fluides + turbo + coucou personnages + cadeaux dores en parachute
+            if (santaBubbleTimer > 0f) {
+                santaBubbleTimer = max(0f, santaBubbleTimer - dt)
+                if (santaBubbleTimer <= 0f) santaBubbleText = ""
+            }
+            if (santaWaveTimer > 0f) santaWaveTimer = max(0f, santaWaveTimer - dt)
+            if (reindeerTurboTimer > 0f) reindeerTurboTimer = max(0f, reindeerTurboTimer - dt)
+            if (santaSnowmanWaveCd > 0f) santaSnowmanWaveCd = max(0f, santaSnowmanWaveCd - dt)
+
             if (santaState == 0) {
                 if (santaOn && santaInterval > 0f && t - lastSantaEnd > santaInterval) startSanta()
             } else {
                 santaTimer += dt
-                santaX += santaDir * santaSpeed * dt
+                val depthSpd = 0.78f + 0.36f * santaDepth
+                val turboMul = if (reindeerTurboTimer > 0f) 1f + 0.85f * min(1f, reindeerTurboTimer / 0.8f) else 1f
+                val effScale = santaScale * santaDepth
+                santaX += santaDir * santaSpeed * depthSpd * turboMul * dt
                 val wave = santaWaveAt(santaX)
-                santaFeetY = wave[0]
-                santaPitch = wave[1]
-                val uS = d * santaScale
+                val turboHop = if (reindeerTurboTimer > 0f) sin(min(1f, reindeerTurboTimer / 1.7f) * PI.toFloat()) * 14f * d else 0f
+                santaFeetY = wave[0] - turboHop
+                santaPitch = wave[1] + (if (reindeerTurboTimer > 0f) -0.08f * santaDir else 0f)
+
+                if (snowmanOn && !collapsed && !standingUp && !draggingSnowman && snowmanJumpY < 1f &&
+                    santaSnowmanWaveCd <= 0f && abs(santaX - snowmanX) < 105f * d
+                ) {
+                    snowmanJumpVy = 175f * d
+                    wobbleV = (if (Random.nextBoolean()) 1f else -1f) * 105f
+                    emitFunPopups(snowmanX, snowmanY - 76f * d * snowmanSize, 3, true)
+                    santaSnowmanWaveCd = 2.8f
+                }
+                for (e in elves) {
+                    if (!e.dragging && e.jumpY < 1f && abs(santaX - e.x) < 92f * d && Random.nextFloat() < dt * 2.8f) {
+                        e.jumpVy = 148f * d
+                        val egy = h - 4f * d - pileAt(e.x)
+                        emitFunPopups(e.x, egy - 42f * d * e.size, 2, true)
+                    }
+                }
+
+                val uS = d * effScale
                 val rot = santaPitch * santaDir * 0.85f
                 val cosR = cos(rot)
                 val sinR = sin(rot)
-                santaDustAcc += 195f * dt
+                santaDustAcc += (if (reindeerTurboTimer > 0f) 320f else 195f) * dt
                 while (santaDustAcc >= 1f) {
                     santaDustAcc -= 1f
-                    if (santaDust.size < 520) {
+                    if (santaDust.size < 560) {
                         val lx = -santaDir * (26f + Random.nextFloat() * 24f) * uS
                         val ly = -(1f + Random.nextFloat() * 19f) * uS
                         santaDust.add(
@@ -3789,10 +3935,10 @@ class SnowWallpaperService : WallpaperService() {
                                 santaFeetY + lx * sinR + ly * cosR,
                                 -santaDir * (6f + Random.nextFloat() * 28f) * d + (Random.nextFloat() - 0.5f) * 16f * d,
                                 (-12f + Random.nextFloat() * 34f) * d,
-                                (0.45f + Random.nextFloat() * 1.05f) * d,
+                                (0.45f + Random.nextFloat() * (if (reindeerTurboTimer > 0f) 1.55f else 1.05f)) * d,
                                 1.55f + Random.nextFloat() * 1.65f,
                                 Random.nextFloat() * 6.283f,
-                                Random.nextFloat() < 0.34f,
+                                Random.nextFloat() < (if (reindeerTurboTimer > 0f) 0.65f else 0.34f),
                                 Random.nextInt(3)
                             )
                         )
@@ -3803,7 +3949,9 @@ class SnowWallpaperService : WallpaperService() {
                     santaDrops++
                     santaNextDrop += 0.72f + Random.nextFloat() * 0.42f
                 }
-                if (santaX > w + 150f * d * santaScale) {
+                if ((santaDir > 0f && santaX > w + 165f * d * effScale) ||
+                    (santaDir < 0f && santaX < -165f * d * effScale)
+                ) {
                     santaState = 0
                     lastSantaEnd = t
                 }
@@ -3823,17 +3971,32 @@ class SnowWallpaperService : WallpaperService() {
                 if (g.pushed) {
                     // moved by plow
                 } else if (!g.landed) {
-                    g.vy += 1500f * d * dt
-                    g.y += g.vy * dt
-                    g.x += g.vx * dt
-                    g.rot += g.vrot * dt
-                    if ((g.vx > 0f && g.x >= g.tx) || (g.vx < 0f && g.x <= g.tx)) {
-                        g.x = g.tx
-                        g.vx = 0f
+                    if (g.parachute) {
+                        g.vy = 52f * d
+                        g.y += g.vy * dt
+                        val sw = sin(t * 2.2f + g.swayPhase)
+                        g.x = (g.x + sw * 26f * d * dt).coerceIn(g.size, max(g.size + 1f, w - g.size))
+                        g.rot = sw * 0.14f
+                    } else {
+                        g.vy += 1500f * d * dt
+                        g.y += g.vy * dt
+                        g.x += g.vx * dt
+                        g.rot += g.vrot * dt
+                        if ((g.vx > 0f && g.x >= g.tx) || (g.vx < 0f && g.x <= g.tx)) {
+                            g.x = g.tx
+                            g.vx = 0f
+                        }
                     }
                     if (g.y >= ground) {
                         g.y = ground
-                        if (!g.bounced) {
+                        if (g.parachute) {
+                            g.parachute = false
+                            g.landed = true
+                            g.vy = 0f
+                            g.vx = 0f
+                            g.rot = g.landTilt
+                            g.vrot = 0f
+                        } else if (!g.bounced) {
                             g.bounced = true
                             g.vy = -g.vy * 0.35f
                             g.vrot *= 0.4f
@@ -6602,10 +6765,12 @@ class SnowWallpaperService : WallpaperService() {
                 val sz = g.size
                 val dims = giftDimensions(sz, st.shape)
                 val gw = dims[0]; val gh = dims[1]; val gr = dims[2]
-                val bodyHi = lerpColor(st.body, Color.WHITE, 0.22f)
-                val bodySh = lerpColor(st.body, Color.rgb(10, 14, 28), 0.34f)
-                val ribHi = lerpColor(st.ribbon, Color.WHITE, 0.32f)
-                val ribSh = lerpColor(st.ribbon, Color.rgb(10, 12, 24), 0.26f)
+                val bodyCol = if (g.golden) Color.parseColor("#FFD166") else st.body
+                val ribCol = if (g.golden) Color.parseColor("#DC2626") else st.ribbon
+                val bodyHi = lerpColor(bodyCol, Color.WHITE, 0.22f)
+                val bodySh = lerpColor(bodyCol, Color.rgb(10, 14, 28), 0.34f)
+                val ribHi = lerpColor(ribCol, Color.WHITE, 0.32f)
+                val ribSh = lerpColor(ribCol, Color.rgb(10, 12, 24), 0.26f)
 
                 c.save()
                 c.translate(g.x, g.y)
@@ -6640,7 +6805,7 @@ class SnowWallpaperService : WallpaperService() {
                 path.addRoundRect(rect, gr, gr, Path.Direction.CW)
                 c.clipPath(path)
 
-                paint.shader = LinearGradient(-gw * 0.5f, -gh, gw * 0.5f, 0f, intArrayOf(bodyHi, st.body, bodySh), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+                paint.shader = LinearGradient(-gw * 0.5f, -gh, gw * 0.5f, 0f, intArrayOf(bodyHi, bodyCol, bodySh), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
                 c.drawRect(-gw * 0.5f, -gh, gw * 0.5f, 0f, paint)
                 paint.shader = null
 
@@ -6714,6 +6879,45 @@ class SnowWallpaperService : WallpaperService() {
                     c.drawOval(rect, paint)
                 }
 
+                if (g.parachute && !g.landed) {
+                    val pw = sz * 1.15f
+                    val pTopY = -gh - sz * 1.05f
+                    paint.style = Paint.Style.FILL
+                    paint.shader = RadialGradient(
+                        0f, pTopY + sz * 0.2f, max(2f, pw * 1.15f),
+                        intArrayOf(Color.argb(108, 255, 224, 120), Color.argb(0, 255, 224, 120)),
+                        floatArrayOf(0f, 1f), Shader.TileMode.CLAMP
+                    )
+                    c.drawCircle(0f, pTopY + sz * 0.2f, pw * 1.15f, paint)
+                    paint.shader = null
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = max(0.8f, 0.9f * d)
+                    paint.color = Color.argb(215, 255, 245, 210)
+                    for (px in floatArrayOf(-pw * 0.9f, -pw * 0.35f, pw * 0.35f, pw * 0.9f)) {
+                        c.drawLine(px, pTopY + sz * 0.34f, 0f, -gh, paint)
+                    }
+                    path.reset()
+                    path.moveTo(-pw, pTopY + sz * 0.36f)
+                    path.quadTo(0f, pTopY - sz * 0.65f, pw, pTopY + sz * 0.36f)
+                    path.quadTo(pw * 0.5f, pTopY + sz * 0.2f, 0f, pTopY + sz * 0.34f)
+                    path.quadTo(-pw * 0.5f, pTopY + sz * 0.2f, -pw, pTopY + sz * 0.36f)
+                    path.close()
+                    paint.style = Paint.Style.FILL
+                    paint.color = Color.parseColor("#FFFDF5")
+                    c.drawPath(path, paint)
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = max(0.9f, 1.0f * d)
+                    paint.color = Color.parseColor("#F59E0B")
+                    c.drawPath(path, paint)
+                    paint.style = Paint.Style.FILL
+                    paint.color = Color.parseColor("#FFD166")
+                    path.reset()
+                    path.moveTo(-pw * 0.36f, pTopY + sz * 0.28f)
+                    path.quadTo(0f, pTopY - sz * 0.56f, pw * 0.36f, pTopY + sz * 0.28f)
+                    path.close()
+                    c.drawPath(path, paint)
+                }
+
                 c.restore()
             }
         }
@@ -6785,9 +6989,104 @@ class SnowWallpaperService : WallpaperService() {
             paint.alpha = 255
         }
 
+        private fun drawSantaOverlays(c: Canvas, u: Float) {
+            val turboBoost = if (reindeerTurboTimer > 0f) min(1f, reindeerTurboTimer / 0.6f) else 0f
+            val nosePulse = 0.72f + 0.28f * sin(t * (if (turboBoost > 0f) 18f else 6f))
+            val sprite = santaArrivalFrames.firstOrNull()
+            val noseX = if (sprite != null && sprite.height > 0) {
+                santaX + santaDir * (64f * u * sprite.width.toFloat() / sprite.height.toFloat()) * 0.68f
+            } else {
+                santaX + santaDir * 114f * u
+            }
+            val noseY = if (sprite != null && sprite.height > 0) {
+                santaFeetY - 31f * u
+            } else {
+                santaWaveAt(santaX + santaDir * 98f * u)[0] - 25f * u
+            }
+            val glowR = max(2f, (if (turboBoost > 0f) 22f else 9f) * u * nosePulse)
+            paint.style = Paint.Style.FILL
+            paint.shader = RadialGradient(
+                noseX, noseY, glowR,
+                intArrayOf(
+                    Color.argb((if (turboBoost > 0f) 242 else 166), 255, 70, 70),
+                    Color.argb((if (turboBoost > 0f) 140 else 52), 255, 45, 55),
+                    Color.argb(0, 255, 45, 55)
+                ),
+                floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP
+            )
+            c.drawCircle(noseX, noseY, glowR, paint)
+            paint.shader = null
+            paint.color = if (turboBoost > 0f) Color.parseColor("#FFEDED") else Color.parseColor("#FF3B30")
+            c.drawCircle(noseX, noseY, max(1.2f, (if (turboBoost > 0f) 2.6f else 1.7f) * u), paint)
+
+            if (santaWaveTimer > 0f) {
+                val waveDeg = (santaDir * (-0.5f + sin(t * 16f) * 0.45f)) * 57.29578f
+                c.save()
+                c.translate(santaX - santaDir * 4f * u, santaFeetY - 40f * u)
+                c.rotate(waveDeg)
+                paint.style = Paint.Style.STROKE
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeWidth = max(2f, 4.2f * u)
+                paint.color = Color.parseColor("#DC2626")
+                c.drawLine(0f, 0f, 0f, -14f * u, paint)
+                paint.style = Paint.Style.FILL
+                paint.color = Color.WHITE
+                c.drawCircle(0f, -12f * u, 2.7f * u, paint)
+                paint.color = Color.parseColor("#B91C1C")
+                c.drawCircle(0f, -16f * u, 3.2f * u, paint)
+                c.restore()
+            }
+
+            if (santaBubbleTimer > 0f && santaBubbleText.isNotEmpty()) {
+                val alphaI = (min(1f, santaBubbleTimer / 0.45f) * 255f).toInt().coerceIn(0, 255)
+                val isTurbo = santaBubbleText == "Turbo !"
+                val bob = sin(t * 5f) * 1.8f * d
+                val targetX = if (isTurbo) santaX + santaDir * 72f * u else santaX - santaDir * 6f * u
+                val targetY = if (isTurbo) santaFeetY - 58f * u else santaFeetY - 72f * u
+                paint.textSize = 12.5f * d
+                paint.typeface = Typeface.DEFAULT_BOLD
+                paint.textAlign = Paint.Align.CENTER
+                val tw = paint.measureText(santaBubbleText)
+                val bw = tw + 18f * d
+                val bh = 22f * d
+                val bx = targetX.coerceIn(bw * 0.5f + 8f * d, max(bw * 0.5f + 9f * d, w - bw * 0.5f - 8f * d))
+                val by = max(bh * 0.5f + 10f * d, targetY + bob)
+                val tailX = targetX.coerceIn(bx - bw * 0.28f, bx + bw * 0.28f)
+                val tailTipY = by + bh * 0.5f + 5.5f * d
+                rect.set(bx - bw * 0.5f, by - bh * 0.5f, bx + bw * 0.5f, by + bh * 0.5f)
+                paint.style = Paint.Style.FILL
+                paint.color = Color.argb((alphaI * 0.96f).toInt(), 255, 252, 240)
+                c.drawRoundRect(rect, bh * 0.5f, bh * 0.5f, paint)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 1.6f * d
+                paint.color = Color.argb(alphaI, 220, 38, 38)
+                c.drawRoundRect(rect, bh * 0.5f, bh * 0.5f, paint)
+                path.reset()
+                path.moveTo(tailX - 4.2f * d, by + bh * 0.5f - 1.2f * d)
+                path.lineTo(tailX, tailTipY)
+                path.lineTo(tailX + 4.2f * d, by + bh * 0.5f - 1.2f * d)
+                path.close()
+                paint.style = Paint.Style.FILL
+                paint.color = Color.argb((alphaI * 0.96f).toInt(), 255, 252, 240)
+                c.drawPath(path, paint)
+                path.reset()
+                path.moveTo(tailX - 4.2f * d, by + bh * 0.5f - 0.2f * d)
+                path.lineTo(tailX, tailTipY)
+                path.lineTo(tailX + 4.2f * d, by + bh * 0.5f - 0.2f * d)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 1.6f * d
+                paint.color = Color.argb(alphaI, 220, 38, 38)
+                c.drawPath(path, paint)
+                paint.style = Paint.Style.FILL
+                paint.color = Color.argb(alphaI, 185, 28, 28)
+                c.drawText(santaBubbleText, bx, by + 4.2f * d, paint)
+                paint.typeface = Typeface.DEFAULT
+            }
+        }
+
         private fun drawSanta(c: Canvas) {
             if (santaState == 0) return
-            val u = d * santaScale
+            val u = d * santaScale * santaDepth
             val sleighAnchorY = santaFeetY
             paint.colorFilter = null
 
@@ -6817,8 +7116,8 @@ class SnowWallpaperService : WallpaperService() {
             if (sprite != null && sprite.height > 0) {
                 val sh = 64f * u
                 val sw = sh * sprite.width.toFloat() / sprite.height.toFloat()
-                val legSpeed = 7.8f
-                val gallopBob = abs(sin(t * legSpeed)) * 0.95f * u
+                val legSpeed = if (reindeerTurboTimer > 0f) 13.5f else 7.8f
+                val gallopBob = abs(sin(t * legSpeed)) * (if (reindeerTurboTimer > 0f) 1.8f else 0.95f) * u
                 val gallopRockDeg = sin(t * legSpeed) * 1.15f
 
                 c.save()
@@ -6856,6 +7155,7 @@ class SnowWallpaperService : WallpaperService() {
                 }
                 c.restore()
 
+                drawSantaOverlays(c, u)
                 paint.colorFilter = null
                 paint.alpha = 255
                 paint.strokeCap = Paint.Cap.BUTT
@@ -7190,6 +7490,7 @@ class SnowWallpaperService : WallpaperService() {
                 paint.style = Paint.Style.FILL
                 c.restore()
             }
+            drawSantaOverlays(c, u)
             paint.colorFilter = null
             paint.strokeCap = Paint.Cap.BUTT
         }
