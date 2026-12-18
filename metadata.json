@@ -1,0 +1,6 @@
+{
+  "name": "Cozy Neige",
+  "description": "Fond d'écran animé interactif de Noël avec neige, bonhomme de neige, chasse-neige, Père Noël, lutins, yéti et décors hivernaux.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

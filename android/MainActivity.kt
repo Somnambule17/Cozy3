@@ -1,0 +1,1495 @@
+package app.cozy.snow
+
+import android.app.Activity
+import android.app.WallpaperManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.media.ExifInterface
+import android.net.Uri
+import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
+import java.io.File
+import java.io.FileOutputStream
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToLong
+import kotlin.math.sin
+import kotlin.random.Random
+
+class MainActivity : Activity() {
+
+    private val pickCode = 42
+    private val cGold = Color.parseColor("#FFD166")
+    private val cRed = Color.parseColor("#C62828")
+    private val cGreen = Color.parseColor("#2E7D32")
+    private val cText = Color.parseColor("#F3F7F4")
+    private val cSub = Color.parseColor("#B9CFC3")
+    private val plowPalette = intArrayOf(
+        Color.parseColor("#D62F3A"), Color.parseColor("#F2B134"), Color.parseColor("#2E9E5B"),
+        Color.parseColor("#3C8DDE"), Color.parseColor("#F07F26"), Color.parseColor("#8E5BD6")
+    )
+    private val starColorPalette = intArrayOf(
+        Color.parseColor("#FFFFFF"), Color.parseColor("#FFD166"), Color.parseColor("#60D5FF"),
+        Color.parseColor("#FF7EB6"), Color.parseColor("#6EE7B7"), Color.parseColor("#C084FC")
+    )
+    private val starColorNames = arrayOf(
+        "Blanc pur", "Or", "Bleu glacier", "Rose aurore", "Vert aurore", "Violet"
+    )
+    private val dropdownSetters = ArrayList<(Boolean) -> Unit>()
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun shape(color: Int, radiusDp: Int, strokeColor: Int, strokeDp: Int): GradientDrawable {
+        val g = GradientDrawable()
+        g.setColor(color)
+        g.cornerRadius = dp(radiusDp).toFloat()
+        if (strokeDp > 0) g.setStroke(dp(strokeDp), strokeColor)
+        return g
+    }
+
+    private fun lp(topDp: Int, bottomDp: Int): LinearLayout.LayoutParams {
+        val l = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        l.setMargins(0, dp(topDp), 0, dp(bottomDp))
+        return l
+    }
+
+    private fun card(parent: LinearLayout, title: String, defaultOpen: Boolean = false): LinearLayout {
+        val card = LinearLayout(this)
+        card.orientation = LinearLayout.VERTICAL
+        card.background = shape(Color.parseColor("#26FFFFFF"), 20, Color.parseColor("#55FFD166"), 1)
+        card.setPadding(dp(16), dp(12), dp(16), dp(12))
+
+        val header = LinearLayout(this)
+        header.orientation = LinearLayout.HORIZONTAL
+        header.gravity = Gravity.CENTER_VERTICAL
+        header.setPadding(0, dp(2), 0, dp(2))
+
+        val t = TextView(this)
+        t.text = title
+        t.textSize = 17f
+        t.setTextColor(cGold)
+        t.setTypeface(null, Typeface.BOLD)
+
+        val arrow = TextView(this)
+        arrow.textSize = 18f
+        arrow.setTextColor(cGold)
+        arrow.setTypeface(null, Typeface.BOLD)
+        arrow.setPadding(dp(8), 0, dp(2), 0)
+
+        header.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(arrow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        card.addView(header, lp(0, 0))
+
+        val body = LinearLayout(this)
+        body.orientation = LinearLayout.VERTICAL
+        body.setPadding(0, dp(8), 0, dp(4))
+
+        var isOpen = defaultOpen
+        fun applyOpen(open: Boolean) {
+            isOpen = open
+            body.visibility = if (open) View.VISIBLE else View.GONE
+            arrow.text = if (open) "▾" else "▸"
+        }
+        applyOpen(defaultOpen)
+        dropdownSetters.add { open -> applyOpen(open) }
+        header.setOnClickListener { applyOpen(!isOpen) }
+
+        card.addView(body, lp(0, 0))
+        parent.addView(card, lp(0, 12))
+        return body
+    }
+
+    private fun note(card: LinearLayout, text: String) {
+        val t = TextView(this)
+        t.text = text
+        t.textSize = 13f
+        t.setTextColor(cSub)
+        card.addView(t, lp(4, 2))
+    }
+
+    private fun button(card: LinearLayout, text: String, color: Int, onClick: () -> Unit) {
+        val b = Button(this)
+        b.text = text
+        b.isAllCaps = false
+        b.textSize = 16f
+        b.setTextColor(Color.WHITE)
+        b.setTypeface(null, Typeface.BOLD)
+        b.background = shape(color, 26, Color.TRANSPARENT, 0)
+        b.stateListAnimator = null
+        b.setPadding(dp(16), dp(12), dp(16), dp(12))
+        b.setOnClickListener { onClick() }
+        card.addView(b, lp(6, 6))
+    }
+
+    private fun slider(
+        card: LinearLayout, title: String, key: String, def: Int, maxV: Int,
+        onChanged: (() -> Unit)? = null, fmt: (Int) -> String
+    ) {
+        val sp = getSharedPreferences("cozy", MODE_PRIVATE)
+        val label = TextView(this)
+        label.textSize = 15f
+        label.setTextColor(cText)
+        val seek = SeekBar(this)
+        seek.max = maxV
+        seek.progress = sp.getInt(key, def).coerceIn(0, maxV)
+        seek.progressTintList = ColorStateList.valueOf(cGold)
+        seek.thumbTintList = ColorStateList.valueOf(cRed)
+        seek.progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#55FFFFFF"))
+        label.text = title + " : " + fmt(seek.progress)
+        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar?, p: Int, fromUser: Boolean) {
+                label.text = title + " : " + fmt(p)
+                sp.edit().putInt(key, p).apply()
+                if (fromUser) onChanged?.invoke()
+            }
+
+            override fun onStartTrackingTouch(bar: SeekBar?) {}
+
+            override fun onStopTrackingTouch(bar: SeekBar?) {}
+        })
+        card.addView(label, lp(10, 0))
+        card.addView(seek, lp(2, 2))
+    }
+
+    private fun settingImage(card: LinearLayout, resId: Int) {
+        val image = android.widget.ImageView(this)
+        image.setImageResource(resId)
+        image.scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+        image.adjustViewBounds = true
+        val params = LinearLayout.LayoutParams(dp(90), dp(64))
+        params.gravity = android.view.Gravity.CENTER_HORIZONTAL
+        params.topMargin = dp(4)
+        params.bottomMargin = dp(6)
+        card.addView(image, params)
+    }
+    private fun toggle(card: LinearLayout, text: String, key: String, def: Boolean) {
+        val sp = getSharedPreferences("cozy", MODE_PRIVATE)
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        val label = TextView(this)
+        label.text = text
+        label.textSize = 16f
+        label.setTextColor(cText)
+        val sw = Switch(this)
+        sw.text = ""
+        sw.isChecked = sp.getBoolean(key, def)
+        sw.thumbTintList = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(Color.parseColor("#43A047"), Color.parseColor("#C62828"))
+        )
+        sw.trackTintList = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(Color.parseColor("#8843A047"), Color.parseColor("#88C62828"))
+        )
+        sw.setOnCheckedChangeListener { _, on -> sp.edit().putBoolean(key, on).apply() }
+        val outline = android.widget.FrameLayout(this)
+        outline.background = shape(Color.TRANSPARENT, 18, Color.BLACK, 1)
+        outline.setPadding(dp(3), dp(1), dp(3), dp(1))
+        outline.addView(sw, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        row.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(outline, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        card.addView(row, lp(6, 6))
+    }
+
+    private fun choiceGrid(card: LinearLayout, key: String, labels: Array<String>, def: Int, perRow: Int) {
+        val sp = getSharedPreferences("cozy", MODE_PRIVATE)
+        val btns = ArrayList<Button>()
+        fun refresh() {
+            val sel = sp.getInt(key, def)
+            for (i in btns.indices) {
+                val on = i == sel
+                btns[i].background = shape(
+                    if (on) cRed else Color.parseColor("#33FFFFFF"), 18,
+                    if (on) cGold else Color.TRANSPARENT, if (on) 2 else 0
+                )
+            }
+        }
+        var row = LinearLayout(this)
+        for (i in labels.indices) {
+            if (i % perRow == 0) {
+                row = LinearLayout(this)
+                row.orientation = LinearLayout.HORIZONTAL
+                card.addView(row, lp(2, 0))
+            }
+            val b = Button(this)
+            b.text = labels[i]
+            b.isAllCaps = false
+            b.textSize = 13f
+            b.setTextColor(Color.WHITE)
+            b.stateListAnimator = null
+            b.setPadding(dp(4), dp(10), dp(4), dp(10))
+            b.setOnClickListener {
+                sp.edit().putInt(key, i).apply()
+                refresh()
+            }
+            val p = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            p.setMargins(dp(3), dp(3), dp(3), dp(3))
+            row.addView(b, p)
+            btns.add(b)
+        }
+        refresh()
+    }
+
+    private fun previewCarousel(
+        card: LinearLayout,
+        key: String,
+        labels: Array<String>,
+        def: Int,
+        previewSizeDp: Int,
+        renderer: (Canvas, Int, Int, Int) -> Unit
+    ) {
+        val sp = getSharedPreferences("cozy", MODE_PRIVATE)
+        val hsv = HorizontalScrollView(this)
+        hsv.isHorizontalScrollBarEnabled = false
+        val strip = LinearLayout(this)
+        strip.orientation = LinearLayout.HORIZONTAL
+        strip.setPadding(dp(2), dp(4), dp(2), dp(6))
+        hsv.addView(strip)
+
+        val tiles = ArrayList<LinearLayout>()
+        val nameViews = ArrayList<TextView>()
+        val px = dp(previewSizeDp).coerceAtLeast(64)
+
+        fun refresh() {
+            val sel = sp.getInt(key, def).coerceIn(0, labels.lastIndex)
+            for (i in tiles.indices) {
+                val on = i == sel
+                tiles[i].background = shape(
+                    if (on) Color.parseColor("#3EC62828") else Color.parseColor("#24FFFFFF"),
+                    16,
+                    if (on) cGold else Color.parseColor("#38FFFFFF"),
+                    if (on) 2 else 1
+                )
+                nameViews[i].setTextColor(if (on) cGold else cText)
+                nameViews[i].setTypeface(null, if (on) Typeface.BOLD else Typeface.NORMAL)
+            }
+        }
+
+        for (i in labels.indices) {
+            val tile = LinearLayout(this)
+            tile.orientation = LinearLayout.VERTICAL
+            tile.gravity = Gravity.CENTER_HORIZONTAL
+            tile.setPadding(dp(6), dp(6), dp(6), dp(6))
+
+            val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+            val cv = Canvas(bmp)
+            renderer(cv, i, px, px)
+
+            val iv = ImageView(this)
+            iv.setImageBitmap(bmp)
+            iv.scaleType = ImageView.ScaleType.FIT_CENTER
+            tile.addView(iv, LinearLayout.LayoutParams(dp(previewSizeDp), dp(previewSizeDp)))
+
+            val lbl = TextView(this)
+            lbl.text = labels[i]
+            lbl.textSize = 11f
+            lbl.gravity = Gravity.CENTER
+            lbl.maxLines = 2
+            lbl.setPadding(0, dp(4), 0, 0)
+            tile.addView(lbl, LinearLayout.LayoutParams(dp(previewSizeDp + 18), ViewGroup.LayoutParams.WRAP_CONTENT))
+
+            tile.setOnClickListener {
+                sp.edit().putInt(key, i).apply()
+                refresh()
+            }
+            val lpTile = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lpTile.setMargins(dp(4), dp(2), dp(4), dp(2))
+            strip.addView(tile, lpTile)
+            tiles.add(tile)
+            nameViews.add(lbl)
+        }
+        refresh()
+        hsv.post {
+            val sel = sp.getInt(key, def).coerceIn(0, tiles.lastIndex)
+            val target = tiles[sel]
+            val scrollTarget = (target.left - hsv.width / 2 + target.width / 2).coerceAtLeast(0)
+            hsv.smoothScrollTo(scrollTarget, 0)
+        }
+        card.addView(hsv, lp(4, 6))
+    }
+
+    private fun renderBellPreview(c: Canvas, st: Int, w: Int, h: Int) {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val path = Path()
+        val rect = RectF()
+        val d = w / 52f
+        c.save()
+        c.translate(w * 0.5f, h * 0.14f)
+        c.scale(d, d)
+
+        val isCool = st == 2 || st == 5 || st == 10 || st == 12 || st == 13
+        p.style = Paint.Style.STROKE
+        p.strokeCap = Paint.Cap.ROUND
+        p.color = Color.parseColor(if (isCool) "#D5E9FA" else if (st == 1 || st == 3 || st == 7 || st == 14) "#E63946" else "#F7CA5E")
+        p.strokeWidth = 1.6f
+        c.drawLine(0f, -6f, 0f, 3f, p)
+        p.color = Color.parseColor(if (isCool) "#8FA9C0" else "#9C6214")
+        p.strokeWidth = 2.2f
+        c.drawCircle(0f, 5.5f, 3.2f, p)
+        p.color = Color.parseColor(if (isCool) "#F0F7FF" else "#FFE58A")
+        p.strokeWidth = 1.1f
+        c.drawCircle(0f, 5.5f, 3.2f, p)
+
+        c.translate(0f, 4f)
+        if (st in 10..14) {
+            val cy = 18.5f
+            val r = 14.5f
+            p.style = Paint.Style.FILL
+            p.color = Color.parseColor(if (st == 12 || st == 13) "#C8D8E8" else "#E6A024")
+            rect.set(-5f, 3f, 5f, 6.2f)
+            c.drawRoundRect(rect, 1.2f, 1.2f, p)
+            when (st) {
+                10 -> {
+                    p.shader = RadialGradient(-4f, cy - 5f, r, intArrayOf(Color.argb(80, 255, 255, 255), Color.argb(45, 170, 220, 255), Color.argb(105, 95, 165, 225)), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+                    c.drawCircle(0f, cy, r, p); p.shader = null
+                    p.color = Color.argb(200, 24, 96, 58)
+                    path.reset(); path.moveTo(0f, cy - 5f); path.lineTo(-5f, cy + 7f); path.lineTo(5f, cy + 7f); path.close(); c.drawPath(path, p)
+                    p.color = Color.WHITE
+                    c.drawCircle(-4f, cy - 5f, 1.1f, p); c.drawCircle(5f, cy - 3f, 1f, p); c.drawCircle(0f, cy + 2f, 1f, p)
+                    p.style = Paint.Style.STROKE; p.strokeWidth = 1.4f; p.color = Color.argb(215, 220, 244, 255); c.drawCircle(0f, cy, r, p)
+                }
+                11 -> {
+                    p.shader = RadialGradient(-4f, cy - 5f, r, intArrayOf(Color.parseColor("#FF758F"), Color.parseColor("#C81D32"), Color.parseColor("#590814")), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
+                    c.drawCircle(0f, cy, r, p); p.shader = null
+                    p.color = Color.parseColor("#FFE484")
+                    path.reset()
+                    for (k in 0..9) {
+                        val rad = if (k % 2 == 0) 6f else 2.5f
+                        val ang = -PI / 2.0 + k * PI / 5.0
+                        val sx = (cos(ang) * rad).toFloat()
+                        val sy = cy + (sin(ang) * rad).toFloat()
+                        if (k == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
+                    }
+                    path.close(); c.drawPath(path, p)
+                    p.style = Paint.Style.STROKE; p.strokeWidth = 1.1f; p.color = Color.parseColor("#FFD166"); c.drawCircle(0f, cy, r, p)
+                }
+                12 -> {
+                    p.shader = RadialGradient(-4f, cy - 5f, r, intArrayOf(Color.parseColor("#2EC4B6"), Color.parseColor("#0F4C5C"), Color.parseColor("#071E2E")), floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
+                    c.drawCircle(0f, cy, r, p); p.shader = null
+                    p.style = Paint.Style.STROKE; p.strokeWidth = 3.2f; p.color = Color.argb(190, 110, 231, 183)
+                    path.reset(); path.moveTo(-r + 2f, cy + 2f); path.cubicTo(-4f, cy - 6f, 4f, cy + 6f, r - 2f, cy - 3f); c.drawPath(path, p)
+                    p.strokeWidth = 1.1f; p.color = Color.parseColor("#99F6E4"); c.drawCircle(0f, cy, r, p)
+                }
+                13 -> {
+                    p.shader = RadialGradient(-4f, cy - 5f, r, intArrayOf(Color.parseColor("#E0F7FF"), Color.parseColor("#56AEE6"), Color.parseColor("#1A4E7A")), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+                    c.drawCircle(0f, cy, r, p); p.shader = null
+                    p.style = Paint.Style.STROKE; p.strokeWidth = 1.3f; p.color = Color.argb(230, 255, 255, 255)
+                    for (k in 0..2) { val a = (k * PI / 3.0).toFloat(); val dx = cos(a) * 5.2f; val dy = sin(a) * 5.2f; c.drawLine(-dx, cy - dy, dx, cy + dy, p) }
+                    c.drawCircle(0f, cy, r, p)
+                }
+                else -> {
+                    p.shader = RadialGradient(-4f, cy - 5f, r, intArrayOf(Color.WHITE, Color.parseColor("#F4ECE8"), Color.parseColor("#D2C0BA")), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
+                    c.drawCircle(0f, cy, r, p); p.shader = null
+                    c.save(); path.reset(); path.addCircle(0f, cy, r - 0.5f, Path.Direction.CW); c.clipPath(path)
+                    p.color = Color.parseColor("#D62839")
+                    var xo = -20f
+                    while (xo <= 20f) {
+                        path.reset(); path.moveTo(xo, cy - r); path.lineTo(xo + 4f, cy - r); path.lineTo(xo - 10f, cy + r); path.lineTo(xo - 14f, cy + r); path.close(); c.drawPath(path, p); xo += 8.5f
+                    }
+                    c.restore()
+                    p.style = Paint.Style.STROKE; p.strokeWidth = 1.1f; p.color = Color.parseColor("#E6A024"); c.drawCircle(0f, cy, r, p)
+                }
+            }
+            p.style = Paint.Style.STROKE; p.strokeWidth = 1.8f; p.color = Color.argb(200, 255, 255, 255)
+            rect.set(-r + 3f, cy - r + 3f, r - 3f, cy + r - 3f); c.drawArc(rect, 205f, 52f, false, p)
+        } else if (st == 1) {
+            p.style = Paint.Style.FILL
+            p.shader = RadialGradient(-4f, 12f, 13.5f, intArrayOf(Color.parseColor("#FF8A8A"), Color.parseColor("#D62839"), Color.parseColor("#6E0D17")), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
+            c.drawCircle(0f, 16.5f, 13.5f, p); p.shader = null
+            p.style = Paint.Style.STROKE; p.strokeWidth = 1.4f; p.color = Color.parseColor("#FFD166"); c.drawCircle(0f, 16.5f, 13.5f, p)
+            p.color = Color.parseColor("#3B080D"); p.strokeWidth = 2f; c.drawLine(-7f, 20.5f, 7f, 20.5f, p); c.drawLine(0f, 17f, 0f, 25f, p)
+        } else if (st == 9) {
+            p.style = Paint.Style.STROKE; p.strokeWidth = 2.6f; p.color = Color.parseColor("#FFE082")
+            path.reset(); path.moveTo(-11f, 8.5f); path.quadTo(0f, 2f, 11f, 8.5f); c.drawPath(path, p)
+            p.style = Paint.Style.FILL
+            for (side in intArrayOf(-1, 1)) {
+                c.save(); c.translate(side * 10f, 9f)
+                p.shader = LinearGradient(-7f, 0f, 7f, 14f, intArrayOf(Color.parseColor("#9B5D0E"), Color.parseColor("#FFF2AE"), Color.parseColor("#9B5D0E")), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
+                path.reset(); path.moveTo(0f, 0f); path.cubicTo(4f, 0f, 5f, 5f, 8f, 13f); path.quadTo(0f, 15f, -8f, 13f); path.cubicTo(-5f, 5f, -4f, 0f, 0f, 0f); path.close(); c.drawPath(path, p)
+                p.shader = null; c.restore()
+            }
+        } else {
+            val pal = when (st) {
+                2 -> arrayOf("#708090", "#C9D6E3", "#FFFFFF", "#5A6978")
+                3 -> arrayOf("#6B0F1A", "#D62839", "#FF8FA3", "#4A0810")
+                4 -> arrayOf("#0E4D2E", "#218A53", "#8AE0B0", "#09331E")
+                5 -> arrayOf("#1D6FA5", "#68C3F5", "#E8F7FF", "#154E78")
+                6 -> arrayOf("#6D3418", "#C86D3B", "#F5BC90", "#4E220D")
+                7 -> arrayOf("#C62828", "#F2F4F8", "#FFFFFF", "#B71C1C")
+                8 -> arrayOf("#0F172A", "#263868", "#5C77B8", "#090D18")
+                else -> arrayOf("#9B5D0E", "#F7BE40", "#FFF2AE", "#7F4A08")
+            }
+            p.style = Paint.Style.FILL; p.color = Color.parseColor("#E9A72A"); c.drawCircle(0f, 27.5f, 3.2f, p)
+            p.shader = LinearGradient(-16f, 4f, 16f, 26f, intArrayOf(Color.parseColor(pal[0]), Color.parseColor(pal[1]), Color.parseColor(pal[2]), Color.parseColor(pal[3])), floatArrayOf(0f, 0.28f, 0.48f, 1f), Shader.TileMode.CLAMP)
+            path.reset()
+            path.moveTo(0f, 3.2f); path.cubicTo(6.5f, 3.2f, 9.8f, 6.2f, 10.4f, 11.8f); path.cubicTo(11.1f, 17.5f, 13.8f, 21.5f, 16.5f, 24.4f)
+            path.quadTo(0f, 27.6f, -16.5f, 24.4f); path.cubicTo(-13.8f, 21.5f, -11.1f, 17.5f, -10.4f, 11.8f); path.cubicTo(-9.8f, 6.2f, -6.5f, 3.2f, 0f, 3.2f); path.close()
+            c.drawPath(path, p); p.shader = null
+            p.style = Paint.Style.STROKE; p.strokeWidth = 1.1f; p.color = Color.parseColor(if (st == 3 || st == 4 || st == 7 || st == 8) "#FFD166" else "#6E4108"); c.drawPath(path, p)
+        }
+        c.restore()
+    }
+
+    private fun renderSnowmanPreview(c: Canvas, st: Int, w: Int, h: Int) {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val path = Path()
+        val rect = RectF()
+        val sc = h / 82f
+        c.save()
+        c.translate(w * 0.5f, h * 0.90f)
+        c.scale(sc, sc)
+        val br = if (st == 2) 16f else 17.5f
+        val mr = if (st == 2) 11.8f else 12.6f
+        val hr = if (st == 4) 9.4f else 9.0f
+        val by = -15f; val my = by - 24.5f; val hy = my - 17.5f
+
+        p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND; p.strokeWidth = 1.8f; p.color = Color.parseColor("#6B4A2B")
+        c.drawLine(-mr + 1f, my, -mr - 11f, my - 8f, p); c.drawLine(mr - 1f, my, mr + 11f, my - 8f, p)
+        if (st == 1) {
+            p.style = Paint.Style.FILL; p.color = Color.parseColor("#D64550")
+            c.drawCircle(-mr - 11f, my - 8f, 2.8f, p); c.drawCircle(mr + 11f, my - 8f, 2.8f, p)
+        } else if (st == 4) {
+            p.color = Color.parseColor("#9BD8FF"); p.strokeWidth = 1.4f; c.drawLine(mr + 11f, my - 3f, mr + 11f, my - 18f, p)
+            p.style = Paint.Style.FILL; p.color = Color.parseColor("#FFE484"); c.drawCircle(mr + 11f, my - 19.5f, 2.4f, p)
+        }
+
+        p.style = Paint.Style.FILL; p.color = Color.parseColor(if (st == 4) "#EAF4FF" else "#F4F8FF")
+        c.drawCircle(0f, by, br, p); c.drawCircle(0f, my, mr, p); c.drawCircle(0f, hy, hr, p)
+        p.style = Paint.Style.STROKE; p.strokeWidth = 1f; p.color = Color.parseColor(if (st == 4) "#8CBCE8" else "#B9CBE6")
+        c.drawCircle(0f, by, br, p); c.drawCircle(0f, my, mr, p); c.drawCircle(0f, hy, hr, p)
+
+        p.style = Paint.Style.FILL
+        for (dy in floatArrayOf(-4.2f, 0.8f, 5.8f)) {
+            p.color = Color.parseColor(if (st == 2) "#F2B134" else if (st == 4) "#4FA8FF" else if (st == 1) "#D64550" else "#2A2F3A")
+            c.drawCircle(0f, my + dy, 1.35f, p)
+        }
+        p.color = Color.parseColor("#2A2F3A")
+        c.drawCircle(-3.2f, hy - 2f, 1.2f, p); c.drawCircle(3.2f, hy - 2f, 1.2f, p)
+        p.color = Color.parseColor("#F28C28")
+        path.reset(); path.moveTo(0f, hy); path.lineTo(8.5f, hy + 1.5f); path.lineTo(0f, hy + 2.5f); path.close(); c.drawPath(path, p)
+
+        val neckY = hy + hr - 3f
+        p.color = Color.parseColor(when (st) { 1 -> "#2E9E5B"; 2 -> "#C62828"; 3 -> "#2B6CB0"; 4 -> "#1D3557"; else -> "#D64550" })
+        rect.set(-8f, neckY, 8f, neckY + 4.2f); c.drawRoundRect(rect, 1.5f, 1.5f, p)
+        if (st != 2) { rect.set(3f, neckY + 2f, 7f, neckY + 11f); c.drawRoundRect(rect, 1f, 1f, p) }
+
+        val hatY = hy - hr + 2f
+        c.save(); c.translate(0f, hatY)
+        when (st) {
+            0 -> { p.color = Color.parseColor("#1E1E26"); rect.set(-10f, -1.5f, 10f, 1.5f); c.drawRoundRect(rect, 1f, 1f, p); rect.set(-6f, -11f, 6f, -0.5f); c.drawRoundRect(rect, 1f, 1f, p); p.color = Color.parseColor("#D64550"); c.drawRect(-6f, -4f, 6f, -1.5f, p) }
+            1 -> { p.color = Color.parseColor("#D32F2F"); path.reset(); path.moveTo(-8.5f, 0f); path.quadTo(0f, -15f, 8.5f, 0f); path.close(); c.drawPath(path, p); p.color = Color.WHITE; rect.set(-9.2f, -2f, 9.2f, 2f); c.drawRoundRect(rect, 2f, 2f, p); c.drawCircle(2.5f, -12f, 2.8f, p) }
+            2 -> { p.color = Color.parseColor("#3B2A22"); rect.set(-10.5f, -2.2f, 10.5f, 2.2f); c.drawOval(rect, p); rect.set(-7.2f, -8.2f, 7.2f, 6.2f); c.drawArc(rect, 180f, 180f, true, p); p.color = Color.parseColor("#FFD166"); c.drawRect(-7f, -2.8f, 7f, -1f, p) }
+            3 -> { p.color = Color.parseColor("#2B6CB0"); rect.set(-8f, -10.5f, 8f, 0f); c.drawRoundRect(rect, 4f, 4f, p); p.color = Color.parseColor("#DCE8F5"); rect.set(-7.8f, -5.5f, 7.8f, -0.5f); c.drawRoundRect(rect, 2f, 2f, p) }
+            else -> { p.color = Color.parseColor("#FFD166"); path.reset(); path.moveTo(-7.5f, 0f); path.lineTo(-8.5f, -8f); path.lineTo(-3.8f, -3.5f); path.lineTo(0f, -10.5f); path.lineTo(3.8f, -3.5f); path.lineTo(8.5f, -8f); path.lineTo(7.5f, 0f); path.close(); c.drawPath(path, p) }
+        }
+        c.restore()
+        c.restore()
+    }
+
+    private fun renderYetiPreview(c: Canvas, st: Int, w: Int, h: Int) {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val path = Path()
+        val rect = RectF()
+        val furC = Color.parseColor(arrayOf("#DCE8F5", "#7A4B2A", "#6CC4F2", "#EEF4FA", "#2F6E49", "#5A3791", "#4F5B69", "#F3E6C8", "#252B36", "#F49AC1")[st])
+        val shadeC = Color.parseColor(arrayOf("#A9BBD3", "#513019", "#378BBF", "#B6C6D9", "#1B472E", "#371D63", "#2E3640", "#BFA878", "#141820", "#C96694")[st])
+        val lightC = Color.parseColor(arrayOf("#F4F8FF", "#A8734A", "#C7ECFF", "#FFFFFF", "#66A67D", "#9A75D6", "#808E9E", "#FFF9EB", "#465066", "#FFD4E8")[st])
+        val faceC = Color.parseColor(arrayOf("#9CC4E8", "#E5B890", "#E1F6FF", "#F4C2A6", "#B9D9AF", "#C7B0F2", "#D8B094", "#E8D3AD", "#A9B8CC", "#FFE8F3")[st])
+        val mouthC = Color.parseColor(arrayOf("#3E5B7A", "#3A1E10", "#1E4B6B", "#733030", "#193322", "#24133D", "#2E1C1A", "#573B26", "#161B24", "#7D2C52")[st])
+        val sc = h / 102f
+        c.save()
+        c.translate(w * 0.46f, h * 0.90f)
+        c.scale(sc, sc)
+
+        p.style = Paint.Style.FILL
+        p.color = Color.argb(66, 12, 20, 36)
+        rect.set(-20f, -3.5f, 22f, 4.5f)
+        c.drawOval(rect, p)
+
+        if (st == 7) {
+            p.color = Color.parseColor("#B91C1C")
+            path.reset(); path.moveTo(-8f, -54f); path.quadTo(-24f, -30f, -22f, -6f); path.lineTo(-4f, -10f); path.close(); c.drawPath(path, p)
+        }
+        p.color = shadeC
+        rect.set(-12f, -18f, -2f, 0f); c.drawRoundRect(rect, 4f, 4f, p)
+        rect.set(2f, -18f, 12f, 0f); c.drawRoundRect(rect, 4f, 4f, p)
+        p.color = Color.argb(180, 244, 250, 255)
+        rect.set(-11f, -4f, -3f, -1.5f); c.drawRoundRect(rect, 1f, 1f, p)
+        rect.set(3f, -4f, 11f, -1.5f); c.drawRoundRect(rect, 1f, 1f, p)
+
+        // Torse touffu avec dégradé volumétrique
+        p.shader = RadialGradient(2f, -44f, 25f, intArrayOf(lightC, furC, shadeC), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+        path.reset()
+        for (i in 0 until 14) {
+            val a0 = (i / 14f) * (2f * PI.toFloat())
+            val aMid = ((i + 0.5f) / 14f) * (2f * PI.toFloat())
+            val jit = 0.85f + 0.3f * sin(i * 2.7f + 0.8f)
+            val ox = cos(a0) * (17.5f + 3.4f * jit)
+            val oy = -36f + sin(a0) * (22f + 3.0f * jit)
+            val ix = cos(aMid) * 16.3f
+            val iy = -36f + sin(aMid) * 21f
+            if (i == 0) path.moveTo(ox, oy) else path.lineTo(ox, oy)
+            path.lineTo(ix, iy)
+        }
+        path.close()
+        c.drawPath(path, p)
+        p.shader = null
+
+        p.color = lightC
+        rect.set(-7f, -50f, 13f, -20f); c.drawOval(rect, p)
+        if (st == 3) { p.color = Color.parseColor("#1F242D"); c.drawRect(-16f, -29f, 16f, -24.2f, p); p.color = Color.parseColor("#FFD166"); c.drawRect(3f, -30f, 9f, -23.2f, p) }
+
+        // Oreille et contour tête touffue + barbe
+        p.color = shadeC; c.drawCircle(-4.5f, -64.5f, 3.6f, p)
+        p.color = faceC; c.drawCircle(-4.3f, -64.5f, 1.9f, p)
+        p.shader = RadialGradient(4f, -69f, 15.5f, intArrayOf(lightC, furC, shadeC), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
+        path.reset()
+        for (i in 0 until 11) {
+            val a0 = (i / 11f) * (2f * PI.toFloat())
+            val aMid = ((i + 0.5f) / 11f) * (2f * PI.toFloat())
+            val jit = 0.85f + 0.3f * sin(i * 2.7f + 1.9f)
+            val ox = 6f + cos(a0) * (12.2f + 2.4f * jit)
+            val oy = -64f + sin(a0) * (12.2f + 2.2f * jit)
+            val ix = 6f + cos(aMid) * 11f
+            val iy = -64f + sin(aMid) * 11.2f
+            if (i == 0) path.moveTo(ox, oy) else path.lineTo(ox, oy)
+            path.lineTo(ix, iy)
+        }
+        path.close()
+        c.drawPath(path, p)
+        p.shader = null
+        p.color = furC
+        path.reset(); path.moveTo(-2f, -59f); path.lineTo(1f, -51.5f); path.lineTo(5f, -55f); path.lineTo(9f, -51f); path.lineTo(14f, -55.5f); path.lineTo(16f, -59f); path.close(); c.drawPath(path, p)
+
+        p.color = faceC; rect.set(1f, -71f, 17f, -55f); c.drawOval(rect, p)
+        p.color = Color.argb(90, Color.red(shadeC), Color.green(shadeC), Color.blue(shadeC))
+        rect.set(4.5f, -69f, 16.5f, -65f); c.drawOval(rect, p)
+        p.color = Color.argb(180, Color.red(mouthC), Color.green(mouthC), Color.blue(mouthC))
+        c.drawCircle(9.4f, -61.2f, 0.95f, p); c.drawCircle(12.8f, -61.2f, 0.95f, p)
+
+        when (st) {
+            1 -> { p.color = Color.parseColor("#F3E5C8"); c.drawCircle(-2f, -77f, 4f, p); c.drawCircle(14f, -77f, 4f, p) }
+            2 -> { p.color = Color.parseColor("#DDF5FF"); for (bx in floatArrayOf(0f, 6f, 11f)) { path.reset(); path.moveTo(bx - 2.5f, -75f); path.lineTo(bx, -88f); path.lineTo(bx + 2.5f, -75f); path.close(); c.drawPath(path, p) } }
+            3 -> { p.color = Color.parseColor("#D62839"); path.reset(); path.moveTo(-5f, -73f); path.quadTo(4f, -92f, 16f, -73f); path.close(); c.drawPath(path, p); p.color = Color.WHITE; rect.set(-6f, -76f, 17f, -71f); c.drawRoundRect(rect, 2f, 2f, p); c.drawCircle(1f, -86f, 3.2f, p) }
+            4 -> { p.style = Paint.Style.STROKE; p.strokeWidth = 2.2f; p.color = Color.parseColor("#6B4226"); c.drawLine(1f, -74f, -4f, -86f, p); c.drawLine(10f, -74f, 15f, -86f, p); p.style = Paint.Style.FILL }
+            5 -> { p.color = Color.parseColor("#FFD166"); c.drawCircle(-6f, -42f, 1.8f, p); c.drawCircle(9f, -29f, 1.5f, p) }
+            6 -> { p.color = Color.parseColor("#D62839"); rect.set(-5f, -74f, 17f, -69f); c.drawRect(rect, p) }
+            7 -> { p.color = Color.parseColor("#FFD166"); path.reset(); path.moveTo(-2f, -74f); path.lineTo(-4f, -85f); path.lineTo(6f, -88f); path.lineTo(16f, -85f); path.lineTo(14f, -74f); path.close(); c.drawPath(path, p) }
+            8 -> { p.color = Color.parseColor("#D62839"); c.drawRect(-5f, -74f, 17f, -70f, p) }
+            9 -> { p.color = Color.parseColor("#2DD4BF"); rect.set(-2f, -55f, 17f, -50f); c.drawRoundRect(rect, 2f, 2f, p) }
+        }
+        val scleraC = Color.parseColor(if (st == 2) "#B8F3FF" else if (st == 5) "#FFD166" else if (st == 8) "#FF5A5F" else "#FFFFFF")
+        for (ex in floatArrayOf(8f, 14f)) {
+            p.color = scleraC; c.drawCircle(ex, -65f, 2.7f, p)
+            p.color = shadeC; c.drawCircle(ex + 0.8f, -65f, 1.6f, p)
+            p.color = Color.parseColor("#141820"); c.drawCircle(ex + 1.0f, -65f, 0.95f, p)
+            p.color = Color.WHITE; c.drawCircle(ex - 0.7f, -65.8f, 0.6f, p)
+        }
+        p.color = mouthC; rect.set(6.5f, -59f, 15.5f, -54.8f); c.drawOval(rect, p)
+        p.color = Color.WHITE
+        path.reset(); path.moveTo(7.8f, -58.2f); path.lineTo(9.3f, -55.8f); path.lineTo(10.8f, -58.2f); path.lineTo(12.2f, -58.2f); path.lineTo(13.6f, -55.8f); path.lineTo(14.8f, -58.2f); path.close(); c.drawPath(path, p)
+        c.restore()
+    }
+
+    private fun playBellPreviewSound(styleIdx: Int) {
+        val st = ((styleIdx % 8) + 8) % 8
+        Thread {
+            var track: AudioTrack? = null
+            try {
+                val sr = 22050
+                val durSec = if (st == 5) 1.55f else 1.15f
+                val n = (sr * durSec).toInt()
+                val mix = FloatArray(n)
+                fun addTone(startSec: Float, freq: Float, peak: Float, dur: Float, isTri: Boolean = false) {
+                    val i0 = max(0, (startSec * sr).toInt())
+                    val i1 = min(n, i0 + (dur * sr).toInt())
+                    for (i in i0 until i1) {
+                        val tLoc = (i - i0).toFloat() / sr
+                        val env = if (tLoc < 0.008f) tLoc / 0.008f else kotlin.math.exp(-4.5f * (tLoc / dur))
+                        val ph = (tLoc * freq) % 1f
+                        val wave = if (isTri) 1f - 4f * kotlin.math.abs(ph - 0.5f) else sin(2f * PI.toFloat() * ph)
+                        mix[i] += wave * peak * env
+                    }
+                }
+                when (st) {
+                    0 -> { addTone(0f, 1318.5f, 0.34f, 1.1f); addTone(0f, 2637f, 0.14f, 0.8f); addTone(0.01f, 3951f, 0.07f, 0.5f, true) }
+                    1 -> { addTone(0f, 880f, 0.36f, 1.15f); addTone(0f, 1760f, 0.14f, 0.85f, true); addTone(0f, 2640f, 0.08f, 0.6f) }
+                    2 -> for (k in 0..4) {
+                        val dt = k * 0.055f
+                        val bf = 2400f + k * 210f + (k % 2) * 320f
+                        addTone(dt, bf, 0.18f, 0.24f); addTone(dt, bf * 1.48f, 0.08f, 0.18f, true)
+                    }
+                    3 -> floatArrayOf(1568f, 1975.5f, 2349.3f, 3136f).forEachIndexed { idx, f -> addTone(idx * 0.065f, f, 0.20f, 0.85f) }
+                    4 -> floatArrayOf(1046.5f, 1318.5f, 1568f, 2093f).forEachIndexed { idx, f -> addTone(idx * 0.095f, f, 0.22f, 0.65f, true) }
+                    5 -> { addTone(0f, 440f, 0.40f, 1.5f); addTone(0f, 659.25f, 0.18f, 1.2f); addTone(0f, 880f, 0.12f, 0.9f, true) }
+                    6 -> floatArrayOf(1760f, 2217.5f, 2637f, 3520f).forEachIndexed { idx, f -> addTone(idx * 0.048f, f, 0.18f, 0.75f) }
+                    else -> { addTone(0f, 698.46f, 0.30f, 1.1f, true); addTone(0f, 1046.5f, 0.18f, 0.9f); addTone(0f, 1568f, 0.09f, 0.6f) }
+                }
+                val pcm = ShortArray(n) { i -> (mix[i].coerceIn(-0.95f, 0.95f) * 32767f).toInt().toShort() }
+                track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sr)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .setBufferSizeInBytes(pcm.size * 2)
+                    .build()
+                if (track.state == AudioTrack.STATE_INITIALIZED) {
+                    track.write(pcm, 0, pcm.size)
+                    track.play()
+                    Thread.sleep((durSec * 1000).toLong() + 120L)
+                }
+            } catch (_: Throwable) {
+            } finally {
+                try { track?.stop() } catch (_: Throwable) {}
+                try { track?.release() } catch (_: Throwable) {}
+            }
+        }.start()
+    }
+
+    private fun playTestVibration(durPct: Int) {
+        try {
+            @Suppress("DEPRECATION")
+            val vib = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
+            if (!vib.hasVibrator()) return
+            val scale = (30f + durPct.coerceIn(0, 100) * 2f) / 100f
+            val base = longArrayOf(0L, 140L, 55L, 95L, 55L, 65L)
+            val scaled = LongArray(base.size) { idx ->
+                when {
+                    idx == 0 -> 0L
+                    idx % 2 == 1 -> max(12L, (base[idx] * scale).roundToLong())
+                    else -> max(15L, (base[idx] * (0.65f + 0.35f * scale)).roundToLong())
+                }
+            }
+            vib.vibrate(VibrationEffect.createWaveform(scaled, -1))
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun renderElfPreview(c: Canvas, st: Int, w: Int, h: Int) {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val path = Path()
+        val rect = RectF()
+        val tunicC = arrayOf("#235B38", "#BE2D2F", "#2B6CB0", "#6B21A8", "#D62839", "#D99B26", "#4A6B35", "#172554", "#DB2777", "#0F766E")[st]
+        val beltC = arrayOf("#BE2D2F", "#1E6B3E", "#D6E8FA", "#FFD166", "#2E9E5B", "#6B4226", "#7B4B2A", "#93C5FD", "#34D399", "#78350F")[st]
+        val hatC = arrayOf("#BE2D2F", "#BE2D2F", "#1E4E8C", "#581C87", "#D62839", "#B87A14", "#3A5328", "#1E3A8A", "#BE185D", "#115E59")[st]
+        val trimC = arrayOf("#FFD166", "#F4F8FF", "#FFFFFF", "#FFD166", "#FFFFFF", "#FFF8E1", "#D62839", "#FFD166", "#FDF2F8", "#FDE68A")[st]
+        val scarfC = arrayOf("#BE2D2F", "#1E6B3E", "#60A5FA", "#FDE047", "#2E9E5B", "#DC2626", "#D62839", "#38BDF8", "#F472B6", "#F59E0B")[st]
+        val sc = h / 74f
+        c.save()
+        c.translate(w * 0.5f, h * 0.90f)
+        c.scale(sc, sc)
+
+        if (st == 7) {
+            p.style = Paint.Style.FILL; p.color = Color.parseColor("#0F1F4D")
+            path.reset(); path.moveTo(-4f, -34f); path.quadTo(-18f, -22f, -19f, -8f); path.quadTo(-10f, -10f, -3f, -12f); path.close(); c.drawPath(path, p)
+            p.color = Color.parseColor("#FFE484")
+            c.drawCircle(-12f, -22f, 1.2f, p); c.drawCircle(-15f, -14f, 1.1f, p)
+        }
+
+        // Boots with curved toes & jingle bells
+        p.style = Paint.Style.FILL; p.color = Color.parseColor("#252A31")
+        rect.set(-9f, -12f, -2f, -2f); c.drawRoundRect(rect, 2f, 2f, p)
+        rect.set(2f, -12f, 9f, -2f); c.drawRoundRect(rect, 2f, 2f, p)
+        p.color = Color.parseColor("#FFD166")
+        c.drawCircle(-9.5f, -5.5f, 1.3f, p); c.drawCircle(9.5f, -5.5f, 1.3f, p)
+
+        p.color = Color.parseColor(tunicC); rect.set(-10f, -34f, 10f, -11f); c.drawRoundRect(rect, 5f, 5f, p)
+        p.color = Color.parseColor(trimC)
+        for (fx in -8..8 step 4) c.drawCircle(fx.toFloat(), -11.5f, 2.3f, p)
+        p.color = Color.parseColor(beltC); c.drawRect(-10f, -20f, 10f, -16f, p)
+        p.color = Color.parseColor("#FFD166"); c.drawRect(-2.5f, -20.5f, 2.5f, -15.5f, p)
+        c.drawCircle(0f, -29.5f, 1.2f, p); c.drawCircle(0f, -24.5f, 1.2f, p)
+
+        p.color = Color.parseColor(scarfC); rect.set(-8.2f, -35.8f, 8.2f, -32.2f); c.drawRoundRect(rect, 1.5f, 1.5f, p)
+
+        p.color = Color.parseColor("#ECDCBB"); c.drawCircle(0f, -42f, 8f, p)
+        p.color = Color.argb(110, 244, 114, 134); c.drawCircle(-4.5f, -40.2f, 1.5f, p); c.drawCircle(4.5f, -40.2f, 1.5f, p)
+        p.color = Color.WHITE; c.drawCircle(-2.5f, -43f, 1.4f, p); c.drawCircle(2.5f, -43f, 1.4f, p)
+        p.color = Color.parseColor("#1E242E"); c.drawCircle(-2.5f, -43f, 0.9f, p); c.drawCircle(2.5f, -43f, 0.9f, p)
+        p.color = Color.WHITE; c.drawCircle(-2.1f, -43.4f, 0.4f, p); c.drawCircle(2.9f, -43.4f, 0.4f, p)
+        p.color = Color.parseColor("#F0717E"); c.drawCircle(0.2f, -41.1f, 1.05f, p)
+
+        p.color = Color.parseColor(hatC)
+        path.reset(); path.moveTo(-8.2f, -47f); path.lineTo(8.2f, -47f); path.lineTo(1.5f, -60f); path.quadTo(-4.5f, -58f, -8.2f, -47f); path.close(); c.drawPath(path, p)
+        p.color = Color.parseColor(trimC)
+        for (fx in -7..7 step 3) c.drawCircle(fx.toFloat(), -47f, 2.1f, p)
+        c.drawCircle(1.5f, -60.5f, 2.3f, p)
+        if (st == 9) {
+            p.color = Color.argb(190, 125, 211, 252)
+            c.drawCircle(-3.2f, -47.2f, 2.3f, p); c.drawCircle(3.2f, -47.2f, 2.3f, p)
+        }
+        c.restore()
+    }
+
+    private fun swatch(color: Int, selected: Boolean): GradientDrawable {
+        val g = GradientDrawable()
+        g.shape = GradientDrawable.OVAL
+        g.setColor(color)
+        if (selected) g.setStroke(dp(3), Color.WHITE) else g.setStroke(dp(1), Color.parseColor("#66FFFFFF"))
+        return g
+    }
+
+    private fun colorRow(card: LinearLayout, key: String, colors: IntArray) {
+        val sp = getSharedPreferences("cozy", MODE_PRIVATE)
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER
+        val views = ArrayList<View>()
+        fun refresh() {
+            val sel = sp.getInt(key, 0)
+            for (i in views.indices) views[i].background = swatch(colors[i], i == sel)
+        }
+        for (i in colors.indices) {
+            val v = View(this)
+            v.setOnClickListener {
+                sp.edit().putInt(key, i).apply()
+                refresh()
+            }
+            val p = LinearLayout.LayoutParams(0, dp(40), 1f)
+            p.setMargins(dp(4), dp(6), dp(4), dp(6))
+            row.addView(v, p)
+            views.add(v)
+        }
+        refresh()
+        card.addView(row, lp(4, 4))
+    }
+
+    private fun multiColorGrid(card: LinearLayout, key: String, defCsv: String) {
+        val sp = getSharedPreferences("cozy", MODE_PRIVATE)
+        val raw = sp.getString(key, defCsv) ?: defCsv
+        val selected = HashSet<Int>()
+        for (part in raw.split(",")) {
+            val idx = part.trim().toIntOrNull()
+            if (idx != null && idx in starColorPalette.indices) selected.add(idx)
+        }
+        if (selected.isEmpty()) {
+            selected.add(0); selected.add(1); selected.add(2)
+        }
+        val btns = ArrayList<Button>()
+        fun saveAndRefresh() {
+            val sorted = selected.sorted()
+            sp.edit().putString(key, sorted.joinToString(",")).apply()
+            for (i in btns.indices) {
+                val on = selected.contains(i)
+                btns[i].background = shape(
+                    if (on) Color.parseColor("#38FFD166") else Color.parseColor("#18FFFFFF"),
+                    14,
+                    if (on) cGold else Color.parseColor("#44FFFFFF"),
+                    if (on) 2 else 1
+                )
+                btns[i].setTextColor(if (on) cGold else cText)
+            }
+        }
+        var row = LinearLayout(this)
+        for (i in starColorNames.indices) {
+            if (i % 2 == 0) {
+                row = LinearLayout(this)
+                row.orientation = LinearLayout.HORIZONTAL
+                card.addView(row, lp(2, 0))
+            }
+            val b = Button(this)
+            b.text = "● " + starColorNames[i]
+            b.isAllCaps = false
+            b.textSize = 13f
+            b.stateListAnimator = null
+            b.setPadding(dp(8), dp(8), dp(8), dp(8))
+            b.setOnClickListener {
+                if (selected.contains(i)) {
+                    if (selected.size <= 1) {
+                        Toast.makeText(this, "Garde au moins une couleur", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    selected.remove(i)
+                } else {
+                    selected.add(i)
+                }
+                saveAndRefresh()
+            }
+            val p = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            p.setMargins(dp(3), dp(3), dp(3), dp(3))
+            row.addView(b, p)
+            btns.add(b)
+        }
+        saveAndRefresh()
+    }
+
+    private fun parseDisabledSlots(raw: String): HashSet<Int> {
+        val set = HashSet<Int>()
+        for (part in raw.split(",")) {
+            val idx = part.trim().toIntOrNull()
+            if (idx != null && idx >= 0) set.add(idx)
+        }
+        return set
+    }
+
+    private fun multiLedgeSchema(card: LinearLayout): () -> Unit {
+        val sp = getSharedPreferences("cozy", MODE_PRIVATE)
+        val header = TextView(this)
+        header.text = "📱 Schéma de ton écran d'accueil"
+        header.textSize = 15f
+        header.setTextColor(cGold)
+        header.setTypeface(null, Typeface.BOLD)
+        card.addView(header, lp(12, 2))
+
+        note(card, "Coche uniquement les cases où se trouvent tes applications pour que la neige ne s'y dépose pas sur du vide :")
+
+        val actionRow = LinearLayout(this)
+        actionRow.orientation = LinearLayout.HORIZONTAL
+        val btnAll = Button(this)
+        btnAll.text = "✓ Tout cocher"
+        btnAll.isAllCaps = false
+        btnAll.textSize = 12f
+        btnAll.setTextColor(Color.WHITE)
+        btnAll.background = shape(cGreen, 14, Color.TRANSPARENT, 0)
+        btnAll.stateListAnimator = null
+        btnAll.setPadding(dp(10), dp(6), dp(10), dp(6))
+
+        val btnNone = Button(this)
+        btnNone.text = "✕ Tout décocher"
+        btnNone.isAllCaps = false
+        btnNone.textSize = 12f
+        btnNone.setTextColor(Color.WHITE)
+        btnNone.background = shape(Color.parseColor("#455A64"), 14, Color.TRANSPARENT, 0)
+        btnNone.stateListAnimator = null
+        btnNone.setPadding(dp(10), dp(6), dp(10), dp(6))
+
+        val pAll = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        pAll.setMargins(dp(2), dp(4), dp(4), dp(4))
+        val pNone = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        pNone.setMargins(dp(4), dp(4), dp(2), dp(4))
+        actionRow.addView(btnAll, pAll)
+        actionRow.addView(btnNone, pNone)
+        card.addView(actionRow, lp(2, 4))
+
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.background = shape(Color.parseColor("#18000000"), 16, Color.parseColor("#44FFFFFF"), 1)
+        box.setPadding(dp(10), dp(10), dp(10), dp(10))
+        card.addView(box, lp(2, 6))
+
+        lateinit var rebuild: () -> Unit
+        rebuild = {
+            box.removeAllViews()
+            val cols = 3 + sp.getInt("grid_cols", 1)
+            val rows = 3 + sp.getInt("grid_rows", 3)
+            val dockN = sp.getInt("dock_n", 4)
+            val total = cols * rows + dockN
+            val disabled = parseDisabledSlots(sp.getString("ledge_disabled", "") ?: "")
+
+            fun saveDisabled() {
+                val clean = disabled.filter { it in 0 until total }.sorted()
+                sp.edit().putString("ledge_disabled", clean.joinToString(",")).apply()
+            }
+
+            fun makeSlot(idx: Int, isDock: Boolean): Button {
+                val b = Button(this)
+                b.isAllCaps = false
+                b.textSize = 13f
+                b.stateListAnimator = null
+                b.setPadding(dp(2), dp(6), dp(2), dp(6))
+                fun paintSlot() {
+                    val active = !disabled.contains(idx)
+                    b.text = if (active) (if (isDock) "❄ Dock" else "❄") else "·"
+                    b.setTextColor(if (active) Color.parseColor("#E0FFF8") else Color.parseColor("#88B0C4"))
+                    b.background = shape(
+                        if (active) Color.parseColor("#384DD0E1") else Color.parseColor("#14FFFFFF"),
+                        10,
+                        if (active) Color.parseColor("#6EE7B7") else Color.parseColor("#33FFFFFF"),
+                        1
+                    )
+                }
+                paintSlot()
+                b.setOnClickListener {
+                    if (disabled.contains(idx)) disabled.remove(idx) else disabled.add(idx)
+                    saveDisabled()
+                    paintSlot()
+                }
+                return b
+            }
+
+            for (r in 0 until rows) {
+                val rowView = LinearLayout(this)
+                rowView.orientation = LinearLayout.HORIZONTAL
+                for (c in 0 until cols) {
+                    val idx = r * cols + c
+                    val p = LinearLayout.LayoutParams(0, dp(34), 1f)
+                    p.setMargins(dp(3), dp(3), dp(3), dp(3))
+                    rowView.addView(makeSlot(idx, false), p)
+                }
+                box.addView(rowView, lp(0, 0))
+            }
+
+            if (dockN > 0) {
+                val div = View(this)
+                div.setBackgroundColor(Color.parseColor("#44FFFFFF"))
+                box.addView(div, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply {
+                    setMargins(dp(6), dp(8), dp(6), dp(6))
+                })
+                val dockRow = LinearLayout(this)
+                dockRow.orientation = LinearLayout.HORIZONTAL
+                for (k in 0 until dockN) {
+                    val idx = cols * rows + k
+                    val p = LinearLayout.LayoutParams(0, dp(36), 1f)
+                    p.setMargins(dp(3), dp(2), dp(3), dp(2))
+                    dockRow.addView(makeSlot(idx, true), p)
+                }
+                box.addView(dockRow, lp(0, 0))
+            }
+        }
+
+        btnAll.setOnClickListener {
+            sp.edit().putString("ledge_disabled", "").apply()
+            rebuild()
+        }
+        btnNone.setOnClickListener {
+            val cols = 3 + sp.getInt("grid_cols", 1)
+            val rows = 3 + sp.getInt("grid_rows", 3)
+            val dockN = sp.getInt("dock_n", 4)
+            val all = (0 until (cols * rows + dockN)).joinToString(",")
+            sp.edit().putString("ledge_disabled", all).apply()
+            rebuild()
+        }
+
+        rebuild()
+        return rebuild
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val sp = getSharedPreferences("cozy", MODE_PRIVATE)
+
+        val root = FrameLayout(this)
+        root.background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.parseColor("#0F3D2B"), Color.parseColor("#0A1F17"))
+        )
+
+        val scroll = ScrollView(this)
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        col.setPadding(dp(18), dp(56), dp(18), dp(40))
+
+        val title = TextView(this)
+        title.text = "🎄 Cozy Neige 🎄"
+        title.textSize = 30f
+        title.gravity = Gravity.CENTER
+        title.setTextColor(cGold)
+        title.setTypeface(null, Typeface.BOLD)
+        col.addView(title, lp(0, 2))
+
+        val deco = TextView(this)
+        deco.text = "❄️  ⛄  🎅  🎁  ⭐  🔔"
+        deco.textSize = 22f
+        deco.gravity = Gravity.CENTER
+        col.addView(deco, lp(0, 2))
+
+        val sub = TextView(this)
+        sub.text = "Les réglages de ton fond d'écran de Noël"
+        sub.textSize = 14f
+        sub.gravity = Gravity.CENTER
+        sub.setTextColor(cSub)
+        col.addView(sub, lp(0, 12))
+
+        val allRow = LinearLayout(this)
+        allRow.orientation = LinearLayout.HORIZONTAL
+        fun makeAllBtn(label: String, openAll: Boolean): Button {
+            val b = Button(this)
+            b.text = label
+            b.isAllCaps = false
+            b.textSize = 13f
+            b.setTextColor(cText)
+            b.setTypeface(null, Typeface.BOLD)
+            b.background = shape(Color.parseColor("#24FFFFFF"), 14, Color.parseColor("#44FFFFFF"), 1)
+            b.stateListAnimator = null
+            b.setPadding(dp(8), dp(8), dp(8), dp(8))
+            b.setOnClickListener { dropdownSetters.forEach { setter -> setter(openAll) } }
+            return b
+        }
+        val pAllOpen = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        pAllOpen.setMargins(0, 0, dp(4), 0)
+        val pAllClose = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        pAllClose.setMargins(dp(4), 0, 0, 0)
+        allRow.addView(makeAllBtn("▾ Tout ouvrir", true), pAllOpen)
+        allRow.addView(makeAllBtn("▸ Tout fermer", false), pAllClose)
+        col.addView(allRow, lp(0, 14))
+
+        // Activation
+        val cWall = card(col, "🎁 Fond d'écran", true)
+        button(cWall, "Activer le fond d'écran de neige", cRed) {
+            val i = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
+            i.putExtra(
+                WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
+                ComponentName(this, SnowWallpaperService::class.java)
+            )
+            startActivity(i)
+        }
+
+        // Decor, heure et photo
+        val cDecor = card(col, "🖼️ Décor et ciel")
+        note(cDecor, "Choisis un décor de Noël : le ciel suit l'heure réelle (nuit, aube, matin, midi, après-midi, coucher de soleil).")
+        choiceGrid(
+            cDecor, "scene",
+            arrayOf("🌨️ Hiver", "🌲 Forêt", "🏔️ Chalet", "🏘️ Village", "🧊 Lac gelé", "🎄 Sapin", "🌌 Aurores", "🎪 Marché de Noël"),
+            0, 3
+        )
+        toggle(cDecor, "Le ciel suit l'heure réelle", "cycle_on", true)
+        slider(cDecor, "Heure simulée (pour tester)", "sim_hour", 0, 24) {
+            if (it == 0) "heure réelle" else (it - 1).toString() + " h"
+        }
+        button(cDecor, "Choisir une photo de fond", cGreen) {
+            val i = Intent(Intent.ACTION_GET_CONTENT)
+            i.type = "image/*"
+            startActivityForResult(Intent.createChooser(i, "Choisir une photo"), pickCode)
+        }
+        button(cDecor, "Retirer la photo (revenir au décor)", Color.parseColor("#37474F")) {
+            sp.edit().putBoolean("hasbg", false).putLong("stamp", System.currentTimeMillis()).apply()
+            Toast.makeText(this, "Photo retirée", Toast.LENGTH_SHORT).show()
+        }
+        slider(cDecor, "Assombrir la photo", "dim", 30, 80) { "$it %" }
+        note(cDecor, "Une photo choisie remplace le décor intégré. Le ciel « Nuit » reste toujours nocturne.")
+
+        // Neige
+        val cSnow = card(col, "❄️ La neige")
+        toggle(cSnow, "Neige et flocons activés", "snow_on", true)
+        toggle(cSnow, "Flocons réalistes & effets naturels", "snow_realistic", true)
+        val flk = TextView(this)
+        flk.text = "Taille des flocons"
+        flk.textSize = 15f
+        flk.setTextColor(cText)
+        cSnow.addView(flk, lp(8, 0))
+        choiceGrid(cSnow, "flake_size", arrayOf("❄ Petits", "❅ Moyens", "❆ Gros"), 1, 3)
+        val flkStyle = TextView(this)
+        flkStyle.text = "Style des flocons"
+        flkStyle.textSize = 15f
+        flkStyle.setTextColor(cText)
+        cSnow.addView(flkStyle, lp(8, 0))
+        choiceGrid(cSnow, "flake_style", arrayOf("❄ Classiques", "✳ Cristaux", "〰 Flocons plats", "🌨 Mix naturel"), 0, 2)
+        slider(cSnow, "Densité des flocons", "density", 50, 100) { "$it %" }
+        slider(cSnow, "Vitesse de chute", "speed", 50, 100) { "$it %" }
+        slider(cSnow, "Accumulation au sol (vitesse)", "accum", 50, 100) { "$it %" }
+        slider(cSnow, "Hauteur maximale de la neige au sol", "maxpile", 40, 100) { "$it %" }
+        note(cSnow, "Active « Flocons réalistes » pour les rafales de vent, la profondeur en 3 plans, l'éclat des cristaux 3D et le halo doux près de la lanterne. Touche l'écran pour écarter les flocons.")
+
+        // Sons de Noel optionnels
+        val cSound = card(col, "🔊 Sons de Noël")
+        toggle(cSound, "Sons de Noël activés (Marche / Arrêt)", "sounds_on", true)
+        val sndLbl = TextView(this)
+        sndLbl.text = "Son au toucher de la cloche (8 choix)"
+        sndLbl.textSize = 15f
+        sndLbl.setTextColor(cText)
+        cSound.addView(sndLbl, lp(8, 2))
+        choiceGrid(
+            cSound,
+            "bell_sound",
+            arrayOf(
+                "🔔 Cloche cristal",
+                "🛎️ Cloche d’or",
+                "🦌 Grelots traîneau",
+                "❄️ Carillon givré",
+                "🎵 Boîte à musique",
+                "⛪ Cathédrale",
+                "✨ Féerique",
+                "🏔️ Cloche alpine"
+            ),
+            0,
+            2
+        )
+        button(cSound, "🔊 Tester le son de cloche", cGreen) {
+            playBellPreviewSound(sp.getInt("bell_sound", 0))
+        }
+        note(cSound, "Tintement choisi au toucher de la cloche, doux vent et grelots au passage du traîneau, et crépitement des feux d'artifice sur les cadeaux.")
+
+        // Vibrations Cloche & Feux d'artifice
+        val cVib = card(col, "📳 Vibrations (cloche & feux)")
+        toggle(cVib, "Vibration de la cloche (Marche / Arrêt)", "vib_bell_on", true)
+        toggle(cVib, "Vibration des feux d'artifice (Marche / Arrêt)", "vib_firework_on", true)
+        slider(cVib, "Longueur de la vibration", "vib_duration", 35, 100) { "${30 + it * 2} %" }
+        button(cVib, "📳 Tester la vibration", Color.parseColor("#1B5E20")) {
+            playTestVibration(sp.getInt("vib_duration", 35))
+        }
+        note(cVib, "Active ou coupe les vibrations de la cloche et des feux d'artifice, et ajuste leur durée de 30 % (courte) à 230 % (longue).")
+
+        // Etoiles filantes
+        val cStars = card(col, "🌠 Étoiles filantes")
+        toggle(cStars, "Étoiles filantes", "stars_on", true)
+        toggle(cStars, "Seulement la nuit (heure du téléphone, 18 h – 7 h)", "stars_night", false)
+        slider(cStars, "Fréquence", "stars_freq", 1, 3) {
+            when (it) {
+                0 -> "rare"
+                1 -> "normale"
+                2 -> "fréquente"
+                else -> "très fréquente"
+            }
+        }
+        slider(cStars, "Vitesse des étoiles filantes", "stars_speed", 50, 100) {
+            (35 + it * 1.85f).toInt().toString() + " %"
+        }
+        val starColLbl = TextView(this)
+        starColLbl.text = "Couleurs des étoiles filantes (choix multiple)"
+        starColLbl.textSize = 15f
+        starColLbl.setTextColor(cText)
+        cStars.addView(starColLbl, lp(10, 4))
+        multiColorGrid(cStars, "stars_colors", "0,1,2")
+        note(cStars, "Elles apparaissent sur la nuit étoilée ou sur une photo sombre.")
+
+        // Stalactites (fenetre separee)
+        val cStalactites = card(col, "🧊 Les stalactites")
+        toggle(cStalactites, "Stalactites en haut de l'écran", "stalactites_on", true)
+        val stLbl = TextView(this)
+        stLbl.text = "Style des stalactites"
+        stLbl.textSize = 15f
+        stLbl.setTextColor(cText)
+        cStalactites.addView(stLbl, lp(8, 0))
+        choiceGrid(
+            cStalactites,
+            "stalactite_style",
+            arrayOf("🧊 Variés (mix)", "💧 Lisses", "🌀 Torsadés", "🔱 Grappes", "💎 Facettés", "🫧 Bosselés"),
+            0,
+            2
+        )
+        slider(cStalactites, "Quantité de stalactites", "stalactite_count", 5, 12) { (2 + it).toString() }
+        slider(cStalactites, "Taille des stalactites", "stalactite_size", 50, 100) { (50 + it).toString() + " %" }
+        slider(cStalactites, "Transparence des stalactites", "stalactite_opacity", 65, 100) { "$it %" }
+        slider(cStalactites, "Délai de régénération", "stalactite_regen", 25, 115) { (5 + it).toString() + " s" }
+        note(cStalactites, "Touche les stalactites en haut de l'écran pour les faire tomber et éclater en cristaux au sol.")
+
+        // Neige sur les icones (desactivee au lancement)
+        val cIcons = card(col, "🏠 Neige sur mes applications")
+        toggle(cIcons, "Neige sur les icônes", "ledge_on", false)
+        slider(cIcons, "Vitesse d'accumulation", "ledge_rate", 50, 100) { "$it %" }
+        note(
+            cIcons,
+            "La neige s'accumule sur les icônes sans élever la neige au sol : quand il y en a trop, elle déborde des deux côtés en poussière très fine tout en restant posée tant qu'un mouvement ne la fait pas glisser."
+        )
+        val calib = TextView(this)
+        calib.text = "📐 Calibrage de la grille"
+        calib.textSize = 16f
+        calib.setTextColor(cGold)
+        calib.setTypeface(null, Typeface.BOLD)
+        cIcons.addView(calib, lp(14, 2))
+        val rebuildLedgeSchema = multiLedgeSchema(cIcons)
+        toggle(cIcons, "Afficher la grille de repérage (rectangles roses)", "grid_show", false)
+        slider(cIcons, "Colonnes", "grid_cols", 1, 3, { rebuildLedgeSchema() }) { (3 + it).toString() }
+        slider(cIcons, "Lignes", "grid_rows", 3, 6, { rebuildLedgeSchema() }) { (3 + it).toString() }
+        slider(cIcons, "Marge en haut", "grid_top", 8, 30) { "$it %" }
+        slider(cIcons, "Marge en bas (au-dessus du dock)", "grid_bottom", 18, 35) { "$it %" }
+        slider(cIcons, "Position horizontale", "grid_x", 50, 100) { ((it - 50) * 0.4f).toInt().toString() + "%" }
+        slider(cIcons, "Position verticale", "grid_y", 50, 100) { ((it - 50) * 0.4f).toInt().toString() + "%" }
+        slider(cIcons, "Taille des icônes", "icon_size", 16, 44) { (36 + it).toString() + " dp" }
+        slider(cIcons, "Réglage fin vertical", "icon_fine", 20, 40) { (it - 20).toString() + " dp" }
+        slider(cIcons, "Icônes dans le dock", "dock_n", 4, 6, { rebuildLedgeSchema() }) { if (it == 0) "aucune" else it.toString() }
+        slider(cIcons, "Hauteur du dock", "dock_pos", 7, 15) { "$it %" }
+        note(
+            cIcons,
+            "Active la grille de repérage, va sur l'écran d'accueil et ajuste jusqu'à ce que chaque rectangle rose recouvre une icône. Sur l'écran de verrouillage, la neige sur les icônes est désactivée si le fond y est réglé séparément."
+        )
+
+        // Chasse-neige
+        val cPlow = card(col, "🚜 Le chasse-neige")
+        settingImage(cPlow, R.drawable.plow)
+        toggle(cPlow, "Passage au toucher en bas écran", "tap_plow_on", true)
+        slider(cPlow, "Fréquence de passage", "plowfreq", 2, 4) {
+            when (it) {
+                0 -> "jamais"
+                1 -> "rare (~10 min)"
+                2 -> "normale (~5 min)"
+                3 -> "fréquente (~2 min)"
+                else -> "très fréquente (~1 min)"
+            }
+        }
+        slider(cPlow, "Vitesse de roulage", "plowspeed", 50, 100) { "$it %" }
+        slider(cPlow, "Taille du chasse-neige", "size_plow", 50, 100) { (50 + it).toString() + " %" }
+        slider(cPlow, "Hauteur du sautillement", "plow_bounce", 20, 100) { "$it %" }
+        toggle(cPlow, "Neige soulevée derrière le chasse-neige", "plow_wake", true)
+        toggle(cPlow, "Faire tout le tour de l'écran", "plow_loop", false)
+
+        button(cPlow, "Le faire passer maintenant", cGreen) {
+            sp.edit().putLong("call_plow", System.currentTimeMillis()).apply()
+            Toast.makeText(this, "Retourne sur l'écran d'accueil pour le voir", Toast.LENGTH_SHORT).show()
+        }
+        note(cPlow, "La lame incurvée coupe la neige au sol en biseau, forme une vague qui roule devant la pelle et projette des mottes réalistes éclairées par les phares.")
+        note(cPlow, "Tu peux aussi l'appeler en touchant le bas de l'écran.")
+
+        // Yeti (10 modeles)
+        val cYeti = card(col, "🐾 Le Yéti")
+        settingImage(cYeti, R.drawable.yeti)
+        toggle(cYeti, "Yéti activé", "yeti_on", true)
+        val yetiStyleLbl = TextView(this)
+        yetiStyleLbl.text = "Modèle de Yéti (10 styles — défilement ↔)"
+        yetiStyleLbl.textSize = 15f
+        yetiStyleLbl.setTextColor(cText)
+        cYeti.addView(yetiStyleLbl, lp(8, 2))
+        previewCarousel(
+            cYeti, "yeti_style",
+            arrayOf(
+                "❄️ Polaire blanc", "🏔️ Montagnard", "💎 Cristal glacé", "🎅 Yéti Noël", "🌲 Forestier",
+                "🌌 Cosmique", "🏴‍☠️ Pirate", "👑 Roi couronné", "🥷 Ninja", "🍬 Barbe à papa"
+            ),
+            0, 72
+        ) { cv, idx, pw, ph -> renderYetiPreview(cv, idx, pw, ph) }
+        slider(cYeti, "Fréquence d'apparition", "yeti_freq", 1, 3) {
+            when (it) {
+                0 -> "rare (~15 min)"
+                1 -> "normale (~8 min)"
+                2 -> "fréquente (~4 min)"
+                else -> "très fréquente (~1,5 min)"
+            }
+        }
+        slider(cYeti, "Taille du yéti", "yeti_pct", 25, 140) { "$it %" }
+        slider(cYeti, "Vitesse de déplacement", "yeti_speed", 50, 100) { "$it %" }
+        button(cYeti, "Faire surgir le yéti maintenant", cRed) {
+            sp.edit().putLong("call_yeti", System.currentTimeMillis()).apply()
+            Toast.makeText(this, "Retourne sur l'écran d'accueil pour le voir", Toast.LENGTH_SHORT).show()
+        }
+        note(cYeti, "Le Yéti descend uniquement si le bonhomme de neige est debout (et jamais pile au-dessus de lui), puis le casse et remonte le long de la corde.")
+
+        // Lutins de Noel (10 modeles)
+        val cElves = card(col, "🧝 Les lutins de Noël")
+        settingImage(cElves, R.drawable.elf)
+        toggle(cElves, "Lutins activés", "elves_on", true)
+        val elfStyleLbl = TextView(this)
+        elfStyleLbl.text = "Modèle de lutin (10 styles — défilement ↔)"
+        elfStyleLbl.textSize = 15f
+        elfStyleLbl.setTextColor(cText)
+        cElves.addView(elfStyleLbl, lp(8, 2))
+        previewCarousel(
+            cElves, "elf_style",
+            arrayOf(
+                "🎄 Classique", "🎁 Atelier rouge", "❄️ Arctique", "🪄 Magicien", "🍬 Sucre d'orge",
+                "🥐 Pain d'épices", "🦌 Forestier", "🌙 Nuit étoilée", "🧁 Pâtissier", "🛠️ Bricoleur"
+            ),
+            0, 72
+        ) { cv, idx, pw, ph -> renderElfPreview(cv, idx, pw, ph) }
+        choiceGrid(cElves, "elf_mode", arrayOf("Boules de neige", "Mini bonhomme", "Pousser bonhomme", "Au hasard"), 3, 2)
+        slider(cElves, "Taille du splash de neige", "splat_size", 50, 100) { (50 + it).toString() + " %" }
+        slider(cElves, "Temps entre les visites", "elf_interval", 9, 59) { (1 + it).toString() + " min" }
+        slider(cElves, "Vitesse de déplacement", "elf_speed", 50, 100) { (30 + (140 * it / 100)).toString() + " %" }
+        slider(cElves, "Taille des lutins", "elf_size", 50, 100) { (25 + (125 * it / 100)).toString() + " %" }
+        button(cElves, "Faire venir les lutins maintenant", cGreen) {
+            sp.edit().putLong("call_elves", System.currentTimeMillis()).apply()
+            Toast.makeText(this, "Retourne sur l'écran d'accueil pour les voir", Toast.LENGTH_SHORT).show()
+        }
+        note(cElves, "Ils s'accroupissent pour ramasser la neige, lancent vers plusieurs endroits de l'écran avec impacts et paquets glissants, sculptent un mini bonhomme ou poussent le bonhomme !")
+
+        // Pere Noel & 15 Cloches / Grelots / Boules
+        val cSanta = card(col, "🎅 Le Père Noël")
+        settingImage(cSanta, R.drawable.arrival_1)
+        toggle(cSanta, "Père Noël activé", "santa_on", true)
+        toggle(cSanta, "Cloche / boule interactive", "bell_on", true)
+        val bellStyleLbl = TextView(this)
+        bellStyleLbl.text = "10 cloches & grelots + 5 boules de Noël (défilement ↔)"
+        bellStyleLbl.textSize = 15f
+        bellStyleLbl.setTextColor(cText)
+        cSanta.addView(bellStyleLbl, lp(8, 2))
+        previewCarousel(
+            cSanta,
+            "bell_style",
+            arrayOf(
+                "🔔 Dorée classique",
+                "🛎️ Grelot rouge",
+                "❄️ Argent givré",
+                "👑 Royale rubis",
+                "🌲 Émeraude & or",
+                "💎 Cristal saphir",
+                "🏔️ Cuivre alpin",
+                "🍬 Sucre d'orge",
+                "🌙 Nuit étoilée",
+                "🔔🔔 Double traîneau",
+                "🔮 Boule à neige",
+                "⭐ Boule étoile d'or",
+                "🌌 Boule aurore",
+                "❄️ Boule flocons",
+                "🍭 Boule bonbon"
+            ),
+            0,
+            68
+        ) { cv, idx, pw, ph -> renderBellPreview(cv, idx, pw, ph) }
+        slider(cSanta, "Position horizontale (gauche ↔ droite)", "bell_x", 11, 100) { "$it %" }
+        slider(cSanta, "Hauteur sur l'écran (haut ↔ bas)", "bell_y", 0, 90) { "$it %" }
+        slider(cSanta, "Longueur de la ficelle", "bell_cord", 18, 100) { "$it %" }
+        slider(cSanta, "Fréquence de passage", "santa_freq", 1, 3) {
+            when (it) {
+                0 -> "rare (~15 min)"
+                1 -> "normale (~8 min)"
+                2 -> "fréquente (~4 min)"
+                else -> "très fréquente (~1,5 min)"
+            }
+        }
+        slider(cSanta, "Vitesse du traîneau", "santa_speed", 40, 100) { (100 + 2 * it).toString() + " dp/s" }
+        slider(cSanta, "Hauteur du passage", "santa_height", 10, 100) { (5 + 55 * it / 100).toString() + " % de l’écran" }
+        slider(cSanta, "Nombre de cadeaux", "santa_gifts", 4, 10) { it.toString() }
+        button(cSanta, "Faire passer le traîneau maintenant", cRed) {
+            sp.edit().putLong("call_santa", System.currentTimeMillis()).apply()
+            Toast.makeText(this, "Retourne sur l'écran d'accueil pour le voir", Toast.LENGTH_SHORT).show()
+        }
+        note(
+            cSanta,
+            "Le Père Noël traverse le ciel en traîneau avec ses rennes et laisse tomber des cadeaux. Appuie sur la cloche ou la boule à neige à l'endroit choisi pour lancer son passage, ou sur un cadeau au sol pour déclencher un feu d'artifice multicolore !"
+        )
+
+        // Bonhomme de neige (carrousel horizontal)
+        val cMan = card(col, "⛄ Le bonhomme de neige")
+        toggle(cMan, "Bonhomme de neige visible", "snowman_on", true)
+        toggle(cMan, "Afficher devant la neige des icônes", "snowman_front", false)
+        val snowStyleLbl = TextView(this)
+        snowStyleLbl.text = "Modèle de bonhomme (défilement ↔)"
+        snowStyleLbl.textSize = 15f
+        snowStyleLbl.setTextColor(cText)
+        cMan.addView(snowStyleLbl, lp(8, 2))
+        previewCarousel(
+            cMan,
+            "snowman_style",
+            arrayOf(
+                "🎩 Classique",
+                "🎅 Bonnet Noël",
+                "🧐 Gentleman",
+                "🧥 Montagnard",
+                "👑 Prince givré"
+            ),
+            0,
+            72
+        ) { cv, idx, pw, ph -> renderSnowmanPreview(cv, idx, pw, ph) }
+        slider(cMan, "Taille du bonhomme de neige", "size_snowman", 50, 100) { (50 + it).toString() + " %" }
+        slider(cMan, "Sensibilité aux chocs", "shake", 60, 100) { "$it %" }
+        button(cMan, "Secouer / faire tomber le bonhomme", cRed) {
+            sp.edit().putLong("call_shake", System.currentTimeMillis()).apply()
+            Toast.makeText(this, "Retourne sur l'écran d'accueil pour le voir", Toast.LENGTH_SHORT).show()
+        }
+        note(
+            cMan,
+            "La nuit, il tient une lanterne dorée qui éclaire la neige ; le jour, il porte des lunettes de soleil. Déplace-le n'importe où à l'écran : il reste droit en s'inclinant vers ton mouvement, retombe droit au sol quand tu le lâches, et se casse puis se reconstruit si tu le lâches au-dessus de la moitié de l'écran !"
+        )
+
+        // Inclinaison
+        val cTilt = card(col, "📱 Inclinaison du téléphone")
+        toggle(cTilt, "La neige du sol glisse dans le coin", "tilt_snow", true)
+        toggle(cTilt, "Le bonhomme de neige roule dans le coin", "tilt_man", true)
+        toggle(cTilt, "La neige des icônes glisse en poudreuse", "tilt_ledge", true)
+        slider(cTilt, "Sensibilité à l'inclinaison", "tilt_sens", 50, 100) { "$it %" }
+        note(
+            cTilt,
+            "Penche ton téléphone vers la droite ou vers la gauche : la neige glisse et s'entasse dans le coin le plus bas, et le bonhomme de neige roule. Quand il s'arrête, il garde sa nouvelle position même si tu redresses le téléphone."
+        )
+
+        scroll.addView(col)
+        root.addView(
+            scroll,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        setContentView(root)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != pickCode || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        importPhoto(uri)
+    }
+
+    private fun importPhoto(uri: Uri) {
+        Toast.makeText(this, "Import de la photo...", Toast.LENGTH_SHORT).show()
+        Thread {
+            var ok = false
+            try {
+                val dm = resources.displayMetrics
+                val maxSide = max(dm.widthPixels, dm.heightPixels) * 3 / 2
+                val bounds = BitmapFactory.Options()
+                bounds.inJustDecodeBounds = true
+                contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                var sample = 1
+                while (max(bounds.outWidth, bounds.outHeight) / sample > maxSide) sample *= 2
+                val opts = BitmapFactory.Options()
+                opts.inSampleSize = sample
+                val src = contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, opts)
+                }
+                if (src != null) {
+                    var rot = 0
+                    try {
+                        contentResolver.openInputStream(uri)?.use {
+                            val ex = ExifInterface(it)
+                            rot = when (ex.getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) {
+                                6 -> 90
+                                3 -> 180
+                                8 -> 270
+                                else -> 0
+                            }
+                        }
+                    } catch (e: Exception) {
+                    }
+                    val bmp: Bitmap = if (rot != 0) {
+                        val m = Matrix()
+                        m.postRotate(rot.toFloat())
+                        Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
+                    } else {
+                        src
+                    }
+                    FileOutputStream(File(filesDir, "bg.jpg")).use {
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 92, it)
+                    }
+                    ok = true
+                }
+            } catch (e: Throwable) {
+                ok = false
+            }
+            runOnUiThread {
+                if (ok) {
+                    getSharedPreferences("cozy", MODE_PRIVATE).edit()
+                        .putBoolean("hasbg", true)
+                        .putLong("stamp", System.currentTimeMillis())
+                        .apply()
+                    Toast.makeText(this, "Photo enregistrée", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "Impossible de lire cette photo", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
+    }
+}

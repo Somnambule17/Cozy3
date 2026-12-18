@@ -1,0 +1,2160 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, ChevronDown, Download, Search, X } from 'lucide-react';
+import {
+  BELL_SOUND_OPTIONS,
+  BELL_STYLE_OPTIONS,
+  CozySettings,
+  CozyTriggers,
+  ELF_STYLE_OPTIONS,
+  SNOWMAN_STYLE_OPTIONS,
+  STALACTITE_STYLE_OPTIONS,
+  STAR_COLOR_OPTIONS,
+  YETI_STYLE_OPTIONS,
+} from '../types/cozy';
+import {
+  drawBellOrBaubleBody,
+  drawSnowmanVariant,
+  drawStyledElfVector,
+  drawStyledYetiVector,
+} from '../engine/characterStyles';
+
+interface SettingsPanelProps {
+  settings: CozySettings;
+  onUpdate: <K extends keyof CozySettings>(key: K, value: CozySettings[K]) => void;
+  onUpdateMany: (patch: Partial<CozySettings>) => void;
+  onTrigger: (key: keyof CozyTriggers) => void;
+  onTestBellSound: () => void;
+  onTestVibration: () => void;
+  isSnowmanStanding: () => boolean;
+  onClose: () => void;
+  toast: string | null;
+  showToast: (msg: string) => void;
+}
+
+type TabId = 'ambiance' | 'personnages' | 'effets' | 'export';
+
+interface PresetDef {
+  id: string;
+  label: string;
+  emoji: string;
+  desc: string;
+  patch: Partial<CozySettings>;
+}
+
+const PRESETS: PresetDef[] = [
+  {
+    id: 'douce_nuit',
+    label: 'Douce nuit',
+    emoji: '🌙',
+    desc: 'Aurores, neige calme & étoiles',
+    patch: {
+      scene: 6,
+      cycle_on: false,
+      sim_hour: 23,
+      snow_on: true,
+      snow_realistic: true,
+      flake_size: 1,
+      flake_style: 3,
+      density: 35,
+      speed: 35,
+      accum: 35,
+      maxpile: 35,
+      stars_on: true,
+      stars_night: true,
+      stars_freq: 2,
+      stars_speed: 40,
+      stalactites_on: true,
+      stalactite_count: 4,
+      stalactite_opacity: 55,
+      ledge_on: false,
+      tap_plow_on: true,
+      plowfreq: 1,
+      santa_on: true,
+      bell_on: true,
+      santa_freq: 1,
+      santa_gifts: 4,
+      snowman_on: true,
+      elves_on: false,
+      yeti_on: false,
+      sounds_on: true,
+      vib_bell_on: true,
+      vib_firework_on: true,
+      tilt_snow: true,
+      tilt_man: true,
+      tilt_ledge: true,
+    },
+  },
+  {
+    id: 'blizzard',
+    label: 'Blizzard festif',
+    emoji: '🌨️',
+    desc: 'Tempête & toute la bande active',
+    patch: {
+      scene: 2,
+      cycle_on: false,
+      sim_hour: 21,
+      snow_on: true,
+      snow_realistic: true,
+      flake_size: 2,
+      flake_style: 3,
+      density: 95,
+      speed: 85,
+      accum: 85,
+      maxpile: 75,
+      stars_on: true,
+      stars_night: false,
+      stars_freq: 3,
+      stars_speed: 75,
+      stalactites_on: true,
+      stalactite_count: 9,
+      stalactite_size: 70,
+      stalactite_opacity: 80,
+      tap_plow_on: true,
+      plowfreq: 4,
+      plow_wake: true,
+      santa_on: true,
+      bell_on: true,
+      santa_freq: 3,
+      santa_gifts: 8,
+      snowman_on: true,
+      elves_on: true,
+      elf_mode: 3,
+      elf_interval: 3,
+      yeti_on: true,
+      yeti_freq: 3,
+      sounds_on: true,
+      vib_bell_on: true,
+      vib_firework_on: true,
+      tilt_snow: true,
+      tilt_man: true,
+      tilt_ledge: true,
+    },
+  },
+  {
+    id: 'epure',
+    label: 'Épuré',
+    emoji: '✨',
+    desc: 'Neige douce & bonhomme seul',
+    patch: {
+      scene: 0,
+      cycle_on: true,
+      sim_hour: 0,
+      snow_on: true,
+      snow_realistic: true,
+      flake_size: 0,
+      flake_style: 0,
+      density: 28,
+      speed: 30,
+      accum: 20,
+      maxpile: 20,
+      stars_on: false,
+      stalactites_on: false,
+      ledge_on: false,
+      tap_plow_on: false,
+      plowfreq: 0,
+      santa_on: false,
+      bell_on: false,
+      snowman_on: true,
+      elves_on: false,
+      yeti_on: false,
+      sounds_on: false,
+      vib_bell_on: false,
+      vib_firework_on: false,
+    },
+  },
+  {
+    id: 'tout',
+    label: 'Tout activé',
+    emoji: '🎄',
+    desc: 'Magie complète sur tout l’écran',
+    patch: {
+      cycle_on: true,
+      sim_hour: 0,
+      snow_on: true,
+      snow_realistic: true,
+      flake_size: 1,
+      flake_style: 3,
+      density: 60,
+      speed: 50,
+      accum: 55,
+      maxpile: 45,
+      stars_on: true,
+      stars_night: false,
+      stars_freq: 2,
+      stalactites_on: true,
+      stalactite_count: 6,
+      stalactite_opacity: 65,
+      ledge_on: true,
+      tap_plow_on: true,
+      plowfreq: 3,
+      plow_wake: true,
+      santa_on: true,
+      bell_on: true,
+      santa_freq: 2,
+      santa_gifts: 6,
+      snowman_on: true,
+      elves_on: true,
+      elf_mode: 3,
+      elf_interval: 6,
+      yeti_on: true,
+      yeti_freq: 2,
+      sounds_on: true,
+      vib_bell_on: true,
+      vib_firework_on: true,
+      tilt_snow: true,
+      tilt_man: true,
+      tilt_ledge: true,
+    },
+  },
+];
+
+interface TabDef {
+  id: TabId;
+  label: string;
+  emoji: string;
+}
+
+const TABS: TabDef[] = [
+  { id: 'ambiance', label: 'Ambiance', emoji: '🌌' },
+  { id: 'personnages', label: 'Persos', emoji: '🎅' },
+  { id: 'effets', label: 'Effets & Écran', emoji: '❄️' },
+  { id: 'export', label: 'App & Export', emoji: '📦' },
+];
+
+interface SectionMeta {
+  id: string;
+  tab: TabId;
+  keywords: string;
+}
+
+const SECTION_META: SectionMeta[] = [
+  {
+    id: 'decor',
+    tab: 'ambiance',
+    keywords: 'decor ciel scene hiver foret chalet village lac gele sapin aurores marche heure photo fond assombrir',
+  },
+  {
+    id: 'snow',
+    tab: 'ambiance',
+    keywords: 'neige flocons taille style cristaux plats densite vitesse accumulation sol hauteur realiste vent',
+  },
+  {
+    id: 'stars',
+    tab: 'ambiance',
+    keywords: 'etoiles filantes nuit frequence vitesse couleurs blanc or bleu rose vert violet',
+  },
+  {
+    id: 'sounds',
+    tab: 'ambiance',
+    keywords: 'sons noel audio cloche grelot carillon musique cathedrale alpine tester',
+  },
+  {
+    id: 'vibrations',
+    tab: 'ambiance',
+    keywords: 'vibrations vibreur cloche feux artifice longueur duree tester',
+  },
+  {
+    id: 'santa',
+    tab: 'personnages',
+    keywords: 'pere noel santa traineau rennes cloche boule interactive ficelle position hauteur cadeaux feux artifice',
+  },
+  {
+    id: 'snowman',
+    tab: 'personnages',
+    keywords: 'bonhomme neige snowman lanterne lunettes style position taille chocs secouer tomber',
+  },
+  {
+    id: 'elves',
+    tab: 'personnages',
+    keywords: 'lutins noel elfes boules neige splash mini bonhomme pousser intervalle vitesse taille',
+  },
+  {
+    id: 'yeti',
+    tab: 'personnages',
+    keywords: 'yeti monstre corde rappel style frequence taille vitesse',
+  },
+  {
+    id: 'stalactites',
+    tab: 'effets',
+    keywords: 'stalactites glace haut ecran style quantite taille transparence regeneration briser',
+  },
+  {
+    id: 'plow',
+    tab: 'effets',
+    keywords: 'chasse-neige chasse neige tracteur deneigeuse passage toucher frequence vitesse taille sautillement tour',
+  },
+  {
+    id: 'icons',
+    tab: 'effets',
+    keywords: 'neige applications icones grille calibrage colonnes lignes marge dock position schema',
+  },
+  {
+    id: 'tilt',
+    tab: 'effets',
+    keywords: 'inclinaison gyroscope capteur glisse roule poudreuse sensibilite simuler bureau plat',
+  },
+  {
+    id: 'export',
+    tab: 'export',
+    keywords: 'app export github actions build yml android apk zip telecharger',
+  },
+];
+
+function normalizeSearch(str: string): string {
+  return str
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+}
+
+const SwitchButton: React.FC<{
+  checked: boolean;
+  onChange: (val: boolean) => void;
+  ariaLabel?: string;
+  compact?: boolean;
+}> = ({ checked, onChange, ariaLabel, compact = false }) => {
+  const [pulse, setPulse] = useState(false);
+
+  const handleClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    setPulse(false);
+    requestAnimationFrame(() => setPulse(true));
+    onChange(!checked);
+  };
+
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={ariaLabel}
+      onClick={handleClick}
+      onAnimationEnd={() => setPulse(false)}
+      className={`relative inline-flex shrink-0 cursor-pointer items-center rounded-full transition-all duration-200 active:scale-[0.91] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFD97D]/70 ${
+        compact ? 'h-6 w-11' : 'h-7 w-[52px]'
+      } ${pulse ? 'cozy-pulse-once' : ''}`}
+      style={{
+        background: checked
+          ? 'linear-gradient(135deg, #10B981 0%, #059669 100%)'
+          : 'linear-gradient(135deg, #DC2626 0%, #991B1B 100%)',
+        border: `1px solid ${
+          checked ? 'rgba(110, 231, 183, 0.6)' : 'rgba(252, 165, 165, 0.55)'
+        }`,
+        boxShadow: checked
+          ? '0 0 12px rgba(16, 185, 129, 0.36), inset 0 1px 1px rgba(255, 255, 255, 0.22)'
+          : '0 0 11px rgba(220, 38, 38, 0.34), inset 0 1px 1px rgba(255, 255, 255, 0.16)',
+      }}
+    >
+      <span
+        className={`cozy-switch-knob inline-block rounded-full ${
+          compact ? 'h-4 w-4' : 'h-5 w-5'
+        }`}
+        style={{
+          backgroundColor: checked ? '#F6FFF9' : '#FFF5F5',
+          boxShadow: checked
+            ? '0 2px 5px rgba(0, 0, 0, 0.3), 0 0 6px rgba(255, 255, 255, 0.5)'
+            : '0 2px 5px rgba(0, 0, 0, 0.32), 0 0 5px rgba(254, 202, 202, 0.4)',
+          transform: compact
+            ? checked
+              ? 'translateX(22px)'
+              : 'translateX(3px)'
+            : checked
+              ? 'translateX(26px)'
+              : 'translateX(4px)',
+        }}
+      />
+    </button>
+  );
+};
+
+const Card: React.FC<{
+  title: string;
+  open: boolean;
+  onToggle: () => void;
+  switchChecked?: boolean;
+  onSwitchChange?: (val: boolean) => void;
+  status?: string;
+  statusActive?: boolean;
+  dimBodyWhenOff?: boolean;
+  children: React.ReactNode;
+}> = ({
+  title,
+  open,
+  onToggle,
+  switchChecked,
+  onSwitchChange,
+  status,
+  statusActive,
+  dimBodyWhenOff = true,
+  children,
+}) => {
+  const isOff = switchChecked === false;
+  const bodyDimmed = dimBodyWhenOff && isOff;
+
+  return (
+    <div
+      className="mb-3 rounded-[20px] backdrop-blur-xl transition-all duration-200"
+      style={{
+        background: open
+          ? 'linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.065) 100%)'
+          : isOff
+            ? 'rgba(255, 255, 255, 0.04)'
+            : 'rgba(255, 255, 255, 0.075)',
+        border: `1px solid ${
+          open
+            ? 'rgba(255, 217, 125, 0.48)'
+            : isOff
+              ? 'rgba(248, 113, 113, 0.24)'
+              : 'rgba(255, 217, 125, 0.2)'
+        }`,
+        boxShadow: open
+          ? '0 10px 26px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.12)'
+          : '0 4px 12px rgba(0, 0, 0, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.06)',
+      }}
+    >
+      <div className="flex w-full items-center justify-between gap-2 px-4 py-3.5">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={onToggle}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left focus-visible:outline-none"
+        >
+          {typeof switchChecked === 'boolean' && (
+            <span
+              className="inline-block h-2 w-2 shrink-0 rounded-full transition-all duration-200"
+              style={{
+                backgroundColor: switchChecked ? '#34D399' : '#EF4444',
+                boxShadow: switchChecked
+                  ? '0 0 8px rgba(52, 211, 153, 0.85)'
+                  : '0 0 8px rgba(239, 68, 68, 0.72)',
+              }}
+            />
+          )}
+          <span
+            className="truncate text-[15.5px] font-bold tracking-[-0.01em] transition-colors"
+            style={{ color: isOff ? '#8FA39B' : '#FFE39A' }}
+          >
+            {title}
+          </span>
+        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          {status && !onSwitchChange && (
+            <span
+              className="text-[11px] font-semibold"
+              style={{ color: statusActive === false ? '#F87171' : '#6EE7B7' }}
+            >
+              {status}
+            </span>
+          )}
+          {onSwitchChange && typeof switchChecked === 'boolean' && (
+            <SwitchButton
+              checked={switchChecked}
+              onChange={onSwitchChange}
+              ariaLabel={`Activer ou désactiver ${title}`}
+              compact
+            />
+          )}
+          <button
+            type="button"
+            aria-label={open ? `Replier ${title}` : `Déplier ${title}`}
+            onClick={onToggle}
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-white/12 active:scale-90"
+          >
+            <ChevronDown
+              className="h-4.5 w-4.5 transition-transform duration-300"
+              style={{
+                color: isOff ? '#8FA39B' : '#FFD97D',
+                transform: open ? 'rotate(180deg)' : 'rotate(0deg)',
+              }}
+            />
+          </button>
+        </div>
+      </div>
+      <div className="cozy-accordion-grid" data-open={open ? 'true' : 'false'}>
+        <div className="cozy-accordion-inner">
+          <div className="border-t border-white/10 px-4 pt-3 pb-4">
+            {bodyDimmed && (
+              <p className="mb-2.5 rounded-[12px] border border-white/10 bg-black/25 px-3 py-2 text-[12px] text-[#BDD1C8]">
+                Désactivé — active l&apos;interrupteur sur le titre pour ajuster ces réglages.
+              </p>
+            )}
+            <div
+              aria-disabled={bodyDimmed}
+              className={`transition-opacity duration-200 ${
+                bodyDimmed ? 'pointer-events-none select-none opacity-40' : ''
+              }`}
+            >
+              {children}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const Note: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <p className="mt-2 mb-0.5 text-[12.5px] leading-relaxed text-[#A8C1B7]">{children}</p>
+);
+
+const ToggleRow: React.FC<{
+  label: string;
+  checked: boolean;
+  onChange: (val: boolean) => void;
+}> = ({ label, checked, onChange }) => (
+  <div className="my-1 flex items-center justify-between gap-3 rounded-[14px] px-2.5 py-2 transition-colors hover:bg-white/[0.06]">
+    <span
+      onClick={() => onChange(!checked)}
+      className="cursor-pointer text-[14.5px] leading-snug text-[#F1F6F4]"
+    >
+      {label}
+    </span>
+    <SwitchButton checked={checked} onChange={onChange} ariaLabel={label} />
+  </div>
+);
+
+const SliderRow: React.FC<{
+  label: string;
+  value: number;
+  min?: number;
+  max: number;
+  format?: (v: number) => string;
+  onChange: (val: number) => void;
+}> = ({ label, value, min = 0, max, format, onChange }) => {
+  const [dragging, setDragging] = useState(false);
+  const display = format ? format(value) : `${value} %`;
+  const pct = ((value - min) / Math.max(1, max - min)) * 100;
+  return (
+    <div className="mt-3 mb-1.5 rounded-[12px] px-1 py-0.5 transition-colors hover:bg-white/[0.03]">
+      <div className="mb-1.5 flex items-center justify-between gap-2 text-[13.5px] text-[#E9F2EE]">
+        <span className="truncate">{label}</span>
+        <span
+          className="shrink-0 rounded-md px-2 py-0.5 text-[12px] font-bold tabular-nums transition-all duration-150"
+          style={{
+            backgroundColor: dragging ? 'rgba(255, 217, 125, 0.24)' : 'rgba(255, 255, 255, 0.08)',
+            color: dragging ? '#FFF1C2' : '#FFD97D',
+            border: `1px solid ${dragging ? 'rgba(255, 217, 125, 0.55)' : 'rgba(255, 217, 125, 0.2)'}`,
+            transform: dragging ? 'scale(1.06)' : 'scale(1)',
+          }}
+        >
+          {display}
+        </span>
+      </div>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        value={value}
+        onPointerDown={() => setDragging(true)}
+        onPointerUp={() => setDragging(false)}
+        onPointerCancel={() => setDragging(false)}
+        onBlur={() => setDragging(false)}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="cozy-slider w-full cursor-pointer"
+        style={{
+          background: `linear-gradient(to right, #F4B844 0%, #FFE39A ${pct}%, rgba(255,255,255,0.16) ${pct}%, rgba(255,255,255,0.16) 100%)`,
+        }}
+      />
+    </div>
+  );
+};
+
+const ChoiceGrid: React.FC<{
+  options: string[];
+  value: number;
+  cols?: number;
+  onChange: (idx: number) => void;
+}> = ({ options, value, cols = 3, onChange }) => {
+  return (
+    <div
+      className="my-2 grid gap-2"
+      style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
+    >
+      {options.map((label, idx) => {
+        const selected = idx === value;
+        return (
+          <button
+            key={label}
+            type="button"
+            onClick={() => onChange(idx)}
+            className="flex min-h-[40px] cursor-pointer items-center justify-center rounded-[14px] px-2 py-1.5 text-center text-[12px] font-bold transition-all duration-150 hover:brightness-110 active:scale-[0.95] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFD97D]/70"
+            style={{
+              background: selected
+                ? 'linear-gradient(135deg, #FFE39A 0%, #F0B43E 100%)'
+                : 'rgba(255, 255, 255, 0.08)',
+              color: selected ? '#0B211A' : '#EBF4F0',
+              border: `1px solid ${selected ? '#FFE9B0' : 'rgba(255, 255, 255, 0.14)'}`,
+              boxShadow: selected
+                ? '0 4px 14px rgba(240, 180, 62, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.5)'
+                : 'inset 0 1px 0 rgba(255, 255, 255, 0.06)',
+            }}
+          >
+            {label}
+          </button>
+        );
+      })}
+    </div>
+  );
+};
+
+const ActionButton: React.FC<{
+  label: string;
+  color: string;
+  onClick: () => void;
+}> = ({ label, color, onClick }) => {
+  const [pulse, setPulse] = useState(false);
+
+  const bgGradient =
+    color === '#C62828'
+      ? 'linear-gradient(135deg, #DC3A4B 0%, #A91E2E 100%)'
+      : color === '#2E7D32' || color === '#1B5E20'
+        ? 'linear-gradient(135deg, #16A36E 0%, #0F6E4A 100%)'
+        : 'linear-gradient(135deg, #435561 0%, #2B3942 100%)';
+
+  const glowColor =
+    color === '#C62828'
+      ? 'rgba(220, 58, 75, 0.32)'
+      : color === '#2E7D32' || color === '#1B5E20'
+        ? 'rgba(22, 163, 110, 0.32)'
+        : 'rgba(67, 85, 97, 0.25)';
+
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        setPulse(false);
+        requestAnimationFrame(() => setPulse(true));
+        onClick();
+      }}
+      onAnimationEnd={() => setPulse(false)}
+      className={`cozy-action-btn my-2 w-full cursor-pointer rounded-[18px] px-4 py-3 text-[14.5px] font-bold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFD97D]/70 ${
+        pulse ? 'cozy-pulse-once' : ''
+      }`}
+      style={{
+        background: bgGradient,
+        border: '1px solid rgba(255, 255, 255, 0.18)',
+        boxShadow: `0 6px 18px ${glowColor}, inset 0 1px 0 rgba(255, 255, 255, 0.24)`,
+      }}
+    >
+      {label}
+    </button>
+  );
+};
+
+const SettingImage: React.FC<{ src: string; alt: string }> = ({ src, alt }) => (
+  <div className="mt-1 mb-2 flex justify-center">
+    <img src={src} alt={alt} className="h-16 w-auto object-contain" />
+  </div>
+);
+
+type PreviewKind = 'bell' | 'snowman' | 'yeti' | 'elf';
+
+const PREVIEW_SNOW = [
+  { x: -6, y: -4, r: 1.0 },
+  { x: 5, y: -6, r: 0.9 },
+  { x: -2, y: 3, r: 1.1 },
+  { x: 7, y: 2, r: 0.85 },
+  { x: -8, y: 5, r: 0.8 },
+  { x: 2, y: -9, r: 0.75 },
+];
+
+const PreviewThumbnail: React.FC<{ kind: PreviewKind; index: number }> = ({ kind, index }) => {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const size = 56;
+    canvas.width = size * dpr;
+    canvas.height = size * dpr;
+    const c = canvas.getContext('2d');
+    if (!c) return;
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.clearRect(0, 0, size, size);
+
+    c.save();
+    if (kind === 'bell') {
+      c.strokeStyle = '#FFD978';
+      c.lineWidth = 1.6;
+      c.beginPath();
+      c.moveTo(size / 2, 0);
+      c.lineTo(size / 2, 10);
+      c.stroke();
+      c.translate(size / 2, 10);
+      c.scale(1.18, 1.18);
+      drawBellOrBaubleBody(c, index, 0.08, -0.06, PREVIEW_SNOW);
+    } else if (kind === 'snowman') {
+      c.translate(size / 2, size - 4);
+      c.scale(0.66, 0.66);
+      drawSnowmanVariant(c, index);
+    } else if (kind === 'yeti') {
+      c.translate(size / 2 + 1, size - 4);
+      c.scale(0.47, 0.47);
+      drawStyledYetiVector(c, index, {
+        roar: true,
+        fur: { dragX: -3.2, dragY: -0.8, flare: 0.25, time: index * 0.9, roarShake: 0.1 },
+      });
+    } else {
+      c.translate(size / 2, size - 3);
+      c.scale(0.84, 0.84);
+      drawStyledElfVector(c, index);
+    }
+    c.restore();
+  }, [kind, index]);
+
+  return <canvas ref={ref} style={{ width: 56, height: 56 }} className="pointer-events-none" />;
+};
+
+const HorizontalPreviewCarousel: React.FC<{
+  kind: PreviewKind;
+  options: string[];
+  value: number;
+  onChange: (idx: number) => void;
+}> = ({ kind, options, value, onChange }) => (
+  <div className="my-2">
+    <div className="cozy-scroll-x flex snap-x gap-2.5 overflow-x-auto pb-2 pt-1">
+      {options.map((label, idx) => {
+        const selected = idx === value;
+        return (
+          <button
+            key={`${kind}-${idx}`}
+            type="button"
+            onClick={() => onChange(idx)}
+            className="relative flex w-[94px] shrink-0 cursor-pointer snap-start flex-col items-center rounded-[16px] px-2 py-2.5 transition-all duration-150 hover:-translate-y-0.5 hover:brightness-110 active:scale-[0.95] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFD97D]/70"
+            style={{
+              background: selected
+                ? 'linear-gradient(160deg, rgba(255, 217, 125, 0.28) 0%, rgba(16, 48, 40, 0.72) 100%)'
+                : 'rgba(6, 20, 18, 0.56)',
+              border: `1.5px solid ${selected ? '#FFD97D' : 'rgba(255, 255, 255, 0.14)'}`,
+              boxShadow: selected
+                ? '0 6px 16px rgba(255, 217, 125, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.2)'
+                : 'inset 0 1px 0 rgba(255, 255, 255, 0.05)',
+            }}
+          >
+            {selected && (
+              <span
+                className="absolute top-1.5 right-1.5 flex h-4 w-4 items-center justify-center rounded-full"
+                style={{
+                  background: 'linear-gradient(135deg, #FFE39A 0%, #F0B43E 100%)',
+                  color: '#0B211A',
+                }}
+              >
+                <Check className="h-2.5 w-2.5 stroke-[3]" />
+              </span>
+            )}
+            <PreviewThumbnail kind={kind} index={idx} />
+            <span
+              className="mt-1 line-clamp-2 text-center text-[11px] font-bold leading-tight"
+              style={{ color: selected ? '#FFE39A' : '#E2EFE9' }}
+            >
+              {label}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+    <p className="text-[11px] text-[#8FAEA2]">↔ Glisse horizontalement pour découvrir tous les modèles</p>
+  </div>
+);
+
+export const SettingsPanel: React.FC<SettingsPanelProps> = ({
+  settings,
+  onUpdate,
+  onUpdateMany,
+  onTrigger,
+  onTestBellSound,
+  onTestVibration,
+  isSnowmanStanding,
+  onClose,
+  toast,
+  showToast,
+}) => {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [activeTab, setActiveTab] = useState<TabId>('ambiance');
+  const [openSection, setOpenSection] = useState<string | null>('decor');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activePreset, setActivePreset] = useState<string | null>(null);
+
+  const normalizedQuery = normalizeSearch(searchQuery);
+  const isSearching = normalizedQuery.length > 0;
+
+  const visibleSectionIds = useMemo(() => {
+    if (isSearching) {
+      return new Set(
+        SECTION_META.filter((m) => normalizeSearch(m.keywords).includes(normalizedQuery)).map(
+          (m) => m.id
+        )
+      );
+    }
+    return new Set(SECTION_META.filter((m) => m.tab === activeTab).map((m) => m.id));
+  }, [activeTab, isSearching, normalizedQuery]);
+
+  const showSection = (id: string) => visibleSectionIds.has(id);
+  const isSectionOpen = (id: string) => (isSearching ? true : openSection === id);
+
+  // Smart accordion: opening a card closes any previously open card
+  const toggleSection = (id: string) => {
+    setOpenSection((prev) => (prev === id ? null : id));
+  };
+
+  const handleTabChange = (tab: TabId) => {
+    setActiveTab(tab);
+    if (isSearching) setSearchQuery('');
+    const defaultOpen: Record<TabId, string | null> = {
+      ambiance: 'decor',
+      personnages: 'santa',
+      effets: 'stalactites',
+      export: 'export',
+    };
+    setOpenSection(defaultOpen[tab]);
+  };
+
+  const handleUpdate = <K extends keyof CozySettings>(key: K, value: CozySettings[K]) => {
+    setActivePreset(null);
+    onUpdate(key, value);
+  };
+
+  const handleUpdateMany = (patch: Partial<CozySettings>) => {
+    setActivePreset(null);
+    onUpdateMany(patch);
+  };
+
+  const applyPreset = (preset: PresetDef) => {
+    setActivePreset(preset.id);
+    onUpdateMany(preset.patch);
+    showToast(`Ambiance « ${preset.label} » appliquée`);
+  };
+
+  const toggleStarColor = (idx: number) => {
+    const current = Array.isArray(settings.stars_colors) ? settings.stars_colors : [0];
+    if (current.includes(idx)) {
+      if (current.length <= 1) {
+        showToast('Garde au moins une couleur sélectionnée');
+        return;
+      }
+      handleUpdate(
+        'stars_colors',
+        current.filter((c) => c !== idx)
+      );
+    } else {
+      handleUpdate('stars_colors', [...current, idx]);
+    }
+  };
+
+  const disabledSet = new Set(Array.isArray(settings.ledge_disabled) ? settings.ledge_disabled : []);
+  const gridColsCount = 3 + settings.grid_cols;
+  const gridRowsCount = 3 + settings.grid_rows;
+  const totalGridSlots = gridColsCount * gridRowsCount;
+  const totalSlots = totalGridSlots + settings.dock_n;
+
+  const toggleLedgeSlot = (slotIdx: number) => {
+    const next = new Set(disabledSet);
+    if (next.has(slotIdx)) next.delete(slotIdx);
+    else next.add(slotIdx);
+    handleUpdate('ledge_disabled', Array.from(next).sort((a, b) => a - b));
+  };
+
+  const enableAllLedgeSlots = () => {
+    handleUpdate('ledge_disabled', []);
+    showToast('Toutes les cases activées');
+  };
+
+  const disableAllLedgeSlots = () => {
+    const all = Array.from({ length: totalSlots }, (_, idx) => idx);
+    handleUpdate('ledge_disabled', all);
+    showToast('Toutes les cases désactivées');
+  };
+
+  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result;
+      if (typeof result === 'string') {
+        handleUpdateMany({ bgDataUrl: result, hasbg: true });
+        showToast('Photo enregistrée');
+      }
+    };
+    reader.onerror = () => showToast('Impossible de lire cette photo');
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const downloadExportFile = async (url: string, filename: string) => {
+    try {
+      showToast(`Téléchargement de ${filename}...`);
+      const res = await fetch(url);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objUrl), 3000);
+    } catch {
+      showToast('Erreur lors du téléchargement');
+    }
+  };
+
+  const freqLabel4 = (v: number) =>
+    v === 0 ? 'rare (~15 min)' : v === 1 ? 'normale (~8 min)' : v === 2 ? 'fréquente (~4 min)' : 'très fréquente (~1,5 min)';
+
+  const vibAnyOn = settings.vib_bell_on || settings.vib_firework_on;
+  const plowAnyOn = settings.tap_plow_on || settings.plowfreq > 0;
+  const tiltAnyOn = settings.tilt_snow || settings.tilt_man || settings.tilt_ledge;
+
+  const tabCounts: Partial<Record<TabId, { on: number; total: number }>> = {
+    ambiance: {
+      on: [settings.snow_on, settings.stars_on, settings.sounds_on, vibAnyOn].filter(Boolean).length,
+      total: 4,
+    },
+    personnages: {
+      on: [settings.santa_on, settings.snowman_on, settings.elves_on, settings.yeti_on].filter(Boolean).length,
+      total: 4,
+    },
+    effets: {
+      on: [settings.stalactites_on, plowAnyOn, settings.ledge_on, tiltAnyOn].filter(Boolean).length,
+      total: 4,
+    },
+  };
+
+  return (
+    <div
+      className="cozy-backdrop-in fixed inset-0 z-30 flex justify-end backdrop-blur-[2px]"
+      style={{ backgroundColor: 'rgba(4, 12, 14, 0.42)' }}
+      onClick={onClose}
+    >
+      <div
+        className="cozy-panel-in relative flex h-full w-full max-w-[440px] flex-col border-l border-[#FFD97D]/20 shadow-2xl backdrop-blur-2xl"
+        style={{
+          background:
+            'radial-gradient(ellipse at 85% 0%, rgba(255, 217, 125, 0.14) 0%, transparent 45%), radial-gradient(ellipse at 0% 30%, rgba(16, 185, 129, 0.1) 0%, transparent 50%), linear-gradient(180deg, rgba(11, 35, 31, 0.9) 0%, rgba(7, 21, 22, 0.94) 100%)',
+          boxShadow: '-18px 0 50px rgba(0, 0, 0, 0.5)',
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Top bar: title + close + presets + search + 4 tabs */}
+        <div
+          className="shrink-0 border-b border-white/10 px-4 pt-3.5 pb-2.5"
+          style={{ backgroundColor: 'rgba(8, 25, 23, 0.65)' }}
+        >
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div>
+              <h1 className="text-[20px] font-bold leading-tight tracking-[-0.01em] text-[#FFE39A]">
+                🎄 Cozy Neige
+              </h1>
+              <p className="text-[11.5px] text-[#9FBAB0]">
+                Ambiance &amp; réglages du fond d&apos;écran
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fermer les réglages"
+              className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#FFE39A] shadow-md transition-all duration-150 hover:scale-105 hover:bg-white/15 active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFD97D]/70"
+              style={{
+                backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                border: '1px solid rgba(255, 217, 125, 0.35)',
+              }}
+            >
+              <X className="h-4.5 w-4.5" />
+            </button>
+          </div>
+
+          {/* 1-click presets */}
+          <div className="mb-2.5 grid grid-cols-2 gap-1.5">
+            {PRESETS.map((preset) => {
+              const selected = activePreset === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => applyPreset(preset)}
+                  className={`cozy-action-btn flex cursor-pointer items-center gap-2 rounded-[14px] px-2.5 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFD97D]/70 ${
+                    selected ? 'cozy-pulse-once' : ''
+                  }`}
+                  style={{
+                    background: selected
+                      ? 'linear-gradient(135deg, rgba(255, 217, 125, 0.28) 0%, rgba(16, 185, 129, 0.14) 100%)'
+                      : 'rgba(255, 255, 255, 0.065)',
+                    border: `1px solid ${
+                      selected ? 'rgba(255, 217, 125, 0.72)' : 'rgba(255, 255, 255, 0.11)'
+                    }`,
+                    boxShadow: selected
+                      ? '0 4px 16px rgba(255, 217, 125, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.2)'
+                      : 'inset 0 1px 0 rgba(255, 255, 255, 0.05)',
+                  }}
+                >
+                  <span className="text-[16px] leading-none">{preset.emoji}</span>
+                  <span className="min-w-0 flex-1">
+                    <span
+                      className="block truncate text-[12px] font-bold leading-tight"
+                      style={{ color: selected ? '#FFE39A' : '#F1F6F4' }}
+                    >
+                      {preset.label}
+                    </span>
+                    <span className="block truncate text-[10px] text-[#9FBAB0]">
+                      {preset.desc}
+                    </span>
+                  </span>
+                  {selected && (
+                    <span
+                      className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full"
+                      style={{
+                        background: 'linear-gradient(135deg, #FFE39A 0%, #F0B43E 100%)',
+                        color: '#0B211A',
+                      }}
+                    >
+                      <Check className="h-3 w-3 stroke-[3]" />
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Search bar */}
+          <div className="relative mb-2.5">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#8FAEA2]" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Rechercher un réglage…"
+              aria-label="Rechercher un réglage"
+              className="w-full rounded-[14px] border border-white/12 bg-black/30 py-2 pr-8 pl-9 text-[13px] text-[#F1F6F4] placeholder-[#8FAEA2] outline-none transition-all duration-150 focus:border-[#FFD97D]/60 focus:bg-black/40 focus:ring-2 focus:ring-[#FFD97D]/15"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                aria-label="Effacer la recherche"
+                onClick={() => setSearchQuery('')}
+                className="absolute top-1/2 right-2 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-[#B9CFC3] transition hover:bg-white/15 active:scale-90"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* 4 category tabs with live active counters */}
+          <div className="grid grid-cols-4 gap-1.5 rounded-[14px] bg-black/25 p-1">
+            {TABS.map((tab) => {
+              const selected = !isSearching && activeTab === tab.id;
+              const counts = tabCounts[tab.id];
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => handleTabChange(tab.id)}
+                  className="relative flex cursor-pointer flex-col items-center justify-center rounded-[11px] px-1 py-1.5 text-center transition-all duration-200 hover:brightness-110 active:scale-[0.94] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFD97D]/70"
+                  style={{
+                    background: selected
+                      ? 'linear-gradient(135deg, #FFE39A 0%, #F0B43E 100%)'
+                      : 'transparent',
+                    color: selected ? '#0B211A' : '#DCEAE4',
+                    boxShadow: selected
+                      ? '0 4px 14px rgba(240, 180, 62, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.55)'
+                      : 'none',
+                  }}
+                >
+                  {counts && (
+                    <span
+                      className="absolute top-1 right-1 rounded-full px-1 text-[8.5px] font-bold leading-tight tabular-nums"
+                      style={{
+                        backgroundColor: selected
+                          ? 'rgba(11, 33, 26, 0.16)'
+                          : counts.on > 0
+                            ? 'rgba(16, 185, 129, 0.25)'
+                            : 'rgba(255, 255, 255, 0.08)',
+                        color: selected
+                          ? '#0B211A'
+                          : counts.on > 0
+                            ? '#6EE7B7'
+                            : '#8FA39B',
+                      }}
+                    >
+                      {counts.on}
+                    </span>
+                  )}
+                  <span className="text-[14px] leading-none">{tab.emoji}</span>
+                  <span className="mt-1 line-clamp-1 text-[10px] font-bold leading-tight">
+                    {tab.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Scrollable content area */}
+        <div
+          key={isSearching ? 'search' : activeTab}
+          className="cozy-scroll cozy-tab-content flex-1 overflow-y-auto scroll-smooth px-4 pt-3.5 pb-12"
+        >
+          {isSearching && (
+            <p className="mb-2.5 text-[12px] text-[#9FBAB0]">
+              {visibleSectionIds.size === 0
+                ? `Aucun réglage ne correspond à « ${searchQuery} ».`
+                : `${visibleSectionIds.size} section${visibleSectionIds.size > 1 ? 's' : ''} trouvée${visibleSectionIds.size > 1 ? 's' : ''} pour « ${searchQuery} »`}
+            </p>
+          )}
+
+          {/* ================= AMBIANCE ================= */}
+
+          {/* Decor, heure et photo */}
+          {showSection('decor') && (
+            <Card
+              title="🖼️ Décor & ciel"
+              open={isSectionOpen('decor')}
+              onToggle={() => toggleSection('decor')}
+            >
+              <Note>
+                Choisis un décor de Noël : le ciel suit l&apos;heure réelle (nuit, aube, matin, midi,
+                après-midi, coucher de soleil).
+              </Note>
+              <ChoiceGrid
+                options={[
+                  '🌨️ Hiver',
+                  '🌲 Forêt',
+                  '🏔️ Chalet',
+                  '🏘️ Village',
+                  '🧊 Lac gelé',
+                  '🎄 Sapin',
+                  '🌌 Aurores',
+                  '🎪 Marché de Noël',
+                ]}
+                value={settings.scene}
+                cols={3}
+                onChange={(v) => handleUpdate('scene', v)}
+              />
+              <ToggleRow
+                label="Le ciel suit l'heure réelle"
+                checked={settings.cycle_on}
+                onChange={(v) => handleUpdate('cycle_on', v)}
+              />
+              <SliderRow
+                label="Heure simulée (pour tester)"
+                value={settings.sim_hour}
+                max={24}
+                format={(v) => (v === 0 ? 'heure réelle' : `${v - 1} h`)}
+                onChange={(v) => handleUpdate('sim_hour', v)}
+              />
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={handlePhotoUpload}
+              />
+              <ActionButton
+                label="Choisir une photo de fond"
+                color="#2E7D32"
+                onClick={() => fileInputRef.current?.click()}
+              />
+              <ActionButton
+                label="Retirer la photo (revenir au décor)"
+                color="#37474F"
+                onClick={() => {
+                  handleUpdateMany({ hasbg: false, bgDataUrl: null });
+                  showToast('Photo retirée');
+                }}
+              />
+              <SliderRow
+                label="Assombrir la photo"
+                value={settings.dim}
+                max={80}
+                onChange={(v) => handleUpdate('dim', v)}
+              />
+              <Note>
+                Une photo choisie remplace le décor intégré. Le ciel « Nuit » reste toujours nocturne.
+              </Note>
+            </Card>
+          )}
+
+          {/* La neige */}
+          {showSection('snow') && (
+            <Card
+              title="❄️ Neige"
+              open={isSectionOpen('snow')}
+              onToggle={() => toggleSection('snow')}
+              switchChecked={settings.snow_on}
+              onSwitchChange={(v) => handleUpdate('snow_on', v)}
+            >
+              <ToggleRow
+                label="Flocons réalistes & effets naturels"
+                checked={settings.snow_realistic}
+                onChange={(v) => handleUpdate('snow_realistic', v)}
+              />
+              <p className="mt-2 text-[14px] text-[#F3F7F4]">Taille des flocons</p>
+              <ChoiceGrid
+                options={['❄ Petits', '❅ Moyens', '❆ Gros']}
+                value={settings.flake_size}
+                cols={3}
+                onChange={(v) => handleUpdate('flake_size', v)}
+              />
+              <p className="mt-2.5 text-[14px] text-[#F3F7F4]">Style des flocons</p>
+              <ChoiceGrid
+                options={['❄ Classiques', '✳ Cristaux', '〰 Flocons plats', '🌨 Mix naturel']}
+                value={settings.flake_style}
+                cols={2}
+                onChange={(v) => handleUpdate('flake_style', v)}
+              />
+              <SliderRow
+                label="Densité des flocons"
+                value={settings.density}
+                max={100}
+                onChange={(v) => handleUpdate('density', v)}
+              />
+              <SliderRow
+                label="Vitesse de chute"
+                value={settings.speed}
+                max={100}
+                onChange={(v) => handleUpdate('speed', v)}
+              />
+              <SliderRow
+                label="Accumulation au sol (vitesse)"
+                value={settings.accum}
+                max={100}
+                onChange={(v) => handleUpdate('accum', v)}
+              />
+              <SliderRow
+                label="Hauteur maximale de la neige au sol"
+                value={settings.maxpile}
+                max={100}
+                onChange={(v) => handleUpdate('maxpile', v)}
+              />
+              <Note>
+                Touche l&apos;écran : les flocons s&apos;écartent autour de ton curseur. En mode réaliste : profondeur 3D, flou de premier plan, bourrasques de vent et reflets de lumière.
+              </Note>
+            </Card>
+          )}
+
+          {/* Etoiles filantes */}
+          {showSection('stars') && (
+            <Card
+              title="🌠 Étoiles filantes"
+              open={isSectionOpen('stars')}
+              onToggle={() => toggleSection('stars')}
+              switchChecked={settings.stars_on}
+              onSwitchChange={(v) => handleUpdate('stars_on', v)}
+            >
+              <ToggleRow
+                label="Seulement la nuit (18 h – 7 h)"
+                checked={settings.stars_night}
+                onChange={(v) => handleUpdate('stars_night', v)}
+              />
+              <SliderRow
+                label="Fréquence"
+                value={settings.stars_freq}
+                max={3}
+                format={(v) =>
+                  v === 0 ? 'rare' : v === 1 ? 'normale' : v === 2 ? 'fréquente' : 'très fréquente'
+                }
+                onChange={(v) => handleUpdate('stars_freq', v)}
+              />
+              <SliderRow
+                label="Vitesse des étoiles filantes"
+                value={settings.stars_speed}
+                max={100}
+                format={(v) => `${Math.round(35 + v * 1.85)} %`}
+                onChange={(v) => handleUpdate('stars_speed', v)}
+              />
+              <p className="mt-2.5 mb-1 text-[14px] text-[#F3F7F4]">
+                Couleurs des étoiles filantes (choix multiple)
+              </p>
+              <div className="my-2 grid grid-cols-2 gap-2">
+                {STAR_COLOR_OPTIONS.map((opt, idx) => {
+                  const selected = (settings.stars_colors || [0]).includes(idx);
+                  return (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      onClick={() => toggleStarColor(idx)}
+                      className="flex cursor-pointer items-center gap-2 rounded-[14px] px-3 py-2 text-left text-[12px] font-bold transition-all duration-150 hover:brightness-110 active:scale-[0.95] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFD97D]/70"
+                      style={{
+                        background: selected
+                          ? 'linear-gradient(135deg, rgba(255, 217, 125, 0.26) 0%, rgba(255, 255, 255, 0.08) 100%)'
+                          : 'rgba(255, 255, 255, 0.07)',
+                        color: selected ? '#FFE39A' : '#EBF4F0',
+                        border: `1px solid ${selected ? '#FFD97D' : 'rgba(255, 255, 255, 0.14)'}`,
+                        boxShadow: selected ? `0 0 12px ${opt.hex}33` : 'none',
+                      }}
+                    >
+                      <span
+                        className="inline-block h-3.5 w-3.5 shrink-0 rounded-full ring-1 ring-white/50"
+                        style={{
+                          backgroundColor: opt.hex,
+                          boxShadow: selected ? `0 0 8px ${opt.hex}` : 'none',
+                        }}
+                      />
+                      <span className="min-w-0 flex-1 truncate">{opt.label}</span>
+                      {selected && <Check className="h-3.5 w-3.5 shrink-0 text-[#FFE39A]" />}
+                    </button>
+                  );
+                })}
+              </div>
+              <Note>Elles apparaissent sur la nuit étoilée ou sur une photo sombre.</Note>
+            </Card>
+          )}
+
+          {/* Sons de Noel optionnels */}
+          {showSection('sounds') && (
+            <Card
+              title="🔊 Sons"
+              open={isSectionOpen('sounds')}
+              onToggle={() => toggleSection('sounds')}
+              switchChecked={settings.sounds_on}
+              onSwitchChange={(v) => handleUpdate('sounds_on', v)}
+            >
+              <p className="mt-1 mb-1 text-[14px] text-[#F3F7F4]">
+                Son de la cloche / grelot (8 modèles)
+              </p>
+              <ChoiceGrid
+                options={BELL_SOUND_OPTIONS}
+                value={settings.bell_sound}
+                cols={2}
+                onChange={(v) => handleUpdate('bell_sound', v)}
+              />
+              <ActionButton
+                label="🔊 Tester le son de cloche"
+                color="#2E7D32"
+                onClick={() => {
+                  onTestBellSound();
+                  showToast('Son testé !');
+                }}
+              />
+              <Note>
+                Inclut le tintement choisi au toucher de la cloche, un doux souffle de vent et grelots
+                lors du passage du traîneau, et le crépitement des feux d&apos;artifice sur les cadeaux.
+              </Note>
+            </Card>
+          )}
+
+          {/* Vibrations cloche & feux d'artifice */}
+          {showSection('vibrations') && (
+            <Card
+              title="📳 Vibrations"
+              open={isSectionOpen('vibrations')}
+              onToggle={() => toggleSection('vibrations')}
+              switchChecked={vibAnyOn}
+              onSwitchChange={(v) =>
+                handleUpdateMany({ vib_bell_on: v, vib_firework_on: v })
+              }
+            >
+              <ToggleRow
+                label="Vibration de la cloche"
+                checked={settings.vib_bell_on}
+                onChange={(v) => handleUpdate('vib_bell_on', v)}
+              />
+              <ToggleRow
+                label="Vibration des feux d'artifice"
+                checked={settings.vib_firework_on}
+                onChange={(v) => handleUpdate('vib_firework_on', v)}
+              />
+              <SliderRow
+                label="Longueur de la vibration"
+                value={settings.vib_duration}
+                max={100}
+                format={(v) => `${30 + v * 2} %`}
+                onChange={(v) => handleUpdate('vib_duration', v)}
+              />
+              <ActionButton
+                label="📳 Tester la vibration"
+                color="#1B5E20"
+                onClick={() => {
+                  onTestVibration();
+                  showToast('Vibration testée !');
+                }}
+              />
+              <Note>
+                Active ou coupe séparément les vibrations au toucher de la cloche et à l&apos;explosion
+                des feux d&apos;artifice sur les cadeaux, et règle leur longueur (de courte à longue).
+              </Note>
+            </Card>
+          )}
+
+          {/* ================= PERSONNAGES ================= */}
+
+          {/* Pere Noel & cloche */}
+          {showSection('santa') && (
+            <Card
+              title="🎅 Père Noël & cloche"
+              open={isSectionOpen('santa')}
+              onToggle={() => toggleSection('santa')}
+              switchChecked={settings.santa_on}
+              onSwitchChange={(v) => handleUpdate('santa_on', v)}
+              dimBodyWhenOff={false}
+            >
+              <div
+                aria-disabled={!settings.santa_on}
+                className={
+                  !settings.santa_on ? 'pointer-events-none select-none opacity-40' : ''
+                }
+              >
+                {!settings.santa_on && (
+                  <p className="mb-2 rounded-[12px] border border-white/10 bg-black/20 px-3 py-1.5 text-[12px] text-[#C8D6CE]">
+                    Traîneau désactivé — active l&apos;interrupteur du titre pour régler le Père Noël.
+                  </p>
+                )}
+                <SettingImage src="/assets/arrival_1.png" alt="Le Père Noël" />
+                <SliderRow
+                  label="Fréquence de passage"
+                  value={settings.santa_freq}
+                  max={3}
+                  format={freqLabel4}
+                  onChange={(v) => handleUpdate('santa_freq', v)}
+                />
+                <SliderRow
+                  label="Vitesse du traîneau"
+                  value={settings.santa_speed}
+                  max={100}
+                  format={(v) => `${100 + 2 * v} dp/s`}
+                  onChange={(v) => handleUpdate('santa_speed', v)}
+                />
+                <SliderRow
+                  label="Hauteur du passage"
+                  value={settings.santa_height}
+                  max={100}
+                  format={(v) => `${5 + Math.floor((55 * v) / 100)} % de l’écran`}
+                  onChange={(v) => handleUpdate('santa_height', v)}
+                />
+                <SliderRow
+                  label="Nombre de cadeaux"
+                  value={settings.santa_gifts}
+                  min={1}
+                  max={10}
+                  format={(v) => `${v}`}
+                  onChange={(v) => handleUpdate('santa_gifts', v)}
+                />
+                <ActionButton
+                  label="Faire passer le traîneau maintenant"
+                  color="#C62828"
+                  onClick={() => {
+                    onTrigger('call_santa');
+                    showToast('Le traîneau passe dans le ciel !');
+                  }}
+                />
+              </div>
+
+              <div className="my-3 border-t border-white/15 pt-2">
+                <ToggleRow
+                  label="Cloche / boule interactive"
+                  checked={settings.bell_on}
+                  onChange={(v) => handleUpdate('bell_on', v)}
+                />
+                <div
+                  aria-disabled={!settings.bell_on}
+                  className={
+                    !settings.bell_on ? 'pointer-events-none select-none opacity-40' : ''
+                  }
+                >
+                  <p className="mt-1.5 mb-1 text-[14px] text-[#F3F7F4]">
+                    Cloches, grelots (10) &amp; boules de Noël (5)
+                  </p>
+                  <HorizontalPreviewCarousel
+                    kind="bell"
+                    options={BELL_STYLE_OPTIONS}
+                    value={settings.bell_style}
+                    onChange={(v) => handleUpdate('bell_style', v)}
+                  />
+                  <SliderRow
+                    label="Position horizontale (gauche ↔ droite)"
+                    value={settings.bell_x}
+                    max={100}
+                    onChange={(v) => handleUpdate('bell_x', v)}
+                  />
+                  <SliderRow
+                    label="Hauteur sur l'écran (haut ↔ bas)"
+                    value={settings.bell_y}
+                    max={90}
+                    onChange={(v) => handleUpdate('bell_y', v)}
+                  />
+                  <SliderRow
+                    label="Longueur de la ficelle"
+                    value={settings.bell_cord}
+                    max={100}
+                    onChange={(v) => handleUpdate('bell_cord', v)}
+                  />
+                </div>
+              </div>
+              <Note>
+                Le Père Noël traverse le ciel en traîneau avec ses rennes et laisse tomber des cadeaux.
+                Appuie sur la cloche ou la boule à neige à l&apos;endroit choisi sur l&apos;écran pour
+                lancer son passage, ou sur un cadeau au sol pour le faire exploser en feu
+                d&apos;artifice multicolore !
+              </Note>
+            </Card>
+          )}
+
+          {/* Bonhomme de neige */}
+          {showSection('snowman') && (
+            <Card
+              title="⛄ Bonhomme de neige"
+              open={isSectionOpen('snowman')}
+              onToggle={() => toggleSection('snowman')}
+              switchChecked={settings.snowman_on}
+              onSwitchChange={(v) => handleUpdate('snowman_on', v)}
+            >
+              <p className="mt-1 mb-1 text-[14px] text-[#F3F7F4]">
+                Position par rapport aux applications
+              </p>
+              <ChoiceGrid
+                options={['Derrière les applications', 'Devant les applications']}
+                value={settings.snowman_front ? 1 : 0}
+                cols={2}
+                onChange={(v) => handleUpdate('snowman_front', v === 1)}
+              />
+              <p className="mt-2.5 mb-1 text-[14px] text-[#F3F7F4]">
+                Choisir le bonhomme de neige à 3 boules (5 modèles)
+              </p>
+              <HorizontalPreviewCarousel
+                kind="snowman"
+                options={SNOWMAN_STYLE_OPTIONS}
+                value={settings.snowman_style}
+                onChange={(v) => handleUpdate('snowman_style', v)}
+              />
+              <SliderRow
+                label="Taille du bonhomme de neige"
+                value={settings.size_snowman}
+                max={100}
+                format={(v) => `${50 + v} %`}
+                onChange={(v) => handleUpdate('size_snowman', v)}
+              />
+              <SliderRow
+                label="Sensibilité aux chocs"
+                value={settings.shake}
+                max={100}
+                onChange={(v) => handleUpdate('shake', v)}
+              />
+              <ActionButton
+                label="Secouer / faire tomber le bonhomme"
+                color="#C62828"
+                onClick={() => {
+                  onTrigger('call_shake');
+                  showToast('Secousse déclenchée !');
+                }}
+              />
+              <Note>
+                La nuit, il tient une lanterne dorée qui éclaire la neige ; le jour, il porte des
+                lunettes de soleil. Déplace-le n&apos;importe où à l&apos;écran : il reste droit en
+                s&apos;inclinant légèrement vers ton mouvement, retombe toujours droit au sol quand tu le
+                lâches, et se casse puis se reconstruit si tu le lâches au-dessus de la moitié de
+                l&apos;écran !
+              </Note>
+            </Card>
+          )}
+
+          {/* Lutins de Noel */}
+          {showSection('elves') && (
+            <Card
+              title="🧝 Lutins"
+              open={isSectionOpen('elves')}
+              onToggle={() => toggleSection('elves')}
+              switchChecked={settings.elves_on}
+              onSwitchChange={(v) => handleUpdate('elves_on', v)}
+            >
+              <p className="mt-1 mb-1 text-[14px] text-[#F3F7F4]">
+                Choisir le modèle des lutins (10 styles)
+              </p>
+              <HorizontalPreviewCarousel
+                kind="elf"
+                options={ELF_STYLE_OPTIONS}
+                value={settings.elf_style}
+                onChange={(v) => handleUpdate('elf_style', v)}
+              />
+              <p className="mt-2.5 mb-1 text-[14px] text-[#F3F7F4]">
+                Action des lutins
+              </p>
+              <ChoiceGrid
+                options={['Boules de neige', 'Mini bonhomme', 'Pousser bonhomme', 'Au hasard']}
+                value={settings.elf_mode}
+                cols={2}
+                onChange={(v) => handleUpdate('elf_mode', v)}
+              />
+              <SliderRow
+                label="Taille du splash de neige"
+                value={settings.splat_size}
+                max={100}
+                format={(v) => `${50 + v} %`}
+                onChange={(v) => handleUpdate('splat_size', v)}
+              />
+              <SliderRow
+                label="Temps entre les visites"
+                value={settings.elf_interval}
+                max={59}
+                format={(v) => `${1 + v} min`}
+                onChange={(v) => handleUpdate('elf_interval', v)}
+              />
+              <SliderRow
+                label="Vitesse de déplacement"
+                value={settings.elf_speed}
+                max={100}
+                format={(v) => `${30 + Math.floor((140 * v) / 100)} %`}
+                onChange={(v) => handleUpdate('elf_speed', v)}
+              />
+              <SliderRow
+                label="Taille des lutins"
+                value={settings.elf_size}
+                max={100}
+                format={(v) => `${25 + Math.floor((125 * v) / 100)} %`}
+                onChange={(v) => handleUpdate('elf_size', v)}
+              />
+              <ActionButton
+                label="Faire venir les lutins maintenant"
+                color="#2E7D32"
+                onClick={() => {
+                  if (settings.elf_mode === 2 && !isSnowmanStanding()) {
+                    showToast('Le bonhomme doit être debout pour que les lutins le poussent !');
+                    return;
+                  }
+                  onTrigger('call_elves');
+                  showToast('Les lutins arrivent !');
+                }}
+              />
+              <Note>
+                Les lutins peuvent lancer des boules de neige, construire un mini bonhomme ou pousser le
+                bonhomme de neige un peu à droite et à gauche au sol avant de repartir. À deux, deux
+                modèles différents s&apos;entraident !
+              </Note>
+            </Card>
+          )}
+
+          {/* Yeti */}
+          {showSection('yeti') && (
+            <Card
+              title="🐾 Yéti"
+              open={isSectionOpen('yeti')}
+              onToggle={() => toggleSection('yeti')}
+              switchChecked={settings.yeti_on}
+              onSwitchChange={(v) => handleUpdate('yeti_on', v)}
+            >
+              <p className="mt-1 mb-1 text-[14px] text-[#F3F7F4]">
+                Choisir le style du Yéti (10 modèles)
+              </p>
+              <HorizontalPreviewCarousel
+                kind="yeti"
+                options={YETI_STYLE_OPTIONS}
+                value={settings.yeti_style}
+                onChange={(v) => handleUpdate('yeti_style', v)}
+              />
+              <SliderRow
+                label="Fréquence d'apparition"
+                value={settings.yeti_freq}
+                max={3}
+                format={freqLabel4}
+                onChange={(v) => handleUpdate('yeti_freq', v)}
+              />
+              <SliderRow
+                label="Taille du yéti"
+                value={settings.yeti_pct}
+                max={140}
+                onChange={(v) => handleUpdate('yeti_pct', v)}
+              />
+              <SliderRow
+                label="Vitesse de déplacement"
+                value={settings.yeti_speed}
+                max={100}
+                onChange={(v) => handleUpdate('yeti_speed', v)}
+              />
+              <ActionButton
+                label="Faire surgir le yéti maintenant"
+                color="#C62828"
+                onClick={() => {
+                  if (!isSnowmanStanding()) {
+                    showToast('Le bonhomme doit être debout pour que le Yéti descende !');
+                    return;
+                  }
+                  onTrigger('call_yeti');
+                  showToast('Le Yéti descend en rappel !');
+                }}
+              />
+              <Note>
+                Le Yéti descend uniquement si le bonhomme de neige est debout (et jamais pile au-dessus
+                de lui), puis le casse et remonte le long de la corde.
+              </Note>
+            </Card>
+          )}
+
+          {/* ================= EFFETS & ECRAN ================= */}
+
+          {/* Stalactites */}
+          {showSection('stalactites') && (
+            <Card
+              title="🧊 Stalactites"
+              open={isSectionOpen('stalactites')}
+              onToggle={() => toggleSection('stalactites')}
+              switchChecked={settings.stalactites_on}
+              onSwitchChange={(v) => handleUpdate('stalactites_on', v)}
+            >
+              <p className="mt-1 mb-1 text-[14px] text-[#F3F7F4]">
+                Style des stalactites
+              </p>
+              <ChoiceGrid
+                options={STALACTITE_STYLE_OPTIONS}
+                value={settings.stalactite_style}
+                cols={2}
+                onChange={(v) => handleUpdate('stalactite_style', v)}
+              />
+              <SliderRow
+                label="Quantité de stalactites"
+                value={settings.stalactite_count}
+                max={12}
+                format={(v) => `${2 + v}`}
+                onChange={(v) => handleUpdate('stalactite_count', v)}
+              />
+              <SliderRow
+                label="Taille des stalactites"
+                value={settings.stalactite_size}
+                max={100}
+                format={(v) => `${50 + v} %`}
+                onChange={(v) => handleUpdate('stalactite_size', v)}
+              />
+              <SliderRow
+                label="Transparence des stalactites"
+                value={settings.stalactite_opacity}
+                max={100}
+                onChange={(v) => handleUpdate('stalactite_opacity', v)}
+              />
+              <SliderRow
+                label="Délai de régénération"
+                value={settings.stalactite_regen}
+                max={115}
+                format={(v) => `${5 + v} s`}
+                onChange={(v) => handleUpdate('stalactite_regen', v)}
+              />
+              <Note>
+                Touche ou glisse sur une stalactite pour la faire tomber : elle se brise en éclats de
+                glace sur le sol.
+              </Note>
+            </Card>
+          )}
+
+          {/* Chasse-neige */}
+          {showSection('plow') && (
+            <Card
+              title="🚜 Chasse-neige"
+              open={isSectionOpen('plow')}
+              onToggle={() => toggleSection('plow')}
+              switchChecked={plowAnyOn}
+              onSwitchChange={(v) =>
+                v
+                  ? handleUpdateMany({
+                      tap_plow_on: true,
+                      plowfreq: settings.plowfreq > 0 ? settings.plowfreq : 2,
+                    })
+                  : handleUpdateMany({ tap_plow_on: false, plowfreq: 0 })
+              }
+            >
+              <SettingImage src="/assets/plow.png" alt="Le chasse-neige" />
+              <ToggleRow
+                label="Passage au toucher en bas écran"
+                checked={settings.tap_plow_on}
+                onChange={(v) => handleUpdate('tap_plow_on', v)}
+              />
+              <SliderRow
+                label="Fréquence de passage"
+                value={settings.plowfreq}
+                max={4}
+                format={(v) =>
+                  v === 0
+                    ? 'jamais'
+                    : v === 1
+                      ? 'rare (~10 min)'
+                      : v === 2
+                        ? 'normale (~5 min)'
+                        : v === 3
+                          ? 'fréquente (~2 min)'
+                          : 'très fréquente (~1 min)'
+                }
+                onChange={(v) => handleUpdate('plowfreq', v)}
+              />
+              <SliderRow
+                label="Vitesse de roulage"
+                value={settings.plowspeed}
+                max={100}
+                onChange={(v) => handleUpdate('plowspeed', v)}
+              />
+              <SliderRow
+                label="Taille du chasse-neige"
+                value={settings.size_plow}
+                max={100}
+                format={(v) => `${50 + v} %`}
+                onChange={(v) => handleUpdate('size_plow', v)}
+              />
+              <SliderRow
+                label="Hauteur du sautillement"
+                value={settings.plow_bounce}
+                max={100}
+                onChange={(v) => handleUpdate('plow_bounce', v)}
+              />
+              <ToggleRow
+                label="Neige soulevée derrière le chasse-neige"
+                checked={settings.plow_wake}
+                onChange={(v) => handleUpdate('plow_wake', v)}
+              />
+              <ToggleRow
+                label="Faire tout le tour de l'écran"
+                checked={settings.plow_loop}
+                onChange={(v) => handleUpdate('plow_loop', v)}
+              />
+              <ActionButton
+                label="Le faire passer maintenant"
+                color="#2E7D32"
+                onClick={() => {
+                  onTrigger('call_plow');
+                  showToast('Chasse-neige en route !');
+                }}
+              />
+              <Note>
+                Le gyrophare clignote, les roues tournent, l&apos;échappement fume et le tas de neige
+                grossit pendant la traversée.
+              </Note>
+              <Note>Tu peux aussi l&apos;appeler en touchant le bas de l&apos;écran.</Note>
+            </Card>
+          )}
+
+          {/* Neige sur les icones */}
+          {showSection('icons') && (
+            <Card
+              title="🏠 Neige sur icônes"
+              open={isSectionOpen('icons')}
+              onToggle={() => toggleSection('icons')}
+              switchChecked={settings.ledge_on}
+              onSwitchChange={(v) => handleUpdate('ledge_on', v)}
+            >
+              <SliderRow
+                label="Vitesse d'accumulation"
+                value={settings.ledge_rate}
+                max={100}
+                onChange={(v) => handleUpdate('ledge_rate', v)}
+              />
+              <Note>
+                La neige s&apos;accumule sur le dessus des icônes : quand il y en a trop, elle déborde
+                et tombe au sol en poussière très fine des deux côtés sans faire monter le niveau de la
+                neige au sol.
+              </Note>
+              <p className="mt-3.5 mb-1 text-[15px] font-bold text-[#FFD166]">
+                📐 Calibrage de la grille
+              </p>
+              <ToggleRow
+                label="Afficher la grille de repérage (rectangles roses)"
+                checked={settings.grid_show}
+                onChange={(v) => handleUpdate('grid_show', v)}
+              />
+              <SliderRow
+                label="Colonnes"
+                value={settings.grid_cols}
+                max={3}
+                format={(v) => `${3 + v}`}
+                onChange={(v) => handleUpdate('grid_cols', v)}
+              />
+              <SliderRow
+                label="Lignes"
+                value={settings.grid_rows}
+                max={6}
+                format={(v) => `${3 + v}`}
+                onChange={(v) => handleUpdate('grid_rows', v)}
+              />
+              <SliderRow
+                label="Marge en haut"
+                value={settings.grid_top}
+                max={30}
+                onChange={(v) => handleUpdate('grid_top', v)}
+              />
+              <SliderRow
+                label="Marge en bas (au-dessus du dock)"
+                value={settings.grid_bottom}
+                max={35}
+                onChange={(v) => handleUpdate('grid_bottom', v)}
+              />
+              <SliderRow
+                label="Position horizontale"
+                value={settings.grid_x}
+                max={100}
+                format={(v) => `${Math.trunc((v - 50) * 0.4)}%`}
+                onChange={(v) => handleUpdate('grid_x', v)}
+              />
+              <SliderRow
+                label="Position verticale"
+                value={settings.grid_y}
+                max={100}
+                format={(v) => `${Math.trunc((v - 50) * 0.4)}%`}
+                onChange={(v) => handleUpdate('grid_y', v)}
+              />
+              <SliderRow
+                label="Taille des icônes"
+                value={settings.icon_size}
+                max={44}
+                format={(v) => `${36 + v} dp`}
+                onChange={(v) => handleUpdate('icon_size', v)}
+              />
+              <SliderRow
+                label="Réglage fin vertical"
+                value={settings.icon_fine}
+                max={40}
+                format={(v) => `${v - 20} dp`}
+                onChange={(v) => handleUpdate('icon_fine', v)}
+              />
+              <SliderRow
+                label="Icônes dans le dock"
+                value={settings.dock_n}
+                max={6}
+                format={(v) => (v === 0 ? 'aucune' : `${v}`)}
+                onChange={(v) => handleUpdate('dock_n', v)}
+              />
+              <SliderRow
+                label="Hauteur du dock"
+                value={settings.dock_pos}
+                max={15}
+                onChange={(v) => handleUpdate('dock_pos', v)}
+              />
+
+              <p className="mt-4 mb-1 text-[15px] font-bold text-[#FFD166]">
+                📱 Schéma de ton écran d&apos;accueil
+              </p>
+              <Note>
+                Coche uniquement les cases où tu as des applications pour que la neige s&apos;accumule
+                uniquement dessus :
+              </Note>
+              <div className="my-2 flex gap-2">
+                <button
+                  type="button"
+                  onClick={enableAllLedgeSlots}
+                  className="cozy-action-btn flex-1 cursor-pointer rounded-[14px] px-3 py-2 text-[12px] font-bold text-white"
+                  style={{
+                    background: 'linear-gradient(135deg, #16A36E 0%, #0F6E4A 100%)',
+                    border: '1px solid rgba(255, 255, 255, 0.18)',
+                    boxShadow: '0 4px 12px rgba(22, 163, 110, 0.28)',
+                  }}
+                >
+                  ✓ Tout cocher
+                </button>
+                <button
+                  type="button"
+                  onClick={disableAllLedgeSlots}
+                  className="cozy-action-btn flex-1 cursor-pointer rounded-[14px] px-3 py-2 text-[12px] font-bold text-white"
+                  style={{
+                    background: 'linear-gradient(135deg, #435561 0%, #2B3942 100%)',
+                    border: '1px solid rgba(255, 255, 255, 0.15)',
+                  }}
+                >
+                  ✕ Tout décocher
+                </button>
+              </div>
+              <div
+                className="mt-2 rounded-[18px] p-3"
+                style={{
+                  backgroundColor: 'rgba(7, 18, 28, 0.72)',
+                  border: '1px solid rgba(255, 209, 102, 0.3)',
+                }}
+              >
+                <div
+                  className="grid gap-1.5"
+                  style={{ gridTemplateColumns: `repeat(${gridColsCount}, minmax(0, 1fr))` }}
+                >
+                  {Array.from({ length: totalGridSlots }, (_, idx) => {
+                    const active = !disabledSet.has(idx);
+                    return (
+                      <button
+                        key={`g-${idx}`}
+                        type="button"
+                        onClick={() => toggleLedgeSlot(idx)}
+                        className="flex h-10 flex-col items-center justify-center rounded-[10px] text-[11px] font-bold transition active:scale-95"
+                        style={{
+                          backgroundColor: active
+                            ? 'rgba(134, 191, 245, 0.25)'
+                            : 'rgba(255, 255, 255, 0.05)',
+                          color: active ? '#EAF4FF' : 'rgba(255,255,255,0.32)',
+                          border: `1.5px ${active ? 'solid #86BFF5' : 'dashed rgba(255,255,255,0.2)'}`,
+                        }}
+                        title={`Case ${idx + 1}`}
+                      >
+                        <span className="leading-none">{active ? '❄️ ✓' : '—'}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {settings.dock_n > 0 && (
+                  <>
+                    <div className="my-2 h-[1px] w-full bg-white/15" />
+                    <p className="mb-1.5 text-center text-[11px] font-semibold text-[#B9CFC3]">
+                      Dock du bas
+                    </p>
+                    <div
+                      className="grid gap-1.5"
+                      style={{ gridTemplateColumns: `repeat(${settings.dock_n}, minmax(0, 1fr))` }}
+                    >
+                      {Array.from({ length: settings.dock_n }, (_, k) => {
+                        const idx = totalGridSlots + k;
+                        const active = !disabledSet.has(idx);
+                        return (
+                          <button
+                            key={`d-${idx}`}
+                            type="button"
+                            onClick={() => toggleLedgeSlot(idx)}
+                            className="flex h-10 flex-col items-center justify-center rounded-[10px] text-[11px] font-bold transition active:scale-95"
+                            style={{
+                              backgroundColor: active
+                                ? 'rgba(255, 209, 102, 0.24)'
+                                : 'rgba(255, 255, 255, 0.05)',
+                              color: active ? '#FFD166' : 'rgba(255,255,255,0.32)',
+                              border: `1.5px ${active ? 'solid #FFD166' : 'dashed rgba(255,255,255,0.2)'}`,
+                            }}
+                            title={`Dock ${k + 1}`}
+                          >
+                            <span className="leading-none">{active ? '❄️ ✓' : '—'}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+            </Card>
+          )}
+
+          {/* Inclinaison */}
+          {showSection('tilt') && (
+            <Card
+              title="📱 Inclinaison"
+              open={isSectionOpen('tilt')}
+              onToggle={() => toggleSection('tilt')}
+              switchChecked={tiltAnyOn}
+              onSwitchChange={(v) =>
+                handleUpdateMany({ tilt_snow: v, tilt_man: v, tilt_ledge: v })
+              }
+            >
+              <ToggleRow
+                label="La neige du sol glisse dans le coin"
+                checked={settings.tilt_snow}
+                onChange={(v) => handleUpdate('tilt_snow', v)}
+              />
+              <ToggleRow
+                label="Le bonhomme de neige roule dans le coin"
+                checked={settings.tilt_man}
+                onChange={(v) => handleUpdate('tilt_man', v)}
+              />
+              <ToggleRow
+                label="La neige des icônes glisse en poudreuse"
+                checked={settings.tilt_ledge}
+                onChange={(v) => handleUpdate('tilt_ledge', v)}
+              />
+              <SliderRow
+                label="Sensibilité à l'inclinaison"
+                value={settings.tilt_sens}
+                max={100}
+                onChange={(v) => handleUpdate('tilt_sens', v)}
+              />
+              <SliderRow
+                label="Simuler l'inclinaison (bureau)"
+                value={settings.sim_tilt}
+                min={-100}
+                max={100}
+                format={(v) => (v === 0 ? 'plat (0 %)' : `${v > 0 ? '+' : ''}${v} %`)}
+                onChange={(v) => handleUpdate('sim_tilt', v)}
+              />
+              {settings.sim_tilt !== 0 && (
+                <ActionButton
+                  label="Remettre à plat"
+                  color="#37474F"
+                  onClick={() => handleUpdate('sim_tilt', 0)}
+                />
+              )}
+              <Note>
+                Penche vers la droite ou vers la gauche : la neige glisse et s&apos;entasse dans le
+                coin le plus bas, et le bonhomme de neige roule.
+              </Note>
+            </Card>
+          )}
+
+          {/* ================= APP & EXPORT ================= */}
+
+          {/* Export GitHub Actions build.yml & projet Android */}
+          {showSection('export') && (
+            <Card
+              title="📦 Export GitHub Actions"
+              open={isSectionOpen('export')}
+              onToggle={() => toggleSection('export')}
+            >
+              <Note>
+                Télécharge la structure Android simplifiée : un seul workflow{' '}
+                <strong className="text-[#FFD166]">.github/workflows/build.yml</strong>, les sources
+                Kotlin dans <strong className="text-[#FFD166]">android/</strong> et les images dans{' '}
+                <strong className="text-[#FFD166]">public/assets/</strong>.
+              </Note>
+              <div className="mt-3 flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadExportFile('/downloads/cozy-neige-latest.zip', 'cozy-neige-latest.zip')
+                  }
+                  className="cozy-action-btn flex w-full cursor-pointer items-center justify-center gap-2 rounded-[18px] px-4 py-3 text-[14px] font-bold text-white"
+                  style={{
+                    background: 'linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%)',
+                    border: '1px solid rgba(255, 255, 255, 0.2)',
+                    boxShadow: '0 6px 18px rgba(37, 99, 235, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.22)',
+                  }}
+                >
+                  <Download className="h-4 w-4" />
+                  <span>Télécharger toute la dernière version (.zip)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadExportFile('/downloads/cozy-neige-github.zip', 'cozy-neige-github.zip')
+                  }
+                  className="cozy-action-btn flex w-full cursor-pointer items-center justify-center gap-2 rounded-[18px] px-4 py-3 text-[14px] font-bold text-white"
+                  style={{
+                    background: 'linear-gradient(135deg, #16A36E 0%, #0F6E4A 100%)',
+                    border: '1px solid rgba(255, 255, 255, 0.2)',
+                    boxShadow: '0 6px 18px rgba(22, 163, 110, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.22)',
+                  }}
+                >
+                  <Download className="h-4 w-4" />
+                  <span>Télécharger le pack Android GitHub (.zip)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => downloadExportFile('/downloads/build.yml', 'build.yml')}
+                  className="cozy-action-btn flex w-full cursor-pointer items-center justify-center gap-2 rounded-[18px] px-4 py-2.5 text-[14px] font-bold text-white"
+                  style={{
+                    background: 'linear-gradient(135deg, #435561 0%, #2B3942 100%)',
+                    border: '1px solid rgba(255, 255, 255, 0.16)',
+                    boxShadow: '0 5px 14px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.16)',
+                  }}
+                >
+                  <Download className="h-4 w-4" />
+                  <span>Télécharger build.yml uniquement</span>
+                </button>
+              </div>
+              <Note>
+                Le pack Android GitHub contient .github/workflows/build.yml, android/*.kt et
+                public/assets/*.png prêts pour compiler l&apos;APK sur GitHub Actions.
+              </Note>
+            </Card>
+          )}
+        </div>
+
+        {toast && (
+          <div
+            key={toast}
+            className="cozy-toast-pop pointer-events-none fixed bottom-6 left-1/2 z-50 rounded-full px-4 py-2 text-sm font-semibold text-[#FFE39A] shadow-xl backdrop-blur-xl"
+            style={{
+              backgroundColor: 'rgba(10, 28, 26, 0.92)',
+              border: '1px solid rgba(255, 217, 125, 0.42)',
+              boxShadow: '0 10px 28px rgba(0, 0, 0, 0.45)',
+            }}
+          >
+            {toast}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

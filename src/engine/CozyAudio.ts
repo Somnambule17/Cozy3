@@ -1,0 +1,401 @@
+// Tiny 1-sample silent WAV to unlock iOS/mobile Safari playback route on user gesture
+const SILENT_WAV_URI =
+  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
+export class CozyAudio {
+  private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private compressor: DynamicsCompressorNode | null = null;
+  private enabled = true;
+  private noiseBuf: AudioBuffer | null = null;
+  private iosMediaUnlocked = false;
+
+  public setEnabled(on: boolean) {
+    this.enabled = on;
+  }
+
+  private ensureAudioSessionPlayback() {
+    try {
+      const nav = navigator as unknown as { audioSession?: { type: string } };
+      if (nav && nav.audioSession && nav.audioSession.type !== 'playback') {
+        nav.audioSession.type = 'playback';
+      }
+    } catch {
+      // ignore unsupported audioSession API
+    }
+  }
+
+  private ensureMasterBus(ctx: AudioContext): AudioNode {
+    if (!this.masterGain || !this.compressor) {
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.setValueAtTime(-14, ctx.currentTime);
+      comp.knee.setValueAtTime(18, ctx.currentTime);
+      comp.ratio.setValueAtTime(4, ctx.currentTime);
+      comp.attack.setValueAtTime(0.003, ctx.currentTime);
+      comp.release.setValueAtTime(0.15, ctx.currentTime);
+
+      const master = ctx.createGain();
+      master.gain.setValueAtTime(1.55, ctx.currentTime);
+
+      master.connect(comp);
+      comp.connect(ctx.destination);
+      this.masterGain = master;
+      this.compressor = comp;
+    }
+    return this.masterGain;
+  }
+
+  public unlock(force = false) {
+    if ((!force && !this.enabled) || typeof window === 'undefined') return;
+    this.ensureAudioSessionPlayback();
+
+    if (!this.iosMediaUnlocked) {
+      this.iosMediaUnlocked = true;
+      try {
+        const el = new Audio(SILENT_WAV_URI);
+        el.setAttribute('playsinline', 'true');
+        el.volume = 0.01;
+        const p = el.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch(() => {
+            this.iosMediaUnlocked = false;
+          });
+        }
+      } catch {
+        // ignore if blocked
+      }
+    }
+
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+
+    if (!this.ctx) {
+      this.ctx = new AudioCtx();
+    }
+    const ctx = this.ctx;
+    this.ensureMasterBus(ctx);
+
+    // Play a 1-sample silent buffer synchronously within the gesture to unlock iOS/Android WebKit
+    try {
+      const buf = ctx.createBuffer(1, 1, 22050);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch {
+      // ignore
+    }
+
+    if (ctx.state !== 'running') {
+      void ctx.resume().catch(() => {});
+    }
+  }
+
+  private withRunningCtx(force: boolean, fn: (ctx: AudioContext, dest: AudioNode) => void) {
+    if (!force && !this.enabled) return;
+    this.unlock(force);
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const dest = this.ensureMasterBus(ctx);
+
+    if (ctx.state === 'running') {
+      fn(ctx, dest);
+    } else {
+      void ctx
+        .resume()
+        .then(() => {
+          if (this.ctx === ctx && ctx.state === 'running') {
+            fn(ctx, dest);
+          }
+        })
+        .catch(() => {});
+    }
+  }
+
+  private getNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.noiseBuf && this.noiseBuf.sampleRate === ctx.sampleRate) {
+      return this.noiseBuf;
+    }
+    const len = Math.floor(ctx.sampleRate * 2.5);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    this.noiseBuf = buf;
+    return buf;
+  }
+
+  private tone(
+    ctx: AudioContext,
+    dest: AudioNode,
+    baseTime: number,
+    startOffset: number,
+    freq: number,
+    type: OscillatorType,
+    peakGain: number,
+    dur: number,
+    freqEnd?: number
+  ) {
+    const t0 = baseTime + startOffset;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t0);
+    if (freqEnd !== undefined) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), t0 + dur);
+    }
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0005, peakGain), t0 + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    osc.connect(gain);
+    gain.connect(dest);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.03);
+  }
+
+  public playBell(style: number, force = false) {
+    this.withRunningCtx(force, (ctx, dest) => {
+      const baseTime = ctx.currentTime + 0.012;
+      const s = ((Math.floor(style) % 8) + 8) % 8;
+      switch (s) {
+        case 0: // 0: Cloche cristal
+          this.tone(ctx, dest, baseTime, 0, 1318.5, 'sine', 0.19, 1.35);
+          this.tone(ctx, dest, baseTime, 0, 2637.0, 'sine', 0.085, 0.9);
+          this.tone(ctx, dest, baseTime, 0.01, 3951.0, 'triangle', 0.045, 0.6);
+          break;
+        case 1: // 1: Cloche d'or
+          this.tone(ctx, dest, baseTime, 0, 880, 'sine', 0.2, 1.55);
+          this.tone(ctx, dest, baseTime, 0, 1760, 'triangle', 0.08, 1.0);
+          this.tone(ctx, dest, baseTime, 0, 2640, 'sine', 0.05, 0.7);
+          break;
+        case 2: // 2: Grelots de traineau
+          for (let k = 0; k < 5; k++) {
+            const dt = k * 0.055;
+            const base = 2400 + k * 210 + (k % 2) * 320;
+            this.tone(ctx, dest, baseTime, dt, base, 'sine', 0.09, 0.24);
+            this.tone(ctx, dest, baseTime, dt, base * 1.48, 'triangle', 0.045, 0.18);
+          }
+          break;
+        case 3: // 3: Carillon givre
+          [1568, 1975.5, 2349.3, 3136].forEach((f, i) => {
+            this.tone(ctx, dest, baseTime, i * 0.065, f, 'sine', 0.105, 1.05);
+          });
+          break;
+        case 4: // 4: Boite a musique
+          [1046.5, 1318.5, 1567.98, 2093].forEach((f, i) => {
+            this.tone(ctx, dest, baseTime, i * 0.095, f, 'triangle', 0.11, 0.72);
+          });
+          break;
+        case 5: // 5: Cloche cathedrale
+          this.tone(ctx, dest, baseTime, 0, 440, 'sine', 0.22, 2.1);
+          this.tone(ctx, dest, baseTime, 0, 659.25, 'sine', 0.11, 1.6);
+          this.tone(ctx, dest, baseTime, 0, 880, 'triangle', 0.08, 1.3);
+          this.tone(ctx, dest, baseTime, 0, 1320, 'sine', 0.04, 0.9);
+          break;
+        case 6: // 6: Clochette feerique
+          [1760, 2217.5, 2637, 3520].forEach((f, i) => {
+            this.tone(ctx, dest, baseTime, i * 0.048, f, 'sine', 0.09, 0.85, f * 1.02);
+          });
+          break;
+        default: // 7: Cloche alpine
+          this.tone(ctx, dest, baseTime, 0, 698.46, 'triangle', 0.17, 1.4);
+          this.tone(ctx, dest, baseTime, 0, 1046.5, 'sine', 0.11, 1.15);
+          this.tone(ctx, dest, baseTime, 0, 1567.98, 'sine', 0.055, 0.75);
+          break;
+      }
+    });
+  }
+
+  public playWindSleigh() {
+    this.withRunningCtx(false, (ctx, dest) => {
+      const t0 = ctx.currentTime + 0.012;
+
+      // Gentle wintry wind swell
+      const src = ctx.createBufferSource();
+      src.buffer = this.getNoiseBuffer(ctx);
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.Q.setValueAtTime(2.6, t0);
+      filter.frequency.setValueAtTime(280, t0);
+      filter.frequency.exponentialRampToValueAtTime(680, t0 + 1.05);
+      filter.frequency.exponentialRampToValueAtTime(240, t0 + 2.3);
+
+      const windGain = ctx.createGain();
+      windGain.gain.setValueAtTime(0.0001, t0);
+      windGain.gain.exponentialRampToValueAtTime(0.085, t0 + 0.65);
+      windGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 2.35);
+
+      src.connect(filter);
+      filter.connect(windGain);
+      windGain.connect(dest);
+      src.start(t0);
+      src.stop(t0 + 2.4);
+
+      // Light sleigh jingles passing across the sky
+      for (let k = 0; k < 7; k++) {
+        const dt = 0.25 + k * 0.24;
+        const f = 2700 + (k % 3) * 380;
+        this.tone(ctx, dest, t0, dt, f, 'sine', 0.04, 0.19);
+      }
+    });
+  }
+
+  public playFireworkLaunch() {
+    this.withRunningCtx(false, (ctx, dest) => {
+      const t0 = ctx.currentTime + 0.01;
+
+      // Gift box pop thump
+      this.tone(ctx, dest, t0, 0, 155, 'sine', 0.14, 0.12, 54);
+
+      // Rising propellant hiss / whoosh
+      const src = ctx.createBufferSource();
+      src.buffer = this.getNoiseBuffer(ctx);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.setValueAtTime(1.8, t0);
+      bp.frequency.setValueAtTime(650, t0);
+      bp.frequency.exponentialRampToValueAtTime(2400, t0 + 0.42);
+      bp.frequency.exponentialRampToValueAtTime(1100, t0 + 0.65);
+
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.001, t0);
+      nGain.gain.exponentialRampToValueAtTime(0.11, t0 + 0.04);
+      nGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.65);
+
+      src.connect(bp);
+      bp.connect(nGain);
+      nGain.connect(dest);
+      src.start(t0);
+      src.stop(t0 + 0.68);
+
+      // Subtle rising sky rocket whistle
+      this.tone(ctx, dest, t0, 0.02, 880, 'sine', 0.022, 0.44, 1780);
+    });
+  }
+
+  public playFireworkBurst(crackle = false) {
+    this.withRunningCtx(false, (ctx, dest) => {
+      const t0 = ctx.currentTime + 0.012;
+
+      // Deep aerial mortar boom + sub thump
+      this.tone(ctx, dest, t0, 0, 128, 'sine', 0.24, 0.34, 40);
+
+      // Low-pass air-pressure shock rumble
+      const boomSrc = ctx.createBufferSource();
+      boomSrc.buffer = this.getNoiseBuffer(ctx);
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(520, t0);
+      lp.frequency.exponentialRampToValueAtTime(110, t0 + 0.48);
+      const bGain = ctx.createGain();
+      bGain.gain.setValueAtTime(0.24, t0);
+      bGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.52);
+      boomSrc.connect(lp);
+      lp.connect(bGain);
+      bGain.connect(dest);
+      boomSrc.start(t0);
+      boomSrc.stop(t0 + 0.55);
+
+      // Wide pyrotechnic sparkle tail
+      const tailSrc = ctx.createBufferSource();
+      tailSrc.buffer = this.getNoiseBuffer(ctx);
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'bandpass';
+      hp.frequency.setValueAtTime(3200, t0);
+      hp.Q.setValueAtTime(0.95, t0);
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.001, t0);
+      nGain.gain.exponentialRampToValueAtTime(0.11, t0 + 0.03);
+      nGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.72);
+      tailSrc.connect(hp);
+      hp.connect(nGain);
+      nGain.connect(dest);
+      tailSrc.start(t0);
+      tailSrc.stop(t0 + 0.75);
+
+      // Crackle / strobe sub-pops
+      const popCount = crackle ? 14 : 6;
+      for (let k = 0; k < popCount; k++) {
+        const dt = (crackle ? 0.16 : 0.09) + k * (crackle ? 0.052 : 0.07) + Math.random() * 0.05;
+        const f = 1800 + Math.random() * 2800;
+        this.tone(ctx, dest, t0, dt, f, 'triangle', crackle ? 0.048 : 0.028, 0.055);
+      }
+    });
+  }
+
+  public playFirework() {
+    this.playFireworkBurst(false);
+  }
+
+  public playElfGiggle() {
+    this.withRunningCtx(false, (ctx, dest) => {
+      const t0 = ctx.currentTime + 0.01;
+      const notes = [880, 1175, 1397, 1568, 1760];
+      for (let i = 0; i < notes.length; i++) {
+        const pitch = notes[i] * (0.96 + Math.random() * 0.08);
+        this.tone(ctx, dest, t0, i * 0.058, pitch, 'sine', 0.095, 0.14, pitch * 1.12);
+        this.tone(ctx, dest, t0, i * 0.058 + 0.01, pitch * 2, 'triangle', 0.032, 0.09);
+      }
+    });
+  }
+
+  public playYetiRoar() {
+    this.withRunningCtx(false, (ctx, dest) => {
+      const t0 = ctx.currentTime + 0.01;
+      // Deep chest growl / rumble
+      this.tone(ctx, dest, t0, 0, 132, 'sawtooth', 0.11, 0.42, 68);
+      this.tone(ctx, dest, t0, 0.02, 86, 'triangle', 0.18, 0.46, 52);
+
+      // Icy breath roar filtered noise
+      const src = ctx.createBufferSource();
+      src.buffer = this.getNoiseBuffer(ctx);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.setValueAtTime(1.4, t0);
+      bp.frequency.setValueAtTime(420, t0);
+      bp.frequency.exponentialRampToValueAtTime(920, t0 + 0.14);
+      bp.frequency.exponentialRampToValueAtTime(220, t0 + 0.52);
+
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.001, t0);
+      nGain.gain.exponentialRampToValueAtTime(0.22, t0 + 0.06);
+      nGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.55);
+
+      src.connect(bp);
+      bp.connect(nGain);
+      nGain.connect(dest);
+      src.start(t0);
+      src.stop(t0 + 0.58);
+    });
+  }
+
+  public playYetiSlide() {
+    this.withRunningCtx(false, (ctx, dest) => {
+      const t0 = ctx.currentTime + 0.01;
+      // Comic descending boop + snowy whoosh
+      this.tone(ctx, dest, t0, 0, 260, 'sine', 0.14, 0.34, 92);
+
+      const src = ctx.createBufferSource();
+      src.buffer = this.getNoiseBuffer(ctx);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.setValueAtTime(0.9, t0);
+      bp.frequency.setValueAtTime(1250, t0);
+      bp.frequency.exponentialRampToValueAtTime(480, t0 + 0.65);
+
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.001, t0);
+      nGain.gain.exponentialRampToValueAtTime(0.18, t0 + 0.05);
+      nGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.68);
+
+      src.connect(bp);
+      bp.connect(nGain);
+      nGain.connect(dest);
+      src.start(t0);
+      src.stop(t0 + 0.72);
+    });
+  }
+}
