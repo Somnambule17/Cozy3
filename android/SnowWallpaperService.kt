@@ -144,6 +144,29 @@ class ElfActor(
     var pushDuration = 1.6f
     var pushWait = 0
     var pushesLeft = 0
+    var jumpY = 0f
+    var jumpVy = 0f
+    var flipTimer = 0f
+    var scurryTimer = 0f
+    var dragging = false
+    var dragOffsetX = 0f
+    var dragOffsetY = 0f
+    var wigglePhase = 0f
+}
+
+class FunPopup(
+    var x: Float,
+    var y: Float,
+    var vx: Float,
+    var vy: Float,
+    var maxLife: Float,
+    var isStar: Boolean,
+    var color: Int,
+    var size: Float,
+    var rot: Float,
+    var vrot: Float
+) {
+    var life = 0f
 }
 
 class ElfSnowball(var x: Float, var y: Float, var vx: Float, var vy: Float, var r: Float) {
@@ -504,6 +527,71 @@ private class CozySoundPlayer {
 
     fun playFirework() {
         playFireworkBurst(false)
+    }
+
+    fun playElfGiggle() {
+        if (!enabled || !visible || released) return
+        exec.execute {
+            if (!enabled || !visible || released) return@execute
+            val sr = 22050
+            val durSec = 0.52f
+            val mix = FloatArray((sr * durSec).toInt())
+            val notes = floatArrayOf(880f, 1175f, 1397f, 1568f, 1760f)
+            for (i in notes.indices) {
+                val pitch = notes[i] * (0.96f + Random.nextFloat() * 0.08f)
+                addTone(mix, sr, i * 0.058f, pitch, 0.16f, 0.14f, false, pitch * 1.12f)
+                addTone(mix, sr, i * 0.058f + 0.01f, pitch * 2f, 0.06f, 0.09f, true)
+            }
+            playMix(sr, mix, (durSec * 1000).toLong())
+        }
+    }
+
+    fun playYetiRoar() {
+        if (!enabled || !visible || released) return
+        exec.execute {
+            if (!enabled || !visible || released) return@execute
+            val sr = 22050
+            val durSec = 0.62f
+            val mix = FloatArray((sr * durSec).toInt())
+            // Deep chest growl / rumble
+            addTone(mix, sr, 0f, 132f, 0.24f, 0.44f, true, 66f)
+            addTone(mix, sr, 0.02f, 86f, 0.30f, 0.48f, false, 50f)
+            // Icy breath roar filtered noise
+            var bp0 = 0f
+            var prev = 0f
+            for (i in mix.indices) {
+                val tLoc = i.toFloat() / sr
+                val env = if (tLoc < 0.06f) tLoc / 0.06f else exp(-4.2f * (tLoc - 0.06f))
+                val n = Random.nextFloat() * 2f - 1f
+                bp0 = 0.58f * bp0 + 0.42f * (n - prev)
+                prev = n
+                mix[i] += bp0 * 0.26f * env
+            }
+            playMix(sr, mix, (durSec * 1000).toLong())
+        }
+    }
+
+    fun playYetiSlide() {
+        if (!enabled || !visible || released) return
+        exec.execute {
+            if (!enabled || !visible || released) return@execute
+            val sr = 22050
+            val durSec = 0.72f
+            val mix = FloatArray((sr * durSec).toInt())
+            // Comic descending boop + snowy whoosh
+            addTone(mix, sr, 0f, 260f, 0.24f, 0.34f, false, 92f)
+            var bp0 = 0f
+            var prev = 0f
+            for (i in mix.indices) {
+                val tLoc = i.toFloat() / sr
+                val env = if (tLoc < 0.05f) tLoc / 0.05f else exp(-3.4f * (tLoc - 0.05f))
+                val n = Random.nextFloat() * 2f - 1f
+                bp0 = 0.66f * bp0 + 0.34f * (n - prev)
+                prev = n
+                mix[i] += bp0 * 0.22f * env
+            }
+            playMix(sr, mix, (durSec * 1000).toLong())
+        }
     }
 }
 
@@ -1063,6 +1151,18 @@ class SnowWallpaperService : WallpaperService() {
         private var yetiCrouch = 0f
         private var yetiStepDist = 0f
         private var yetiBreathTimer = 0f
+        // Secondary-motion spring physics for Yeti's long animated fur
+        private var yetiFurDragX = 0f
+        private var yetiFurDragY = 0f
+        private var yetiFurVelX = 0f
+        private var yetiFurVelY = 0f
+        private var yetiFurFlare = 0f
+        private var yetiFurFlareVel = 0f
+        private var yetiRoarShake = 0f
+        private val yetiTapTimes = ArrayList<Long>()
+        private var yetiFurShakeTimer = 0f
+        private var yetiSlideTimer = 0f
+        private var yetiSlideDir = 1f
         private var tapPlowOn = true
         private var elvesOn = true
         private var elfStyle = 0
@@ -1077,6 +1177,11 @@ class SnowWallpaperService : WallpaperService() {
         private val snowSplats = ArrayList<SnowSplat>()
         private val splatParticles = ArrayList<SplatParticle>()
         private var snowSplatSize = 1f
+        private var draggingElf: ElfActor? = null
+        private var elfDragMoved = 0f
+        private var elfDragLastX = 0f
+        private var elfDragLastY = 0f
+        private val funPopups = ArrayList<FunPopup>()
         private val snowSplatFrames: List<Bitmap> by lazy {
             listOf(R.drawable.splat_1).mapNotNull {
                 try { BitmapFactory.decodeResource(this@SnowWallpaperService.resources, it) } catch (e: Throwable) { null }
@@ -1242,11 +1347,48 @@ class SnowWallpaperService : WallpaperService() {
                         burst(event.x, event.y)
                         return
                     }
+                    // Grabbing an elf to lift/wiggle or tap
+                    for (i in elves.indices.reversed()) {
+                        val e = elves[i]
+                        val egy = h - 4f * d - pileAt(e.x) - e.jumpY
+                        val hitHalfW = 22f * d * e.size
+                        val hitH = 54f * d * e.size
+                        if (abs(event.x - e.x) <= hitHalfW && event.y <= egy + 12f * d && event.y >= egy - hitH) {
+                            draggingElf = e
+                            e.dragging = true
+                            e.dragOffsetX = e.x - event.x
+                            e.dragOffsetY = egy - event.y
+                            e.jumpVy = 0f
+                            e.wigglePhase = e.stridePhase
+                            elfDragMoved = 0f
+                            elfDragLastX = event.x
+                            elfDragLastY = event.y
+                            emitSnowBurstAt(e.x, egy - 12f * d * e.size, 6, 65f * d)
+                            return
+                        }
+                    }
                     handleTap(event.x, event.y)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     touchX = event.x
                     touchY = event.y
+                    val heldElf = draggingElf
+                    if (heldElf != null) {
+                        val dx = event.x - elfDragLastX
+                        val dy = event.y - elfDragLastY
+                        elfDragMoved += hypot(dx, dy)
+                        elfDragLastX = event.x
+                        elfDragLastY = event.y
+                        val margin = 20f * d * heldElf.size
+                        heldElf.x = (event.x + heldElf.dragOffsetX).coerceIn(margin, max(margin + 1f, w - margin))
+                        val groundY = h - 4f * d - pileAt(heldElf.x)
+                        val minBaseY = 58f * d * heldElf.size
+                        val targetBaseY = (event.y + heldElf.dragOffsetY).coerceIn(minBaseY, max(minBaseY, groundY))
+                        heldElf.jumpY = max(0f, groundY - targetBaseY)
+                        heldElf.jumpVy = 0f
+                        if (abs(dx) > 1.5f * d) heldElf.dir = if (dx >= 0f) 1f else -1f
+                        return
+                    }
                     if (draggingSnowman) {
                         val now = System.currentTimeMillis()
                         val dtMove = max(0.008f, (now - dragLastTimeMs) / 1000f)
@@ -1283,6 +1425,26 @@ class SnowWallpaperService : WallpaperService() {
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     touchActive = false
+                    val heldElf = draggingElf
+                    if (heldElf != null) {
+                        draggingElf = null
+                        heldElf.dragging = false
+                        if (elfDragMoved <= 10f * d) {
+                            triggerElfTap(heldElf, touchX, touchY)
+                        } else {
+                            heldElf.jumpVy = min(0f, heldElf.jumpVy)
+                            if (heldElf.jumpY > 22f * d) {
+                                soundPlayer.playElfGiggle()
+                                emitFunPopups(
+                                    heldElf.x,
+                                    h - 4f * d - pileAt(heldElf.x) - heldElf.jumpY - 34f * d * heldElf.size,
+                                    3,
+                                    false
+                                )
+                            }
+                        }
+                        return
+                    }
                     if (draggingSnowman) {
                         draggingSnowman = false
                         dragTiltTarget = 0f
@@ -2034,6 +2196,9 @@ class SnowWallpaperService : WallpaperService() {
                     return
                 }
             }
+            // Interaction Yéti (avant l'anti-rebond pour capter le triple-tap de glissade !)
+            if (hitTestAndInteractYeti(x, y)) return
+
             val nowTap = System.currentTimeMillis()
             if (nowTap - lastTapMs < 220L) {
                 burst(x, y)
@@ -2061,6 +2226,171 @@ class SnowWallpaperService : WallpaperService() {
                 startPlow()
             }
             burst(x, y)
+        }
+
+        private fun emitSnowBurstAt(x: Float, y: Float, count: Int, spreadSpeed: Float) {
+            for (k in 0 until count) {
+                if (puffs.size >= 340) break
+                val ang = (k.toFloat() / max(1, count)) * 6.283185f + (Random.nextFloat() - 0.5f) * 0.45f
+                val spd = spreadSpeed * (0.45f + Random.nextFloat() * 0.85f)
+                puffs.add(
+                    Puff(
+                        x + cos(ang) * 4f * d,
+                        y + sin(ang) * 4f * d,
+                        cos(ang) * spd,
+                        sin(ang) * spd - 35f * d,
+                        0.42f + Random.nextFloat() * 0.34f,
+                        (1.5f + Random.nextFloat() * 2.2f) * d,
+                        k % 3 == 0
+                    )
+                )
+            }
+        }
+
+        private fun emitFunPopups(x: Float, y: Float, count: Int, preferStars: Boolean = false) {
+            val colors = intArrayOf(
+                Color.parseColor("#FDE68A"),
+                Color.parseColor("#F9A8D4"),
+                Color.parseColor("#FCA5A5"),
+                Color.WHITE
+            )
+            for (k in 0 until count) {
+                if (funPopups.size >= 48) funPopups.removeAt(0)
+                val isStar = if (preferStars) k % 3 != 0 else k % 2 == 0
+                val col = if (isStar) (if (k % 2 == 0) colors[0] else colors[3]) else (if (k % 3 == 0) colors[1] else colors[2])
+                funPopups.add(
+                    FunPopup(
+                        x + (Random.nextFloat() - 0.5f) * 26f * d,
+                        y + (Random.nextFloat() - 0.5f) * 14f * d,
+                        (Random.nextFloat() - 0.5f) * 48f * d,
+                        -(52f + Random.nextFloat() * 44f) * d,
+                        0.85f + Random.nextFloat() * 0.5f,
+                        isStar,
+                        col,
+                        (5.2f + Random.nextFloat() * 3.8f) * d,
+                        (Random.nextFloat() - 0.5f) * 0.6f,
+                        (Random.nextFloat() - 0.5f) * 3.2f
+                    )
+                )
+            }
+        }
+
+        private fun triggerElfTap(e: ElfActor, tapX: Float, tapY: Float) {
+            val gy = h - 4f * d - pileAt(e.x)
+            e.jumpVy = 235f * d
+            e.flipTimer = 0.52f
+            e.scurryTimer = 3.2f
+            emitSnowBurstAt(e.x, gy - 16f * d * e.size, 10, 95f * d)
+            emitFunPopups(e.x, gy - 36f * d * e.size, 6, false)
+            soundPlayer.playElfGiggle()
+            vibratePattern(longArrayOf(0L, 28L, 22L, 24L))
+            burst(e.x, gy - 20f * d * e.size)
+
+            e.nextTargetX = (tapX + (Random.nextFloat() - 0.5f) * 90f * d).coerceIn(28f * d, max(29f * d, w - 28f * d))
+            e.nextTargetY = (tapY - 60f * d + (Random.nextFloat() - 0.5f) * 60f * d).coerceIn(48f * d, max(49f * d, h * 0.68f))
+            throwElfSnowball(e)
+
+            if (e.phase == 1) {
+                if (e.mode == 0) {
+                    e.mode = 1
+                    e.buildProgress = 0f
+                    e.timer = 0f
+                    e.snowmanSpotX = (e.x + e.dir * 24f * d * e.size).coerceIn(36f * d, max(37f * d, w - 36f * d))
+                } else {
+                    e.mode = 0
+                    e.throwCount = 0
+                    e.actionCycle = 0f
+                    e.snowBallShot = false
+                    e.timer = 0f
+                }
+            }
+        }
+
+        private fun hitTestAndInteractYeti(x: Float, y: Float): Boolean {
+            if (yetiState == 0 || yetiState == 6 || yetiState == 7) return false
+            val ys = yetiScale
+            val bodyScale = ys * d
+
+            if (yetiState == 1 || yetiState == 5) {
+                val handRopeY = max(0f, yetiRopeY - 58f * bodyScale)
+                val pt = getRopePointAt(handRopeY, max(1f, yetiRopeLen), false)
+                val cy = yetiRopeY - 38f * bodyScale
+                if (abs(x - pt.first) <= 50f * bodyScale && abs(y - cy) <= 62f * bodyScale) {
+                    val pushDir = if (x <= pt.first) 1f else -1f
+                    yetiSwingVel += pushDir * 2.85f
+                    val maxRopeY = h - pileAt(yetiRopeX) - 10f * d
+                    yetiRopeY = min(maxRopeY, yetiRopeY + (if (yetiState == 1) 18f else 14f) * d)
+                    yetiFurShakeTimer = 0.65f
+                    yetiFurFlareVel += 11f
+                    emitSnowBurstAt(pt.first, cy, 14, 125f * d)
+                    emitFunPopups(pt.first, cy - 28f * bodyScale, 5, true)
+                    soundPlayer.playYetiRoar()
+                    vibratePattern(longArrayOf(0L, 70L, 28L, 55L))
+                    burst(pt.first, cy)
+                    return true
+                }
+                return false
+            }
+
+            val gy = h - 4f * d - pileAt(yetiX)
+            if (abs(x - yetiX) > 54f * bodyScale || y < gy - 104f * bodyScale || y > gy + 16f * d) return false
+
+            val now = System.currentTimeMillis()
+            yetiTapTimes.add(now)
+            yetiTapTimes.removeAll { now - it > 1100L }
+
+            // Triple-tap rapide : glissade comique sur les fesses !
+            if (yetiTapTimes.size >= 3 && yetiSlideTimer <= 0f) {
+                yetiTapTimes.clear()
+                yetiSlideTimer = 0.98f
+                yetiSlideDir = if (x <= yetiX) 1f else -1f
+                yetiDir = yetiSlideDir
+                yetiCrouch = 0.9f
+                yetiFurShakeTimer = 0.85f
+                yetiFurFlareVel += 15f
+                yetiFurVelX -= 45f
+                yetiFurVelY -= 28f
+                emitSnowBurstAt(yetiX, gy - 26f * bodyScale, 18, 155f * d)
+                emitFunPopups(yetiX, gy - 60f * bodyScale, 8, true)
+                soundPlayer.playYetiSlide()
+                vibratePattern(longArrayOf(0L, 90L, 40L, 130L))
+                burst(yetiX, gy - 32f * bodyScale)
+                return true
+            }
+
+            // Simple tap : secousse des poils + rugissement givré + sauvetage du bonhomme
+            yetiFurShakeTimer = 0.72f
+            yetiFurFlareVel += 12f
+            yetiFurVelY -= 26f
+            yetiFurVelX += (if (x <= yetiX) -1f else 1f) * 32f
+            emitSnowBurstAt(yetiX, gy - 44f * bodyScale, 14, 130f * d)
+            val mouthX = yetiX + yetiDir * 14f * bodyScale
+            val mouthY = gy - 58f * bodyScale
+            for (k in 0 until 6) {
+                if (puffs.size >= 340) break
+                puffs.add(
+                    Puff(
+                        mouthX + yetiDir * k * 2.5f * d,
+                        mouthY + (Random.nextFloat() - 0.5f) * 4f * d,
+                        yetiDir * (38f + Random.nextFloat() * 44f) * d,
+                        -(12f + Random.nextFloat() * 22f) * d,
+                        0.48f + Random.nextFloat() * 0.28f,
+                        (2.4f + Random.nextFloat() * 2.6f) * d * max(0.7f, ys),
+                        true
+                    )
+                )
+            }
+            soundPlayer.playYetiRoar()
+            vibratePattern(longArrayOf(0L, 80L, 30L, 100L))
+            burst(yetiX, gy - 40f * bodyScale)
+            if (yetiState == 2) {
+                yetiState = 4
+                yetiTimer = 0f
+                emitFunPopups(yetiX, gy - 70f * bodyScale, 6, true)
+            } else {
+                emitFunPopups(yetiX, gy - 68f * bodyScale, 4, true)
+            }
+            return true
         }
         // Onde de choc : les flocons autour du doigt sont repousses dans toutes les directions
         private fun burst(x: Float, y: Float) {
@@ -2535,6 +2865,7 @@ class SnowWallpaperService : WallpaperService() {
 
         private fun updateElves(dt: Float) {
             if (!elvesOn) {
+                draggingElf = null
                 elves.clear(); elfBalls.clear(); elfSnowmen.clear(); snowSplats.clear(); splatParticles.clear(); return
             }
             if (elves.isEmpty()) {
@@ -2547,7 +2878,24 @@ class SnowWallpaperService : WallpaperService() {
                 e.blinkTimer = (e.blinkTimer + dt) % 3.6f
                 e.breathTimer = (e.breathTimer + dt) % 2.9f
                 if (e.throwAnim < 1f) e.throwAnim = min(1f, e.throwAnim + dt / 0.42f)
-                val speed = 92f * d * elfSpeed * e.size
+                e.scurryTimer = max(0f, e.scurryTimer - dt)
+                e.flipTimer = max(0f, e.flipTimer - dt)
+                if (e.dragging) {
+                    e.wigglePhase += dt * 26f
+                    e.stridePhase = e.wigglePhase
+                    continue
+                }
+                if (e.jumpY > 0f || e.jumpVy != 0f) {
+                    e.jumpVy -= 720f * d * dt
+                    e.jumpY += e.jumpVy * dt
+                    if (e.jumpY <= 0f) {
+                        e.jumpY = 0f
+                        e.jumpVy = 0f
+                        emitSnowBurstAt(e.x, h - 4f * d - pileAt(e.x), 5, 48f * d)
+                    }
+                }
+                val scurryMul = if (e.scurryTimer > 0f) 1.85f else 1f
+                val speed = 92f * d * elfSpeed * e.size * scurryMul
                 val contactDist = (17.5f * snowmanSize + 9f * e.size) * d
                 if (e.mode == 2 && e.phase < 2 && (!isSnowmanStanding() || draggingSnowman || snowmanJumpY > 4f * d)) {
                     e.phase = 2
@@ -2888,6 +3236,17 @@ class SnowWallpaperService : WallpaperService() {
             yetiCrouch = 0f
             yetiStepDist = 0f
             yetiBreathTimer = 0.2f
+            yetiFurDragX = 0f
+            yetiFurDragY = -3f
+            yetiFurVelX = 0f
+            yetiFurVelY = 0f
+            yetiFurFlare = 0f
+            yetiFurFlareVel = 0f
+            yetiRoarShake = 0f
+            yetiTapTimes.clear()
+            yetiFurShakeTimer = 0f
+            yetiSlideTimer = 0f
+            yetiSlideDir = 1f
             yetiState = 6 // Unroll braided rope from the top
             yetiTimer = 0f
             yetiHit = false
@@ -3485,7 +3844,19 @@ class SnowWallpaperService : WallpaperService() {
                 if (p.life >= p.maxLife || p.y > h) puffs.removeAt(i)
             }
 
+            for (i in funPopups.indices.reversed()) {
+                val fp = funPopups[i]
+                fp.life += dt
+                fp.x += fp.vx * dt
+                fp.y += fp.vy * dt
+                fp.vx *= max(0f, 1f - 1.6f * dt)
+                fp.vy += 40f * d * dt
+                fp.rot += fp.vrot * dt
+                if (fp.life >= fp.maxLife) funPopups.removeAt(i)
+            }
+
             // Le Yeti descend le long d'une corde tressee uniquement si le bonhomme est debout
+            yetiFurShakeTimer = max(0f, yetiFurShakeTimer - dt)
             if (yetiState == 0) {
                 if (yetiOn && yetiInterval > 0f && isSnowmanStanding() &&
                     t - lastYetiEnd > yetiInterval
@@ -3537,7 +3908,40 @@ class SnowWallpaperService : WallpaperService() {
                     }
                 }
 
-                when (yetiState) {
+                if (yetiSlideTimer > 0f) {
+                    yetiRopeLen = targetGY
+                    yetiSlideTimer = max(0f, yetiSlideTimer - dt)
+                    val slideFrac = yetiSlideTimer / 0.98f
+                    val slideSpd = (260f + 180f * slideFrac) * d
+                    val lim = 34f * d * max(0.6f, yetiScale)
+                    val nextX = yetiX + yetiSlideDir * slideSpd * dt
+                    if (nextX <= lim || nextX >= w - lim) {
+                        yetiSlideDir = -yetiSlideDir
+                        yetiDir = yetiSlideDir
+                        yetiX = nextX.coerceIn(lim, max(lim + 1f, w - lim))
+                        emitSnowBurstAt(yetiX, h - pileAt(yetiX) - 10f * d, 8, 110f * d)
+                    } else {
+                        yetiX = nextX
+                    }
+                    if (puffs.size < 340) {
+                        puffs.add(
+                            Puff(
+                                yetiX - yetiSlideDir * 14f * d * yetiScale,
+                                h - pileAt(yetiX) - (4f + Random.nextFloat() * 8f) * d,
+                                -yetiSlideDir * (55f + Random.nextFloat() * 90f) * d,
+                                -(48f + Random.nextFloat() * 72f) * d,
+                                0.45f + Random.nextFloat() * 0.28f,
+                                (2.0f + Random.nextFloat() * 2.4f) * d * max(0.7f, yetiScale),
+                                Random.nextFloat() < 0.45f
+                            )
+                        )
+                    }
+                    if (yetiSlideTimer <= 0f) {
+                        yetiCrouch = 0f
+                        yetiState = 4
+                        yetiTimer = 0f
+                    }
+                } else when (yetiState) {
                     6 -> {
                         if (!isSnowmanStanding()) {
                             yetiState = 7
@@ -3577,6 +3981,8 @@ class SnowWallpaperService : WallpaperService() {
                                 yetiState = 8
                                 yetiTimer = 0f
                                 yetiCrouch = 1f
+                                yetiFurVelY -= 48f
+                                yetiFurFlareVel += 8.5f
                                 emitYetiFootPowder(13, yetiX)
                                 emitYetiBreath()
                             }
@@ -3624,6 +4030,9 @@ class SnowWallpaperService : WallpaperService() {
                         }
                         if (!yetiHit && yetiTimer >= 0.42f) {
                             yetiHit = true
+                            yetiFurVelX += 78f
+                            yetiFurVelY -= 26f
+                            yetiFurFlareVel += 10.5f
                             emitYetiFootPowder(7, yetiX)
                             emitYetiBreath()
                             if (isSnowmanStanding()) {
@@ -3699,6 +4108,64 @@ class SnowWallpaperService : WallpaperService() {
                         }
                     }
                 }
+
+                // Spring-damper physics driving Yeti's long animated fur based on current action
+                val breezeX = (sin(t * 0.45f) * 1.9f + tilt * 4.5f + sin(t * 2.2f) * 1.4f) * (if (isClimbing) 1f else yetiDir)
+                var targetDragX = breezeX
+                var targetDragY = 0f
+                var targetFlare = 0.05f
+                var targetShake = 0f
+                when (yetiState) {
+                    1 -> {
+                        targetDragX = -yetiSwingVel * 12f + breezeX
+                        targetDragY = -8.5f - 3.5f * abs(sin(yetiClimbPhase))
+                        targetFlare = 0.25f + 0.14f * abs(sin(yetiClimbPhase))
+                    }
+                    5 -> {
+                        targetDragX = -yetiSwingVel * 12f + breezeX
+                        targetDragY = 6.2f + 2.6f * abs(sin(yetiClimbPhase))
+                        targetFlare = 0.14f
+                    }
+                    8 -> {
+                        targetDragX = breezeX
+                        targetDragY = -4.2f * yetiCrouch
+                        targetFlare = 0.72f * yetiCrouch
+                    }
+                    2, 4 -> {
+                        val speedNorm = min(1.6f, climbSpeed / max(1f, 220f * d))
+                        targetDragX = -9.2f * speedNorm + breezeX * 0.45f
+                        targetDragY = -1.6f + cos(t * 15.5f) * 3.2f
+                        targetFlare = 0.22f
+                        targetShake = 0.12f
+                    }
+                    3 -> {
+                        if (yetiTimer < 0.24f) {
+                            targetDragX = 4.5f; targetDragY = -2.2f; targetFlare = 0.35f
+                        } else if (yetiTimer < 0.56f) {
+                            targetDragX = -7.5f; targetDragY = -3.8f; targetFlare = 0.9f; targetShake = 0.95f
+                        } else {
+                            targetDragX = 1.8f + breezeX * 0.4f; targetDragY = -1.2f; targetFlare = 0.55f; targetShake = 0.65f
+                        }
+                    }
+                }
+                if (yetiSlideTimer > 0f) {
+                    targetDragX = -13f
+                    targetDragY = -4.2f
+                    targetFlare = 0.95f
+                    targetShake = 0.45f
+                } else if (yetiFurShakeTimer > 0f) {
+                    val shakeEnv = min(1f, yetiFurShakeTimer / 0.45f)
+                    targetDragX += sin(t * 44f) * 9.5f * shakeEnv
+                    targetFlare = max(targetFlare, 0.92f * shakeEnv)
+                    targetShake = max(targetShake, 0.95f * shakeEnv)
+                }
+                yetiFurVelX += (42f * (targetDragX - yetiFurDragX) - 6.8f * yetiFurVelX) * dt
+                yetiFurVelY += (42f * (targetDragY - yetiFurDragY) - 6.8f * yetiFurVelY) * dt
+                yetiFurDragX += yetiFurVelX * dt
+                yetiFurDragY += yetiFurVelY * dt
+                yetiFurFlareVel += (38f * (targetFlare - yetiFurFlare) - 6.2f * yetiFurFlareVel) * dt
+                yetiFurFlare = (yetiFurFlare + yetiFurFlareVel * dt).coerceIn(0f, 1.25f)
+                yetiRoarShake += (targetShake - yetiRoarShake) * min(1f, dt * 10f)
             }
             // Chasse-neige (avec tour complet des 4 bords de l'ecran en option)
             if (!plowing && plowInterval > 0f && avgPile() > 2f * d && t - lastPlowEnd > plowInterval) {
@@ -4586,6 +5053,7 @@ class SnowWallpaperService : WallpaperService() {
             drawPlowClods(c)
             drawYeti(c)
             drawElves(c)
+            drawFunPopups(c)
             drawSnowSplats(c)
             paint.colorFilter = null
             paint.alpha = 255
@@ -7526,6 +7994,8 @@ class SnowWallpaperService : WallpaperService() {
             paint.style = Paint.Style.FILL
             paint.color = shade
             c.drawCircle(elbowX - cos(a) * 3.8f, elbowY + sin(a) * 2.5f, 3.4f, paint)
+            drawYetiFurLock(c, elbowX - cos(a) * 2.6f, elbowY + sin(a) * 1.5f, 8.8f, 3.4f, -cos(a) * 0.6f, 0.95f, color, shade, light, 1.3f)
+            drawYetiFurLock(c, (sx + elbowX) * 0.5f - cos(a) * 2.2f, (sy + elbowY) * 0.5f, 7.6f, 3.1f, -cos(a) * 0.5f, 0.85f, color, shade, light, 0.4f)
 
             c.save()
             c.translate(ex, ey)
@@ -7779,6 +8249,43 @@ class SnowWallpaperService : WallpaperService() {
             }
         }
 
+        private fun drawFunPopups(c: Canvas) {
+            if (funPopups.isEmpty()) return
+            paint.colorFilter = null
+            paint.shader = null
+            paint.style = Paint.Style.FILL
+            for (fp in funPopups) {
+                val u = (fp.life / fp.maxLife).coerceIn(0f, 1f)
+                val alpha = if (u < 0.18f) u / 0.18f else 1f - (u - 0.18f) / 0.82f
+                val scale = if (u < 0.22f) 0.55f + (u / 0.22f) * 0.65f else 1.2f - 0.35f * ((u - 0.22f) / 0.78f)
+                val s = fp.size * scale
+                c.save()
+                c.translate(fp.x, fp.y)
+                c.rotate(fp.rot * 57.2958f)
+                paint.color = withAlpha(fp.color, (alpha * 110f).toInt().coerceIn(0, 255))
+                c.drawCircle(0f, 0f, s * 1.35f, paint)
+                paint.color = withAlpha(fp.color, (alpha * 255f).toInt().coerceIn(0, 255))
+                path.reset()
+                if (!fp.isStar) {
+                    path.moveTo(0f, s * 0.38f)
+                    path.cubicTo(-s * 1.1f, -s * 0.25f, -s * 0.55f, -s * 1.1f, 0f, -s * 0.36f)
+                    path.cubicTo(s * 0.55f, -s * 1.1f, s * 1.1f, -s * 0.25f, 0f, s * 0.38f)
+                    path.close()
+                } else {
+                    for (i in 0 until 8) {
+                        val r = if (i % 2 == 0) s * 1.05f else s * 0.36f
+                        val a = (i / 8f) * 6.283185f - 1.570796f
+                        val px = cos(a) * r
+                        val py = sin(a) * r
+                        if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                    }
+                    path.close()
+                }
+                c.drawPath(path, paint)
+                c.restore()
+            }
+        }
+
         private fun drawElves(c: Canvas) {
             paint.colorFilter = null
             paint.shader = null
@@ -7825,11 +8332,13 @@ class SnowWallpaperService : WallpaperService() {
                 val cScarf = eScarves[eIdx]
                 val acc = eAccents[eIdx]
 
-                val gy = this.h - 4f * d - pileAt(e.x)
-                val running = e.phase == 0 || e.phase == 2 || (e.phase == 1 && e.mode == 2 && e.pushSubPhase == "approach")
-                val throwing = e.phase == 1 && e.mode == 0 && e.throwCount < 4
-                val rolling = e.phase == 1 && e.mode == 1
-                val pushing = e.phase == 1 && e.mode == 2 && e.pushSubPhase == "push"
+                val groundY = this.h - 4f * d - pileAt(e.x)
+                val liftY = e.jumpY
+                val gy = groundY - liftY
+                val running = e.dragging || e.phase == 0 || e.phase == 2 || (e.phase == 1 && e.mode == 2 && e.pushSubPhase == "approach")
+                val throwing = !e.dragging && e.phase == 1 && e.mode == 0 && e.throwCount < 4
+                val rolling = !e.dragging && e.phase == 1 && e.mode == 1
+                val pushing = !e.dragging && e.phase == 1 && e.mode == 2 && e.pushSubPhase == "push"
                 val sp = e.stridePhase
                 val rollPh = t * 8.5f
                 val pushPh = e.timer * 8.0f
@@ -7904,14 +8413,25 @@ class SnowWallpaperService : WallpaperService() {
                 val torsoPivotY = -13f + hipDrop
                 val bodyPitch = if (pushing) 0.16f + sin(pushPh) * 0.03f else lean * 0.48f
 
+                val shadowScale = max(0.35f, 1f - liftY / (140f * d))
+                c.save()
+                c.translate(e.x, groundY)
+                c.scale(e.size * d, e.size * d)
+                paint.style = Paint.Style.FILL
+                paint.color = Color.argb((56f * shadowScale).toInt().coerceIn(0, 255), 0, 0, 0)
+                rect.set(-13f * shadowScale, -1f * shadowScale, 13f * shadowScale, 3f * shadowScale)
+                c.drawOval(rect, paint)
+                c.restore()
+
                 c.save()
                 c.translate(e.x, gy)
                 c.scale(e.size * d * e.dir, e.size * d)
-
-                paint.style = Paint.Style.FILL
-                paint.color = Color.argb(56, 0, 0, 0)
-                rect.set(-13f, -1f, 13f, 3f)
-                c.drawOval(rect, paint)
+                if (e.dragging) {
+                    c.rotate(sin(t * 14f) * 8f, 0f, -32f)
+                } else if (e.flipTimer > 0f) {
+                    val fp = 1f - e.flipTimer / 0.52f
+                    c.rotate(fp * 360f, 0f, -24f)
+                }
 
                 c.save()
                 c.translate(0f, -bobY)
@@ -8590,6 +9110,7 @@ class SnowWallpaperService : WallpaperService() {
             rect.set(-12.2f, -53.5f, 12.2f, -20.5f)
             c.drawOval(rect, paint)
             paint.shader = null
+            drawYetiTorsoFurStrands(c, 0f, -40f, 17.5f, 20.5f, fur, shade, light, 1.0f)
 
             paint.style = Paint.Style.STROKE
             paint.strokeCap = Paint.Cap.ROUND
@@ -8712,6 +9233,91 @@ class SnowWallpaperService : WallpaperService() {
             paint.style = Paint.Style.FILL
         }
 
+        private fun drawYetiFurLock(
+            c: Canvas,
+            ax: Float,
+            ay: Float,
+            length: Float,
+            width: Float,
+            outX: Float,
+            outY: Float,
+            fur: Int,
+            shade: Int,
+            light: Int,
+            seed: Float
+        ) {
+            val tremor = yetiRoarShake * 2.1f * sin(t * 42f + seed * 5.7f)
+            val wave = sin(t * 3.1f + seed * 2.3f) * (1.25f + yetiFurFlare * 2.4f)
+            val flareMag = 1f + yetiFurFlare * 0.42f
+            val tipX = ax + outX * length * 0.45f * flareMag + yetiFurDragX * (0.48f + 0.14f * (length / 10f)) + wave + tremor
+            val tipY = ay + outY * length * flareMag + yetiFurDragY * (0.42f + 0.12f * (length / 10f)) + abs(wave) * 0.25f
+            val dx = tipX - ax
+            val dy = tipY - ay
+            val dist = max(1f, hypot(dx, dy))
+            val nx = -dy / dist
+            val ny = dx / dist
+            val hw = width * 0.5f
+            val cx1 = ax + dx * 0.48f + nx * (0.8f + sin(seed * 3.1f) * 0.7f)
+            val cy1 = ay + dy * 0.48f + ny * (0.8f + cos(seed * 2.7f) * 0.6f)
+
+            paint.style = Paint.Style.FILL
+            paint.shader = null
+            paint.color = withAlpha(shade, 210)
+            path.reset()
+            path.moveTo(ax - nx * hw, ay - ny * hw)
+            path.quadTo(cx1 - nx * hw * 0.65f, cy1 - ny * hw * 0.65f, tipX, tipY)
+            path.quadTo(cx1 + nx * hw * 0.65f, cy1 + ny * hw * 0.65f, ax + nx * hw, ay + ny * hw)
+            path.close()
+            c.drawPath(path, paint)
+
+            paint.color = fur
+            path.reset()
+            path.moveTo(ax - nx * hw * 0.76f, ay - ny * hw * 0.76f)
+            path.quadTo(cx1 - nx * hw * 0.45f, cy1 - ny * hw * 0.45f, tipX, tipY)
+            path.quadTo(cx1 + nx * hw * 0.45f, cy1 + ny * hw * 0.45f, ax + nx * hw * 0.76f, ay + ny * hw * 0.76f)
+            path.close()
+            c.drawPath(path, paint)
+
+            paint.color = withAlpha(light, 195)
+            path.reset()
+            path.moveTo(ax, ay)
+            path.quadTo(cx1, cy1, tipX, tipY)
+            paint.style = Paint.Style.STROKE
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.strokeWidth = max(0.7f, width * 0.28f)
+            c.drawPath(path, paint)
+            paint.strokeCap = Paint.Cap.BUTT
+            paint.style = Paint.Style.FILL
+        }
+
+        private fun drawYetiTorsoFurStrands(
+            c: Canvas,
+            cx: Float,
+            cy: Float,
+            rx: Float,
+            ry: Float,
+            fur: Int,
+            shade: Int,
+            light: Int,
+            scaleLen: Float
+        ) {
+            // Side mantle & lower hip cascading long fur locks
+            for (k in 0 until 8) {
+                val frac = k / 7f
+                val side = if (k % 2 == 0) -1f else 1f
+                val ang = if (side < 0f) (2.05f + frac * 1.15f) else (0.05f + frac * 1.05f)
+                val ax = cx + cos(ang) * rx * 0.86f
+                val ay = cy + sin(ang) * ry * 0.68f - 4f
+                drawYetiFurLock(c, ax, ay, (8.2f + (k % 3) * 2.1f) * scaleLen, 3.8f + (k % 2) * 0.9f, side * 0.55f, 0.95f, fur, shade, light, k * 1.7f)
+            }
+            // Flowing belly / shoulder locks
+            for (k in 0 until 6) {
+                val xOff = (k - 2.5f) * (rx * 0.28f)
+                val yOff = (if (k % 2 == 0) -6f else 5f)
+                drawYetiFurLock(c, cx + xOff, cy + yOff, (7.4f + (k % 3) * 1.8f) * scaleLen, 3.4f, xOff * 0.03f, 0.98f, fur, shade, light, 8.2f + k * 1.3f)
+            }
+        }
+
         private fun drawYetiPushArm(c: Canvas, sx: Float, sy: Float, pushProgress: Float, color: Int, shade: Int, faceCol: Int, light: Int = lerpColor(color, Color.WHITE, 0.35f)) {
             val reach = 14f + 34f * pushProgress
             val elbowX = sx + reach * 0.48f
@@ -8719,6 +9325,8 @@ class SnowWallpaperService : WallpaperService() {
             val handX = sx + reach
             val handY = sy + (1f - pushProgress) * 5f - 3f
             val deepShade = lerpColor(shade, pc("#0F172A"), 0.25f)
+            drawYetiFurLock(c, elbowX, elbowY + 2f, 9.2f, 3.6f, -0.25f, 1.0f, color, shade, light, 2.1f)
+            drawYetiFurLock(c, (sx + elbowX) * 0.5f, (sy + elbowY) * 0.5f + 2f, 7.8f, 3.2f, -0.2f, 0.95f, color, shade, light, 3.4f)
 
             paint.style = Paint.Style.STROKE
             paint.strokeCap = Paint.Cap.ROUND
@@ -8808,7 +9416,7 @@ class SnowWallpaperService : WallpaperService() {
                 frontA = 44f
                 backA = -18f
             }
-            val roar = yetiState == 2 || yetiState == 3
+            val roar = yetiState == 2 || yetiState == 3 || yetiFurShakeTimer > 0f || yetiSlideTimer > 0f
             val crouch = yetiCrouch.coerceIn(0f, 1f)
             val dropY = crouch * 9.5f
 
@@ -8816,7 +9424,11 @@ class SnowWallpaperService : WallpaperService() {
             c.translate(yetiX, gy)
             c.scale(ys * d * yetiDir, ys * d)
             c.translate(pushLungeX, -bob)
-            if (running) {
+            if (yetiSlideTimer > 0f) {
+                // Glissade comique sur les fesses, jambes en avant !
+                c.translate(0f, 8f)
+                c.rotate(-32f + sin(t * 18f) * 3.5f, 0f, -24f)
+            } else if (running) {
                 c.rotate(5.5f + 4.2f * sin(legPh), 0f, -44f)
             } else if (yetiState == 3) {
                 c.rotate(pushLeanDeg, 0f, -34f)
@@ -8904,6 +9516,7 @@ class SnowWallpaperService : WallpaperService() {
             rect.set(-7.5f, -50.2f, 13.5f, -19.8f)
             c.drawOval(rect, paint)
             paint.shader = null
+            drawYetiTorsoFurStrands(c, 0f, -36f, 16.5f, 20.0f, fur, shade, light, 1.05f)
 
             paint.style = Paint.Style.STROKE
             paint.strokeCap = Paint.Cap.ROUND

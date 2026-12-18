@@ -27,10 +27,13 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
@@ -42,6 +45,7 @@ import android.widget.TextView
 import android.widget.Toast
 import java.io.File
 import java.io.FileOutputStream
+import java.text.Normalizer
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
@@ -70,6 +74,33 @@ class MainActivity : Activity() {
         "Blanc pur", "Or", "Bleu glacier", "Rose aurore", "Vert aurore", "Violet"
     )
     private val dropdownSetters = ArrayList<(Boolean) -> Unit>()
+    private val uiRefreshers = ArrayList<() -> Unit>()
+    private val cardEntries = ArrayList<CardEntry>()
+    private var activeTab = "ambiance"
+    private var searchQuery = ""
+    private var refreshVisibilityFn: (() -> Unit)? = null
+
+    private data class CardEntry(
+        val id: String,
+        val tab: String,
+        val keywords: String,
+        val root: LinearLayout,
+        val setOpen: (Boolean) -> Unit
+    )
+
+    private fun normalizeQuery(raw: String): String {
+        val n = Normalizer.normalize(raw.lowercase(), Normalizer.Form.NFD)
+        return n.replace(Regex("[\\u0300-\\u036f]"), "").trim()
+    }
+
+    private fun setEnabledTree(view: View, enabled: Boolean) {
+        view.isEnabled = enabled
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                setEnabledTree(view.getChildAt(i), enabled)
+            }
+        }
+    }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
@@ -90,49 +121,159 @@ class MainActivity : Activity() {
         return l
     }
 
-    private fun card(parent: LinearLayout, title: String, defaultOpen: Boolean = false): LinearLayout {
+    private fun makeSwitchPill(initialOn: Boolean, onToggle: (Boolean) -> Unit): Pair<FrameLayout, (Boolean) -> Unit> {
+        var checked = initialOn
+        val track = FrameLayout(this)
+        val tw = dp(48)
+        val th = dp(26)
+        track.layoutParams = LinearLayout.LayoutParams(tw, th)
+        val knob = View(this)
+        val ks = dp(20)
+        val knobLp = FrameLayout.LayoutParams(ks, ks, Gravity.CENTER_VERTICAL or Gravity.START)
+        knob.layoutParams = knobLp
+        track.addView(knob)
+
+        fun applyVisual(on: Boolean) {
+            checked = on
+            val grad = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                if (on) {
+                    intArrayOf(Color.parseColor("#10B981"), Color.parseColor("#047857"))
+                } else {
+                    intArrayOf(Color.parseColor("#DC2626"), Color.parseColor("#991B1B"))
+                }
+            )
+            grad.cornerRadius = th * 0.5f
+            grad.setStroke(
+                dp(1),
+                if (on) Color.parseColor("#88A7F3D0") else Color.parseColor("#99FCA5A5")
+            )
+            track.background = grad
+
+            val knobBg = GradientDrawable()
+            knobBg.shape = GradientDrawable.OVAL
+            knobBg.setColor(if (on) Color.WHITE else Color.parseColor("#FFF5F5"))
+            knob.background = knobBg
+
+            knob.animate()
+                .translationX(if (on) (tw - ks - dp(3)).toFloat() else dp(3).toFloat())
+                .setDuration(160)
+                .start()
+        }
+        applyVisual(initialOn)
+        track.setOnClickListener {
+            val next = !checked
+            applyVisual(next)
+            onToggle(next)
+        }
+        return Pair(track) { next -> applyVisual(next) }
+    }
+
+    private fun card(
+        parent: LinearLayout,
+        id: String,
+        tab: String,
+        title: String,
+        keywords: String,
+        defaultOpen: Boolean = false,
+        switchKey: String? = null,
+        switchDef: Boolean = true
+    ): LinearLayout {
+        val sp = getSharedPreferences("cozy", MODE_PRIVATE)
         val card = LinearLayout(this)
         card.orientation = LinearLayout.VERTICAL
-        card.background = shape(Color.parseColor("#26FFFFFF"), 20, Color.parseColor("#55FFD166"), 1)
-        card.setPadding(dp(16), dp(12), dp(16), dp(12))
+        card.setPadding(dp(14), dp(11), dp(14), dp(11))
 
         val header = LinearLayout(this)
         header.orientation = LinearLayout.HORIZONTAL
         header.gravity = Gravity.CENTER_VERTICAL
         header.setPadding(0, dp(2), 0, dp(2))
 
+        val dot = View(this)
+        val dotLp = LinearLayout.LayoutParams(dp(8), dp(8))
+        dotLp.setMargins(0, 0, dp(8), 0)
+        dot.layoutParams = dotLp
+
         val t = TextView(this)
         t.text = title
-        t.textSize = 17f
+        t.textSize = 16f
         t.setTextColor(cGold)
         t.setTypeface(null, Typeface.BOLD)
 
         val arrow = TextView(this)
-        arrow.textSize = 18f
+        arrow.textSize = 17f
         arrow.setTextColor(cGold)
         arrow.setTypeface(null, Typeface.BOLD)
         arrow.setPadding(dp(8), 0, dp(2), 0)
 
+        header.addView(dot)
         header.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        header.addView(arrow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        card.addView(header, lp(0, 0))
 
         val body = LinearLayout(this)
         body.orientation = LinearLayout.VERTICAL
         body.setPadding(0, dp(8), 0, dp(4))
 
         var isOpen = defaultOpen
+        fun applyCardChrome() {
+            val isOn = if (switchKey != null) sp.getBoolean(switchKey, switchDef) else true
+            val bgCol = if (isOn) Color.parseColor("#24122B29") else Color.parseColor("#1D1D1418")
+            val strokeCol = when {
+                !isOn -> Color.parseColor("#4DF87171")
+                isOpen -> Color.parseColor("#88FFD166")
+                else -> Color.parseColor("#38FFD166")
+            }
+            card.background = shape(bgCol, 20, strokeCol, 1)
+
+            val dotShape = GradientDrawable()
+            dotShape.shape = GradientDrawable.OVAL
+            dotShape.setColor(if (isOn) Color.parseColor("#10B981") else Color.parseColor("#EF4444"))
+            dot.background = dotShape
+            dot.visibility = if (switchKey != null) View.VISIBLE else View.GONE
+
+            body.alpha = if (isOn) 1f else 0.42f
+            setEnabledTree(body, isOn)
+        }
+
+        if (switchKey != null) {
+            val (pill, setPill) = makeSwitchPill(sp.getBoolean(switchKey, switchDef)) { on ->
+                sp.edit().putBoolean(switchKey, on).apply()
+                applyCardChrome()
+                refreshVisibilityFn?.invoke()
+            }
+            val pillLp = LinearLayout.LayoutParams(dp(48), dp(26))
+            pillLp.setMargins(dp(6), 0, dp(4), 0)
+            header.addView(pill, pillLp)
+            uiRefreshers.add {
+                setPill(sp.getBoolean(switchKey, switchDef))
+                applyCardChrome()
+            }
+        }
+
+        header.addView(arrow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        card.addView(header, lp(0, 0))
+
         fun applyOpen(open: Boolean) {
             isOpen = open
             body.visibility = if (open) View.VISIBLE else View.GONE
             arrow.text = if (open) "▾" else "▸"
+            applyCardChrome()
         }
         applyOpen(defaultOpen)
         dropdownSetters.add { open -> applyOpen(open) }
-        header.setOnClickListener { applyOpen(!isOpen) }
+        header.setOnClickListener {
+            val willOpen = !isOpen
+            if (willOpen && searchQuery.isEmpty()) {
+                // Accordéon intelligent : referme les autres sections de l'onglet
+                cardEntries.forEach { entry ->
+                    if (entry.id != id && entry.tab == tab) entry.setOpen(false)
+                }
+            }
+            applyOpen(willOpen)
+        }
 
         card.addView(body, lp(0, 0))
-        parent.addView(card, lp(0, 12))
+        parent.addView(card, lp(0, 10))
+        cardEntries.add(CardEntry(id, tab, normalizeQuery("$title $keywords"), card) { o -> applyOpen(o) })
         return body
     }
 
@@ -148,12 +289,12 @@ class MainActivity : Activity() {
         val b = Button(this)
         b.text = text
         b.isAllCaps = false
-        b.textSize = 16f
+        b.textSize = 15f
         b.setTextColor(Color.WHITE)
         b.setTypeface(null, Typeface.BOLD)
-        b.background = shape(color, 26, Color.TRANSPARENT, 0)
+        b.background = shape(color, 18, Color.parseColor("#33FFFFFF"), 1)
         b.stateListAnimator = null
-        b.setPadding(dp(16), dp(12), dp(16), dp(12))
+        b.setPadding(dp(16), dp(11), dp(16), dp(11))
         b.setOnClickListener { onClick() }
         card.addView(b, lp(6, 6))
     }
@@ -164,26 +305,33 @@ class MainActivity : Activity() {
     ) {
         val sp = getSharedPreferences("cozy", MODE_PRIVATE)
         val label = TextView(this)
-        label.textSize = 15f
+        label.textSize = 14f
         label.setTextColor(cText)
         val seek = SeekBar(this)
         seek.max = maxV
         seek.progress = sp.getInt(key, def).coerceIn(0, maxV)
         seek.progressTintList = ColorStateList.valueOf(cGold)
-        seek.thumbTintList = ColorStateList.valueOf(cRed)
-        seek.progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#55FFFFFF"))
+        seek.thumbTintList = ColorStateList.valueOf(cGold)
+        seek.progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#44FFFFFF"))
         label.text = title + " : " + fmt(seek.progress)
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar?, p: Int, fromUser: Boolean) {
                 label.text = title + " : " + fmt(p)
-                sp.edit().putInt(key, p).apply()
-                if (fromUser) onChanged?.invoke()
+                if (fromUser) {
+                    sp.edit().putInt(key, p).apply()
+                    onChanged?.invoke()
+                }
             }
 
             override fun onStartTrackingTouch(bar: SeekBar?) {}
 
             override fun onStopTrackingTouch(bar: SeekBar?) {}
         })
+        uiRefreshers.add {
+            val v = sp.getInt(key, def).coerceIn(0, maxV)
+            if (seek.progress != v) seek.progress = v
+            label.text = title + " : " + fmt(v)
+        }
         card.addView(label, lp(10, 0))
         card.addView(seek, lp(2, 2))
     }
@@ -206,26 +354,14 @@ class MainActivity : Activity() {
         row.gravity = Gravity.CENTER_VERTICAL
         val label = TextView(this)
         label.text = text
-        label.textSize = 16f
+        label.textSize = 14f
         label.setTextColor(cText)
-        val sw = Switch(this)
-        sw.text = ""
-        sw.isChecked = sp.getBoolean(key, def)
-        sw.thumbTintList = ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(Color.parseColor("#43A047"), Color.parseColor("#C62828"))
-        )
-        sw.trackTintList = ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(Color.parseColor("#8843A047"), Color.parseColor("#88C62828"))
-        )
-        sw.setOnCheckedChangeListener { _, on -> sp.edit().putBoolean(key, on).apply() }
-        val outline = android.widget.FrameLayout(this)
-        outline.background = shape(Color.TRANSPARENT, 18, Color.BLACK, 1)
-        outline.setPadding(dp(3), dp(1), dp(3), dp(1))
-        outline.addView(sw, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val (pill, setPill) = makeSwitchPill(sp.getBoolean(key, def)) { on ->
+            sp.edit().putBoolean(key, on).apply()
+        }
+        uiRefreshers.add { setPill(sp.getBoolean(key, def)) }
         row.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(outline, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        row.addView(pill, LinearLayout.LayoutParams(dp(48), dp(26)))
         card.addView(row, lp(6, 6))
     }
 
@@ -1008,60 +1144,168 @@ class MainActivity : Activity() {
         val root = FrameLayout(this)
         root.background = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(Color.parseColor("#0F3D2B"), Color.parseColor("#0A1F17"))
+            intArrayOf(Color.parseColor("#0B2A26"), Color.parseColor("#071513"))
         )
 
         val scroll = ScrollView(this)
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
-        col.setPadding(dp(18), dp(56), dp(18), dp(40))
+        col.setPadding(dp(16), dp(46), dp(16), dp(40))
 
         val title = TextView(this)
         title.text = "🎄 Cozy Neige 🎄"
-        title.textSize = 30f
+        title.textSize = 27f
         title.gravity = Gravity.CENTER
         title.setTextColor(cGold)
         title.setTypeface(null, Typeface.BOLD)
         col.addView(title, lp(0, 2))
 
-        val deco = TextView(this)
-        deco.text = "❄️  ⛄  🎅  🎁  ⭐  🔔"
-        deco.textSize = 22f
-        deco.gravity = Gravity.CENTER
-        col.addView(deco, lp(0, 2))
-
         val sub = TextView(this)
         sub.text = "Les réglages de ton fond d'écran de Noël"
-        sub.textSize = 14f
+        sub.textSize = 13f
         sub.gravity = Gravity.CENTER
         sub.setTextColor(cSub)
-        col.addView(sub, lp(0, 12))
+        col.addView(sub, lp(0, 10))
 
-        val allRow = LinearLayout(this)
-        allRow.orientation = LinearLayout.HORIZONTAL
-        fun makeAllBtn(label: String, openAll: Boolean): Button {
+        // Préréglages en 1 clic
+        val presetScroll = HorizontalScrollView(this)
+        presetScroll.isHorizontalScrollBarEnabled = false
+        val presetRow = LinearLayout(this)
+        presetRow.orientation = LinearLayout.HORIZONTAL
+        fun applyPreset(label: String, applyFn: (android.content.SharedPreferences.Editor) -> Unit) {
+            val ed = sp.edit()
+            applyFn(ed)
+            ed.putLong("stamp", System.currentTimeMillis()).apply()
+            uiRefreshers.forEach { it() }
+            refreshVisibilityFn?.invoke()
+            Toast.makeText(this, "Ambiance « $label » appliquée", Toast.LENGTH_SHORT).show()
+        }
+        fun addPresetChip(label: String, bg: String, applyFn: (android.content.SharedPreferences.Editor) -> Unit) {
             val b = Button(this)
             b.text = label
             b.isAllCaps = false
-            b.textSize = 13f
-            b.setTextColor(cText)
+            b.textSize = 12f
+            b.setTextColor(Color.WHITE)
             b.setTypeface(null, Typeface.BOLD)
-            b.background = shape(Color.parseColor("#24FFFFFF"), 14, Color.parseColor("#44FFFFFF"), 1)
+            b.background = shape(Color.parseColor(bg), 16, Color.parseColor("#55FFD166"), 1)
             b.stateListAnimator = null
-            b.setPadding(dp(8), dp(8), dp(8), dp(8))
-            b.setOnClickListener { dropdownSetters.forEach { setter -> setter(openAll) } }
-            return b
+            b.setPadding(dp(12), dp(7), dp(12), dp(7))
+            b.setOnClickListener { applyPreset(label, applyFn) }
+            val plp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            plp.setMargins(0, 0, dp(7), 0)
+            presetRow.addView(b, plp)
         }
-        val pAllOpen = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        pAllOpen.setMargins(0, 0, dp(4), 0)
-        val pAllClose = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        pAllClose.setMargins(dp(4), 0, 0, 0)
-        allRow.addView(makeAllBtn("▾ Tout ouvrir", true), pAllOpen)
-        allRow.addView(makeAllBtn("▸ Tout fermer", false), pAllClose)
-        col.addView(allRow, lp(0, 14))
+        addPresetChip("🌙 Douce nuit", "#1E3A5F") { ed ->
+            ed.putBoolean("snow_on", true).putInt("density", 60).putInt("speed", 55)
+            ed.putBoolean("stars_on", true).putInt("stars_freq", 2).putBoolean("sounds_on", true)
+            ed.putBoolean("yeti_on", false).putBoolean("elves_on", false).putBoolean("santa_on", true)
+            ed.putBoolean("stalactites_on", true).putBoolean("ledge_on", false)
+        }
+        addPresetChip("❄️ Blizzard festif", "#1E4D45") { ed ->
+            ed.putBoolean("snow_on", true).putInt("density", 100).putInt("speed", 95)
+            ed.putBoolean("snow_realistic", true).putBoolean("stars_on", true).putInt("stars_freq", 3)
+            ed.putBoolean("yeti_on", true).putBoolean("elves_on", true).putBoolean("santa_on", true)
+            ed.putBoolean("stalactites_on", true).putBoolean("ledge_on", true).putBoolean("tap_plow_on", true)
+        }
+        addPresetChip("✨ Épuré", "#2E3A42") { ed ->
+            ed.putBoolean("snow_on", true).putInt("density", 50).putInt("speed", 55)
+            ed.putBoolean("stars_on", false).putBoolean("sounds_on", false)
+            ed.putBoolean("yeti_on", false).putBoolean("elves_on", false).putBoolean("santa_on", false)
+            ed.putBoolean("stalactites_on", false).putBoolean("ledge_on", false).putBoolean("tap_plow_on", false)
+        }
+        addPresetChip("🎉 Tout activé", "#6B21A8") { ed ->
+            ed.putBoolean("snow_on", true).putBoolean("snow_realistic", true).putBoolean("stars_on", true)
+            ed.putBoolean("sounds_on", true).putBoolean("vib_bell_on", true).putBoolean("vib_firework_on", true)
+            ed.putBoolean("yeti_on", true).putBoolean("elves_on", true).putBoolean("santa_on", true)
+            ed.putBoolean("bell_on", true).putBoolean("snowman_on", true).putBoolean("stalactites_on", true)
+            ed.putBoolean("ledge_on", true).putBoolean("tap_plow_on", true)
+        }
+        presetScroll.addView(presetRow)
+        col.addView(presetScroll, lp(0, 10))
 
-        // Activation
-        val cWall = card(col, "🎁 Fond d'écran", true)
+        // Barre de recherche en direct
+        val searchBox = EditText(this)
+        searchBox.hint = "Rechercher un réglage…"
+        searchBox.setHintTextColor(Color.parseColor("#88B9CFC3"))
+        searchBox.setTextColor(cText)
+        searchBox.textSize = 14f
+        searchBox.setSingleLine(true)
+        searchBox.background = shape(Color.parseColor("#24FFFFFF"), 14, Color.parseColor("#44FFD166"), 1)
+        searchBox.setPadding(dp(12), dp(9), dp(12), dp(9))
+        col.addView(searchBox, lp(0, 10))
+
+        // Onglets (4 catégories)
+        val tabBar = LinearLayout(this)
+        tabBar.orientation = LinearLayout.HORIZONTAL
+        val tabButtons = LinkedHashMap<String, Button>()
+        val tabs = listOf(
+            "ambiance" to "Ambiance",
+            "persos" to "Persos",
+            "effets" to "Effets",
+            "app" to "App"
+        )
+        fun updateTabChrome() {
+            tabs.forEach { (tid, label) ->
+                val btn = tabButtons[tid] ?: return@forEach
+                val sel = activeTab == tid && searchQuery.isEmpty()
+                btn.text = label
+                btn.setTextColor(if (sel) Color.parseColor("#0B1E1B") else cText)
+                btn.background = shape(
+                    if (sel) cGold else Color.parseColor("#22FFFFFF"),
+                    14,
+                    if (sel) cGold else Color.parseColor("#33FFFFFF"),
+                    1
+                )
+            }
+        }
+        fun refreshVisibility() {
+            val q = normalizeQuery(searchQuery)
+            cardEntries.forEach { entry ->
+                val visible = if (q.isNotEmpty()) {
+                    entry.keywords.contains(q)
+                } else {
+                    entry.tab == activeTab
+                }
+                entry.root.visibility = if (visible) View.VISIBLE else View.GONE
+            }
+            updateTabChrome()
+        }
+        refreshVisibilityFn = { refreshVisibility() }
+
+        tabs.forEachIndexed { idx, (tid, label) ->
+            val b = Button(this)
+            b.text = label
+            b.isAllCaps = false
+            b.textSize = 12f
+            b.setTypeface(null, Typeface.BOLD)
+            b.stateListAnimator = null
+            b.setPadding(dp(4), dp(8), dp(4), dp(8))
+            b.setOnClickListener {
+                activeTab = tid
+                if (searchQuery.isNotEmpty()) {
+                    searchQuery = ""
+                    searchBox.setText("")
+                }
+                refreshVisibility()
+            }
+            tabButtons[tid] = b
+            val tlp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            tlp.setMargins(if (idx == 0) 0 else dp(3), 0, if (idx == tabs.lastIndex) 0 else dp(3), 0)
+            tabBar.addView(b, tlp)
+        }
+        col.addView(tabBar, lp(0, 12))
+
+        searchBox.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                searchQuery = s?.toString() ?: ""
+                refreshVisibility()
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
+        // ================= APP =================
+        val cWall = card(col, "wallpaper", "app", "🎁 Fond d'écran", "activer fond ecran wallpaper apk", true)
         button(cWall, "Activer le fond d'écran de neige", cRed) {
             val i = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
             i.putExtra(
@@ -1070,9 +1314,10 @@ class MainActivity : Activity() {
             )
             startActivity(i)
         }
+        note(cWall, "Tout est 100 % natif Kotlin (Android 8+). Touche les lutins pour les faire sauter ou les attraper, et tapote le Yéti (3 fois vite = glissade sur les fesses !).")
 
-        // Decor, heure et photo
-        val cDecor = card(col, "🖼️ Décor et ciel")
+        // ================= AMBIANCE =================
+        val cDecor = card(col, "decor", "ambiance", "🖼️ Décor et ciel", "scene foret chalet village lac sapin aurores marche photo heure", true)
         note(cDecor, "Choisis un décor de Noël : le ciel suit l'heure réelle (nuit, aube, matin, midi, après-midi, coucher de soleil).")
         choiceGrid(
             cDecor, "scene",
@@ -1096,8 +1341,7 @@ class MainActivity : Activity() {
         note(cDecor, "Une photo choisie remplace le décor intégré. Le ciel « Nuit » reste toujours nocturne.")
 
         // Neige
-        val cSnow = card(col, "❄️ La neige")
-        toggle(cSnow, "Neige et flocons activés", "snow_on", true)
+        val cSnow = card(col, "snow", "ambiance", "❄️ La neige", "flocons densite vitesse accumulation hauteur cristaux", false, "snow_on", true)
         toggle(cSnow, "Flocons réalistes & effets naturels", "snow_realistic", true)
         val flk = TextView(this)
         flk.text = "Taille des flocons"
@@ -1118,8 +1362,7 @@ class MainActivity : Activity() {
         note(cSnow, "Active « Flocons réalistes » pour les rafales de vent, la profondeur en 3 plans, l'éclat des cristaux 3D et le halo doux près de la lanterne. Touche l'écran pour écarter les flocons.")
 
         // Sons de Noel optionnels
-        val cSound = card(col, "🔊 Sons de Noël")
-        toggle(cSound, "Sons de Noël activés (Marche / Arrêt)", "sounds_on", true)
+        val cSound = card(col, "sound", "ambiance", "🔊 Sons de Noël", "son cloche grelots audio carillon", false, "sounds_on", true)
         val sndLbl = TextView(this)
         sndLbl.text = "Son au toucher de la cloche (8 choix)"
         sndLbl.textSize = 15f
@@ -1147,7 +1390,7 @@ class MainActivity : Activity() {
         note(cSound, "Tintement choisi au toucher de la cloche, doux vent et grelots au passage du traîneau, et crépitement des feux d'artifice sur les cadeaux.")
 
         // Vibrations Cloche & Feux d'artifice
-        val cVib = card(col, "📳 Vibrations (cloche & feux)")
+        val cVib = card(col, "vib", "effets", "📳 Vibrations (cloche & feux)", "vibration haptique cloche feux artifice", false)
         toggle(cVib, "Vibration de la cloche (Marche / Arrêt)", "vib_bell_on", true)
         toggle(cVib, "Vibration des feux d'artifice (Marche / Arrêt)", "vib_firework_on", true)
         slider(cVib, "Longueur de la vibration", "vib_duration", 35, 100) { "${30 + it * 2} %" }
@@ -1157,8 +1400,7 @@ class MainActivity : Activity() {
         note(cVib, "Active ou coupe les vibrations de la cloche et des feux d'artifice, et ajuste leur durée de 30 % (courte) à 230 % (longue).")
 
         // Etoiles filantes
-        val cStars = card(col, "🌠 Étoiles filantes")
-        toggle(cStars, "Étoiles filantes", "stars_on", true)
+        val cStars = card(col, "stars", "ambiance", "🌠 Étoiles filantes", "etoiles filantes nuit couleur frequence vitesse", false, "stars_on", true)
         toggle(cStars, "Seulement la nuit (heure du téléphone, 18 h – 7 h)", "stars_night", false)
         slider(cStars, "Fréquence", "stars_freq", 1, 3) {
             when (it) {
@@ -1180,8 +1422,7 @@ class MainActivity : Activity() {
         note(cStars, "Elles apparaissent sur la nuit étoilée ou sur une photo sombre.")
 
         // Stalactites (fenetre separee)
-        val cStalactites = card(col, "🧊 Les stalactites")
-        toggle(cStalactites, "Stalactites en haut de l'écran", "stalactites_on", true)
+        val cStalactites = card(col, "stalactites", "effets", "🧊 Les stalactites", "glacons glace haut ecran transparence", false, "stalactites_on", true)
         val stLbl = TextView(this)
         stLbl.text = "Style des stalactites"
         stLbl.textSize = 15f
@@ -1201,8 +1442,7 @@ class MainActivity : Activity() {
         note(cStalactites, "Touche les stalactites en haut de l'écran pour les faire tomber et éclater en cristaux au sol.")
 
         // Neige sur les icones (desactivee au lancement)
-        val cIcons = card(col, "🏠 Neige sur mes applications")
-        toggle(cIcons, "Neige sur les icônes", "ledge_on", false)
+        val cIcons = card(col, "icons", "effets", "🏠 Neige sur mes applications", "icones applications grille calibrage dock", false, "ledge_on", false)
         slider(cIcons, "Vitesse d'accumulation", "ledge_rate", 50, 100) { "$it %" }
         note(
             cIcons,
@@ -1232,9 +1472,8 @@ class MainActivity : Activity() {
         )
 
         // Chasse-neige
-        val cPlow = card(col, "🚜 Le chasse-neige")
+        val cPlow = card(col, "plow", "effets", "🚜 Le chasse-neige", "chasse neige lame vitesse tour ecran", false, "tap_plow_on", true)
         settingImage(cPlow, R.drawable.plow)
-        toggle(cPlow, "Passage au toucher en bas écran", "tap_plow_on", true)
         slider(cPlow, "Fréquence de passage", "plowfreq", 2, 4) {
             when (it) {
                 0 -> "jamais"
@@ -1258,9 +1497,8 @@ class MainActivity : Activity() {
         note(cPlow, "Tu peux aussi l'appeler en touchant le bas de l'écran.")
 
         // Yeti (10 modeles)
-        val cYeti = card(col, "🐾 Le Yéti")
+        val cYeti = card(col, "yeti", "persos", "🐾 Le Yéti", "yeti poils corde glissade rugissement modele taille vitesse", false, "yeti_on", true)
         settingImage(cYeti, R.drawable.yeti)
-        toggle(cYeti, "Yéti activé", "yeti_on", true)
         val yetiStyleLbl = TextView(this)
         yetiStyleLbl.text = "Modèle de Yéti (10 styles — défilement ↔)"
         yetiStyleLbl.textSize = 15f
@@ -1291,9 +1529,8 @@ class MainActivity : Activity() {
         note(cYeti, "Le Yéti descend uniquement si le bonhomme de neige est debout (et jamais pile au-dessus de lui), puis le casse et remonte le long de la corde.")
 
         // Lutins de Noel (10 modeles)
-        val cElves = card(col, "🧝 Les lutins de Noël")
+        val cElves = card(col, "elves", "persos", "🧝 Les lutins de Noël", "lutins boules neige salto mini bonhomme pousser", false, "elves_on", true)
         settingImage(cElves, R.drawable.elf)
-        toggle(cElves, "Lutins activés", "elves_on", true)
         val elfStyleLbl = TextView(this)
         elfStyleLbl.text = "Modèle de lutin (10 styles — défilement ↔)"
         elfStyleLbl.textSize = 15f
@@ -1319,9 +1556,8 @@ class MainActivity : Activity() {
         note(cElves, "Ils s'accroupissent pour ramasser la neige, lancent vers plusieurs endroits de l'écran avec impacts et paquets glissants, sculptent un mini bonhomme ou poussent le bonhomme !")
 
         // Pere Noel & 15 Cloches / Grelots / Boules
-        val cSanta = card(col, "🎅 Le Père Noël")
+        val cSanta = card(col, "santa", "persos", "🎅 Le Père Noël & cloche", "pere noel traineau rennes cadeaux cloche boule", false, "santa_on", true)
         settingImage(cSanta, R.drawable.arrival_1)
-        toggle(cSanta, "Père Noël activé", "santa_on", true)
         toggle(cSanta, "Cloche / boule interactive", "bell_on", true)
         val bellStyleLbl = TextView(this)
         bellStyleLbl.text = "10 cloches & grelots + 5 boules de Noël (défilement ↔)"
@@ -1375,8 +1611,7 @@ class MainActivity : Activity() {
         )
 
         // Bonhomme de neige (carrousel horizontal)
-        val cMan = card(col, "⛄ Le bonhomme de neige")
-        toggle(cMan, "Bonhomme de neige visible", "snowman_on", true)
+        val cMan = card(col, "snowman", "persos", "⛄ Le bonhomme de neige", "bonhomme neige lanterne lunettes chocs modele taille", false, "snowman_on", true)
         toggle(cMan, "Afficher devant la neige des icônes", "snowman_front", false)
         val snowStyleLbl = TextView(this)
         snowStyleLbl.text = "Modèle de bonhomme (défilement ↔)"
@@ -1408,7 +1643,7 @@ class MainActivity : Activity() {
         )
 
         // Inclinaison
-        val cTilt = card(col, "📱 Inclinaison du téléphone")
+        val cTilt = card(col, "tilt", "effets", "📱 Inclinaison du téléphone", "inclinaison accelerometre gravite glisse roule", false)
         toggle(cTilt, "La neige du sol glisse dans le coin", "tilt_snow", true)
         toggle(cTilt, "Le bonhomme de neige roule dans le coin", "tilt_man", true)
         toggle(cTilt, "La neige des icônes glisse en poudreuse", "tilt_ledge", true)
@@ -1417,6 +1652,8 @@ class MainActivity : Activity() {
             cTilt,
             "Penche ton téléphone vers la droite ou vers la gauche : la neige glisse et s'entasse dans le coin le plus bas, et le bonhomme de neige roule. Quand il s'arrête, il garde sa nouvelle position même si tu redresses le téléphone."
         )
+
+        refreshVisibility()
 
         scroll.addView(col)
         root.addView(
