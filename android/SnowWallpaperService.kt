@@ -1166,7 +1166,9 @@ class SnowWallpaperService : WallpaperService() {
         private var tapPlowOn = true
         private var elvesOn = true
         private var elfStyle = 0
+        private var elfRandomStyle = false
         private var elfMode = 3
+        private var elfCount = 0
         private var elfInterval = 600f
         private var elfSpeed = 1f
         private var elfScale = 0.875f
@@ -1566,7 +1568,7 @@ class SnowWallpaperService : WallpaperService() {
             }
             plowScale = (50 + sp.getInt("size_plow", 50)) / 100f
             plowBounceAmp = (sp.getInt("plow_bounce", 20).coerceIn(0, 100) / 100f) * 5.5f * d
-            snowmanStyle = sp.getInt("snowman_style", 0).coerceIn(0, 4)
+            snowmanStyle = sp.getInt("snowman_style", 0).coerceIn(0, 9)
             snowmanSize = (50 + sp.getInt("size_snowman", 50)) / 100f
             yetiScale = sp.getInt("yeti_pct", 50) / 100f
             yetiSpeed = 120f + 440f * sp.getInt("yeti_speed", 50) / 100f
@@ -1648,9 +1650,16 @@ class SnowWallpaperService : WallpaperService() {
             yetiStyle = sp.getInt("yeti_style", 0).coerceIn(0, 9)
             elvesOn = sp.getBoolean("elves_on", true)
             elfStyle = sp.getInt("elf_style", 0).coerceIn(0, 9)
+            elfRandomStyle = sp.getBoolean("elf_random_style", false)
             elfMode = sp.getInt("elf_mode", 3).coerceIn(0, 3)
+            elfCount = sp.getInt("elf_count", 0).coerceIn(0, 6)
             snowSplatSize = 0.5f + sp.getInt("splat_size", 50).coerceIn(0, 100) / 100f
-            elfInterval = (1 + sp.getInt("elf_interval", 9)) * 60f
+            val respawnSecs = intArrayOf(5, 10, 15, 30, 45, 60, 120, 300, 600, 900, 1800, 3600)
+            val respawnIdx = sp.getInt("elf_respawn", 8).coerceIn(0, respawnSecs.lastIndex)
+            elfInterval = respawnSecs[respawnIdx].toFloat()
+            if (elves.isEmpty() && elfCountdown > elfInterval) {
+                elfCountdown = elfInterval
+            }
             elfSpeed = 0.3f + 1.4f * sp.getInt("elf_speed", 50) / 100f
             elfScale = 0.25f + 1.25f * sp.getInt("elf_size", 50) / 100f
             yetiInterval = when (sp.getInt("yeti_freq", 1)) {
@@ -2649,7 +2658,7 @@ class SnowWallpaperService : WallpaperService() {
 
         private fun startElfVisit() {
             if (w == 0 || elves.isNotEmpty()) return
-            val count = 1 + Random.nextInt(2)
+            val count = if (elfCount == 0) 1 + Random.nextInt(2) else elfCount.coerceIn(1, 6)
             val center = w * (0.32f + Random.nextFloat() * 0.36f)
             val canPush = isSnowmanStanding() && !draggingSnowman && snowmanJumpY < 4f * d
             val baseMode = when (elfMode) {
@@ -2658,12 +2667,26 @@ class SnowWallpaperService : WallpaperService() {
                 2 -> if (canPush) 2 else 0
                 else -> if (canPush) Random.nextInt(3) else Random.nextInt(2)
             }
-            val style0 = elfStyle.coerceIn(0, 9)
-            val style1 = (style0 + 1 + Random.nextInt(9)) % 10
+            val stylePool = IntArray(10) { it }
+            for (si in stylePool.lastIndex downTo 1) {
+                val j = Random.nextInt(si + 1)
+                val tmp = stylePool[si]
+                stylePool[si] = stylePool[j]
+                stylePool[j] = tmp
+            }
+            if (!elfRandomStyle) {
+                val chosen = elfStyle.coerceIn(0, 9)
+                val idx0 = stylePool.indexOf(chosen)
+                if (idx0 > 0) {
+                    stylePool[idx0] = stylePool[0]
+                    stylePool[0] = chosen
+                }
+            }
             val firstPushDir = if (Random.nextBoolean()) 1f else -1f
+            val stepX = min(56f * d, max(26f * d, (w - 84f * d) / max(1, count)))
 
             for (k in 0 until count) {
-                val style = if (k == 0) style0 else style1
+                val style = stylePool[k % stylePool.size]
                 val mode = when {
                     baseMode == 2 -> 2
                     count == 2 && baseMode == 1 -> 1
@@ -2676,17 +2699,18 @@ class SnowWallpaperService : WallpaperService() {
                 val workDir: Float
                 val exitDir: Float
                 val target: Float
-                val pushDir = if (k == 0) firstPushDir else -firstPushDir
+                val pushDir = if (k % 2 == 0) firstPushDir else -firstPushDir
 
                 if (mode == 2) {
                     val contactDist = (17.5f * snowmanSize + 9f * size) * d
                     enterDir = pushDir
                     workDir = pushDir
                     exitDir = -pushDir
+                    val waitDist = (52f + max(0, k - 1) * 26f) * d
                     target = if (k == 0) {
                         (snowmanX - pushDir * contactDist).coerceIn(24f * d, max(25f * d, w - 24f * d))
                     } else {
-                        (snowmanX - pushDir * 52f * d).coerceIn(32f * d, max(33f * d, w - 32f * d))
+                        (snowmanX - pushDir * waitDist).coerceIn(32f * d, max(33f * d, w - 32f * d))
                     }
                 } else if (count == 2 && baseMode == 1) {
                     val offset = (if (k == 0) -1f else 1f) * 24f * d
@@ -2696,7 +2720,8 @@ class SnowWallpaperService : WallpaperService() {
                     exitDir = -enterDir
                 } else {
                     enterDir = if (Random.nextBoolean()) 1f else -1f
-                    target = (center + (k - (count - 1) * 0.5f) * 56f * d).coerceIn(42f * d, max(43f * d, w - 42f * d))
+                    val rawCenter = if (count > 2) w * 0.5f else center
+                    target = (rawCenter + (k - (count - 1) * 0.5f) * stepX).coerceIn(42f * d, max(43f * d, w - 42f * d))
                     workDir = enterDir
                     exitDir = enterDir
                 }
@@ -2706,12 +2731,13 @@ class SnowWallpaperService : WallpaperService() {
                     startX, target, enterDir, size, mode, style,
                     workDir, exitDir, count == 2 && baseMode == 1 && k == 0, spotX
                 )
+                actor.nextThrow = 0.35f + k * 0.12f
                 if (mode == 2) {
                     actor.pushSubPhase = if (k == 0) "push" else "wait"
                     actor.pushDir = pushDir
                     actor.pushSpeed = (14f + Random.nextFloat() * 26f) * d * elfSpeed
                     actor.pushDuration = 0.9f + Random.nextFloat() * 2.3f
-                    actor.pushWait = if (k == 0) 0 else 1
+                    actor.pushWait = k
                     actor.pushesLeft = if (count == 1 && Random.nextFloat() < 0.7f) 1 else 0
                 }
                 elves.add(actor)
@@ -3011,7 +3037,7 @@ class SnowWallpaperService : WallpaperService() {
                             if (e.timer >= 5.2f) {
                                 val isCreator = e.sharedSnowman || elves.none { it !== e && it.sharedSnowman && it.mode == 1 }
                                 if (isCreator) {
-                                    if (elfSnowmen.size >= 4) elfSnowmen.removeAt(0)
+                                    if (elfSnowmen.size >= 6) elfSnowmen.removeAt(0)
                                     elfSnowmen.add(ElfSnowman(e.snowmanSpotX, 0.58f * e.size))
                                 }
                                 e.phase = 2; e.timer = 0f; e.dir = e.exitDir
@@ -3022,9 +3048,8 @@ class SnowWallpaperService : WallpaperService() {
                             when (e.pushSubPhase) {
                                 "wait" -> {
                                     e.dir = if (snowmanX >= e.x) 1f else -1f
-                                    val otherActive = elves.any { it !== e && it.mode == 2 && it.phase < 2 && it.pushWait != 1 }
+                                    val otherActive = elves.any { it !== e && it.mode == 2 && it.phase < 2 && it.pushWait < e.pushWait }
                                     if (!otherActive) {
-                                        e.pushWait = 0
                                         e.pushSubPhase = "approach"
                                         e.timer = 0f
                                     }
@@ -5304,6 +5329,29 @@ class SnowWallpaperService : WallpaperService() {
                 paint.color = Color.parseColor("#FFE484")
                 c.drawCircle(0f, -11.5f * d, 2.4f * d, paint)
                 c.restore()
+            } else if (style == 6) {
+                c.save()
+                c.translate(lerp(rHandX, x + 35f * d, q), lerp(handY, gy - 2.5f * d, q))
+                c.rotate(84f * q)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 1.3f * d
+                paint.color = Color.parseColor("#5C3D2E")
+                c.drawLine(0f, 4f * d, 1.5f * d, -10f * d, paint)
+                paint.style = Paint.Style.FILL
+                paint.color = Color.parseColor("#FFD166")
+                path.reset()
+                val wx = 1.8f * d
+                val wy = -11.5f * d
+                for (si in 0 until 8) {
+                    val ang = si * (PI / 4.0) - PI / 2.0
+                    val rad = if (si % 2 == 0) 3.0f * d else 1.2f * d
+                    val px = wx + cos(ang).toFloat() * rad
+                    val py = wy + sin(ang).toFloat() * rad
+                    if (si == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                }
+                path.close()
+                c.drawPath(path, paint)
+                c.restore()
             }
 
             // Petite lanterne doree tenue la nuit
@@ -5452,6 +5500,41 @@ class SnowWallpaperService : WallpaperService() {
                     path.lineTo(bxBtn - 1.5f * d, by)
                     path.close()
                     c.drawPath(path, paint)
+                } else if (style == 5) {
+                    paint.color = Color.parseColor("#F59E0B")
+                    c.drawCircle(bxBtn, by, 1.55f * d, paint)
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = 0.6f * d
+                    paint.color = Color.parseColor("#92400E")
+                    c.drawCircle(bxBtn, by, 1.55f * d, paint)
+                    paint.style = Paint.Style.FILL
+                } else if (style == 6) {
+                    paint.color = Color.parseColor("#FFD166")
+                    path.reset()
+                    path.moveTo(bxBtn, by - 1.9f * d)
+                    path.lineTo(bxBtn + 0.6f * d, by - 0.6f * d)
+                    path.lineTo(bxBtn + 1.9f * d, by)
+                    path.lineTo(bxBtn + 0.6f * d, by + 0.6f * d)
+                    path.lineTo(bxBtn, by + 1.9f * d)
+                    path.lineTo(bxBtn - 0.6f * d, by + 0.6f * d)
+                    path.lineTo(bxBtn - 1.9f * d, by)
+                    path.lineTo(bxBtn - 0.6f * d, by - 0.6f * d)
+                    path.close()
+                    c.drawPath(path, paint)
+                } else if (style == 7) {
+                    paint.color = Color.parseColor("#DC2626")
+                    c.drawCircle(bxBtn, by, 1.4f * d, paint)
+                } else if (style == 8) {
+                    paint.color = Color.parseColor("#B45309")
+                    c.drawCircle(bxBtn, by, 1.45f * d, paint)
+                } else if (style == 9) {
+                    paint.color = Color.parseColor("#64748B")
+                    c.drawCircle(bxBtn, by, 1.5f * d, paint)
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = 0.6f * d
+                    paint.color = Color.parseColor("#334155")
+                    c.drawCircle(bxBtn, by, 1.5f * d, paint)
+                    paint.style = Paint.Style.FILL
                 } else {
                     paint.color = if (style == 1) cRed else cDark
                     c.drawCircle(bxBtn, by, 1.3f * d, paint)
@@ -5482,6 +5565,14 @@ class SnowWallpaperService : WallpaperService() {
                     path.quadTo(6.2f * d, 2.5f * d, 4.8f * d, 5.5f * d)
                     c.drawPath(path, paint)
                     paint.style = Paint.Style.FILL
+                } else if (style == 5) {
+                    val epC = withAlpha(Color.parseColor("#111827"), (fAlpha * 255f).toInt().coerceIn(0, 255))
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = 0.9f * d
+                    paint.color = epC
+                    c.drawLine(-7.8f * d, -4.8f * d, 6.2f * d, 0.8f * d, paint)
+                    paint.style = Paint.Style.FILL
+                    c.drawCircle(-3.2f * d, -2f * d, 2.1f * d, paint)
                 }
                 if (showSunglasses) {
                     val frameC = when (style) {
@@ -5591,12 +5682,22 @@ class SnowWallpaperService : WallpaperService() {
                     1 -> Color.parseColor("#2E9E5B")
                     3 -> Color.parseColor("#2B6CB0")
                     4 -> Color.parseColor("#1D3557")
+                    5 -> Color.parseColor("#B91C1C")
+                    6 -> Color.parseColor("#6D28D9")
+                    7 -> Color.parseColor("#9F1239")
+                    8 -> Color.parseColor("#C2410C")
+                    9 -> Color.parseColor("#0E7490")
                     else -> Color.parseColor("#D64550")
                 }
                 val stripeC = when (style) {
                     1 -> Color.parseColor("#D62F3A")
                     3 -> Color.parseColor("#90CDF4")
                     4 -> Color.parseColor("#FFD166")
+                    5 -> Color.parseColor("#1F2937")
+                    6 -> Color.parseColor("#FFD166")
+                    7 -> Color.parseColor("#FFF7ED")
+                    8 -> Color.parseColor("#FEF3C7")
+                    9 -> Color.parseColor("#FCD34D")
                     else -> Color.parseColor("#B02A37")
                 }
                 paint.color = scarfC
@@ -5654,7 +5755,7 @@ class SnowWallpaperService : WallpaperService() {
                         rect.set(-7.8f * d, -5.5f * d, 7.8f * d, -0.5f * d)
                         c.drawRoundRect(rect, 2f * d, 2f * d, paint)
                     }
-                    else -> {
+                    4 -> {
                         paint.color = Color.parseColor("#FFD166")
                         path.reset()
                         path.moveTo(-7.5f * d, 0f)
@@ -5673,6 +5774,115 @@ class SnowWallpaperService : WallpaperService() {
                         paint.style = Paint.Style.FILL
                         paint.color = Color.parseColor("#38BDF8")
                         c.drawCircle(0f, -3.2f * d, 1.5f * d, paint)
+                    }
+                    5 -> {
+                        paint.color = Color.parseColor("#1E1B24")
+                        path.reset()
+                        path.moveTo(-12.5f * d, -1f * d)
+                        path.quadTo(-8f * d, -9f * d, 0f, -10.5f * d)
+                        path.quadTo(8f * d, -9f * d, 12.5f * d, -1f * d)
+                        path.quadTo(6f * d, 1.6f * d, 0f, 1.2f * d)
+                        path.quadTo(-6f * d, 1.6f * d, -12.5f * d, -1f * d)
+                        path.close()
+                        c.drawPath(path, paint)
+                        paint.color = Color.parseColor("#C81E1E")
+                        c.drawRect(-8f * d, -1.6f * d, 8f * d, 0.6f * d, paint)
+                        paint.color = Color.parseColor("#FFD166")
+                        c.drawCircle(0f, -5.2f * d, 1.8f * d, paint)
+                    }
+                    6 -> {
+                        paint.color = Color.parseColor("#1E2B6B")
+                        rect.set(-12.2f * d, -2.5f * d, 12.2f * d, 2.5f * d)
+                        c.drawOval(rect, paint)
+                        path.reset()
+                        path.moveTo(-7.2f * d, -0.5f * d)
+                        path.quadTo(-1f * d, -10.5f * d, 4.5f * d, -18.5f * d)
+                        path.quadTo(3.8f * d, -9.5f * d, 7.2f * d, -0.5f * d)
+                        path.close()
+                        c.drawPath(path, paint)
+                        paint.color = Color.parseColor("#F59E0B")
+                        c.drawRect(-6.8f * d, -2.5f * d, 6.8f * d, -0.6f * d, paint)
+                        paint.color = Color.parseColor("#FFD166")
+                        c.drawCircle(0.5f * d, -7.8f * d, 1.4f * d, paint)
+                        c.drawCircle(2.4f * d, -12.5f * d, 0.9f * d, paint)
+                    }
+                    7 -> {
+                        paint.color = Color.parseColor("#FFFDF9")
+                        c.drawCircle(-4.5f * d, -9.5f * d, 4.2f * d, paint)
+                        c.drawCircle(4.5f * d, -9.5f * d, 4.2f * d, paint)
+                        c.drawCircle(0f, -11.5f * d, 4.8f * d, paint)
+                        paint.style = Paint.Style.STROKE
+                        paint.strokeWidth = 0.7f * d
+                        paint.color = Color.parseColor("#B9CBE6")
+                        c.drawCircle(-4.5f * d, -9.5f * d, 4.2f * d, paint)
+                        c.drawCircle(4.5f * d, -9.5f * d, 4.2f * d, paint)
+                        c.drawCircle(0f, -11.5f * d, 4.8f * d, paint)
+                        paint.style = Paint.Style.FILL
+                        paint.color = Color.parseColor("#FFFDF9")
+                        rect.set(-7.2f * d, -8.5f * d, 7.2f * d, 0.3f * d)
+                        c.drawRoundRect(rect, 1.6f * d, 1.6f * d, paint)
+                        paint.style = Paint.Style.STROKE
+                        paint.strokeWidth = 0.7f * d
+                        paint.color = Color.parseColor("#B9CBE6")
+                        c.drawRoundRect(rect, 1.6f * d, 1.6f * d, paint)
+                        paint.style = Paint.Style.FILL
+                        paint.color = Color.parseColor("#DC2626")
+                        c.drawRect(-7.0f * d, -2.2f * d, 7.0f * d, -0.4f * d, paint)
+                    }
+                    8 -> {
+                        paint.color = Color.parseColor("#6B4226")
+                        path.reset()
+                        path.moveTo(-12.8f * d, -3.2f * d)
+                        path.quadTo(-8.5f * d, 2.2f * d, 0f, 1.6f * d)
+                        path.quadTo(8.5f * d, 2.2f * d, 12.8f * d, -3.2f * d)
+                        path.quadTo(8f * d, -1.2f * d, 0f, -1.6f * d)
+                        path.quadTo(-8f * d, -1.2f * d, -12.8f * d, -3.2f * d)
+                        path.close()
+                        c.drawPath(path, paint)
+                        path.reset()
+                        path.moveTo(-6.8f * d, -0.5f * d)
+                        path.lineTo(-5.8f * d, -8.8f * d)
+                        path.quadTo(0f, -7.0f * d, 5.8f * d, -8.8f * d)
+                        path.lineTo(6.8f * d, -0.5f * d)
+                        path.close()
+                        c.drawPath(path, paint)
+                        paint.color = Color.parseColor("#3B2214")
+                        c.drawRect(-6.5f * d, -2.8f * d, 6.5f * d, -0.8f * d, paint)
+                        paint.color = Color.parseColor("#FFD166")
+                        c.drawRect(-1.8f * d, -3.1f * d, 1.8f * d, -0.6f * d, paint)
+                    }
+                    else -> {
+                        paint.color = Color.parseColor("#F5EFE0")
+                        path.reset()
+                        path.moveTo(-7.2f * d, -4f * d)
+                        path.quadTo(-13.5f * d, -6.5f * d, -11.5f * d, -13.5f * d)
+                        path.quadTo(-9.5f * d, -8.5f * d, -5.8f * d, -7.5f * d)
+                        path.close()
+                        c.drawPath(path, paint)
+                        paint.style = Paint.Style.STROKE
+                        paint.strokeWidth = 0.7f * d
+                        paint.color = Color.parseColor("#BFA988")
+                        c.drawPath(path, paint)
+                        paint.style = Paint.Style.FILL
+                        paint.color = Color.parseColor("#F5EFE0")
+                        path.reset()
+                        path.moveTo(7.2f * d, -4f * d)
+                        path.quadTo(13.5f * d, -6.5f * d, 11.5f * d, -13.5f * d)
+                        path.quadTo(9.5f * d, -8.5f * d, 5.8f * d, -7.5f * d)
+                        path.close()
+                        c.drawPath(path, paint)
+                        paint.style = Paint.Style.STROKE
+                        paint.color = Color.parseColor("#BFA988")
+                        c.drawPath(path, paint)
+                        paint.style = Paint.Style.FILL
+                        paint.color = Color.parseColor("#8A9BB0")
+                        rect.set(-8.2f * d, -9.2f * d, 8.2f * d, 7.2f * d)
+                        c.drawArc(rect, 180f, 180f, true, paint)
+                        paint.color = Color.parseColor("#475569")
+                        c.drawRect(-8.4f * d, -2.6f * d, 8.4f * d, -0.4f * d, paint)
+                        paint.color = Color.parseColor("#E2E8F0")
+                        rect.set(-8.8f * d, -1.2f * d, 8.8f * d, 1.4f * d)
+                        c.drawRoundRect(rect, 1.3f * d, 1.3f * d, paint)
                     }
                 }
                 c.restore()

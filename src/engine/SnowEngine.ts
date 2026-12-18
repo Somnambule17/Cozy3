@@ -2,6 +2,7 @@ import {
   CozySettings,
   CozyTriggers,
   DEFAULT_SETTINGS,
+  ELF_RESPAWN_SECONDS,
   PLOW_PALETTE,
   PLOW_PALETTE_DARK,
   PLOW_PALETTE_LIGHT,
@@ -739,7 +740,9 @@ export class SnowEngine {
   // Elves & snow splats
   private elvesOn = true;
   private elfStyle = 0;
+  private elfRandomStyle = false;
   private elfMode = 2;
+  private elfCount = 0;
   private elfInterval = 600;
   private elfSpeed = 1;
   private elfScale = 0.875;
@@ -1012,7 +1015,7 @@ export class SnowEngine {
 
     this.plowScale = (50 + sp.size_plow) / 100;
     this.snowmanFront = Boolean(sp.snowman_front);
-    this.snowmanStyle = Math.max(0, Math.min(4, Math.floor(sp.snowman_style ?? 0)));
+    this.snowmanStyle = Math.max(0, Math.min(9, Math.floor(sp.snowman_style ?? 0)));
     this.snowmanSize = (50 + sp.size_snowman) / 100;
     this.bellSound = Math.max(0, Math.min(7, Math.floor(sp.bell_sound ?? 0)));
     this.audio.setEnabled(sp.sounds_on ?? true);
@@ -1085,9 +1088,15 @@ export class SnowEngine {
     this.yetiStyle = Math.max(0, Math.min(9, Math.floor(sp.yeti_style ?? 0)));
     this.elvesOn = sp.elves_on;
     this.elfStyle = Math.max(0, Math.min(9, Math.floor(sp.elf_style ?? 0)));
+    this.elfRandomStyle = Boolean(sp.elf_random_style ?? false);
     this.elfMode = Math.max(0, Math.min(3, sp.elf_mode));
+    this.elfCount = Math.max(0, Math.min(6, Math.floor(sp.elf_count ?? 0)));
     this.snowSplatSize = 0.5 + Math.max(0, Math.min(100, sp.splat_size)) / 100;
-    this.elfInterval = (1 + sp.elf_interval) * 60;
+    const respawnIdx = Math.max(0, Math.min(ELF_RESPAWN_SECONDS.length - 1, Math.floor(sp.elf_respawn ?? 8)));
+    this.elfInterval = ELF_RESPAWN_SECONDS[respawnIdx];
+    if (this.elves.length === 0 && this.elfCountdown > this.elfInterval) {
+      this.elfCountdown = this.elfInterval;
+    }
     this.elfSpeed = 0.3 + (1.4 * sp.elf_speed) / 100;
     this.elfScale = 0.25 + (1.25 * sp.elf_size) / 100;
     this.yetiInterval =
@@ -2586,7 +2595,10 @@ export class SnowEngine {
 
   public startElfVisit() {
     if (this.w === 0 || this.elves.length > 0) return;
-    const count = 1 + Math.floor(Math.random() * 2);
+    const count =
+      this.elfCount === 0
+        ? 1 + Math.floor(Math.random() * 2)
+        : Math.max(1, Math.min(6, this.elfCount));
     const center = this.w * (0.32 + Math.random() * 0.36);
     const canPush = this.isSnowmanStanding() && !this.draggingSnowman && this.snowmanJumpY < 4 * this.d;
     let baseMode: number;
@@ -2595,12 +2607,25 @@ export class SnowEngine {
     else if (this.elfMode === 2) baseMode = canPush ? 2 : 0;
     else baseMode = canPush ? Math.floor(Math.random() * 3) : Math.floor(Math.random() * 2);
 
-    const style0 = this.elfStyle;
-    const style1 = (style0 + 1 + Math.floor(Math.random() * 9)) % 10;
+    const stylePool = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+    for (let si = stylePool.length - 1; si > 0; si--) {
+      const j = Math.floor(Math.random() * (si + 1));
+      const tmp = stylePool[si];
+      stylePool[si] = stylePool[j];
+      stylePool[j] = tmp;
+    }
+    if (!this.elfRandomStyle) {
+      const idx0 = stylePool.indexOf(this.elfStyle);
+      if (idx0 > 0) {
+        stylePool[idx0] = stylePool[0];
+        stylePool[0] = this.elfStyle;
+      }
+    }
 
     const firstPushDir = Math.random() < 0.5 ? 1 : -1;
+    const stepX = Math.min(56 * this.d, Math.max(26 * this.d, (this.w - 84 * this.d) / Math.max(1, count)));
     for (let k = 0; k < count; k++) {
-      const style = k === 0 ? style0 : style1;
+      const style = stylePool[k % stylePool.length];
       const mode =
         baseMode === 2
           ? 2
@@ -2617,18 +2642,18 @@ export class SnowEngine {
       let enterDir: number;
       let workDir: number;
       let exitDir: number;
-      let pushDir = firstPushDir;
+      let pushDir = k % 2 === 0 ? firstPushDir : -firstPushDir;
 
       if (mode === 2) {
-        pushDir = k === 0 ? firstPushDir : -firstPushDir;
         const contactDist = (17.5 * this.snowmanSize + 9 * size) * this.d;
         enterDir = pushDir;
         workDir = pushDir;
         exitDir = -pushDir;
+        const waitDist = (52 + Math.max(0, k - 1) * 26) * this.d;
         target =
           k === 0
             ? Math.max(24 * this.d, Math.min(this.w - 24 * this.d, this.snowmanX - pushDir * contactDist))
-            : Math.max(32 * this.d, Math.min(this.w - 32 * this.d, this.snowmanX - pushDir * 52 * this.d));
+            : Math.max(32 * this.d, Math.min(this.w - 32 * this.d, this.snowmanX - pushDir * waitDist));
       } else if (count === 2 && baseMode === 1) {
         // Two different elves team up from opposite sides of the mini-snowman!
         const offset = (k === 0 ? -1 : 1) * 24 * this.d;
@@ -2638,9 +2663,10 @@ export class SnowEngine {
         exitDir = k === 0 ? -1 : 1;
       } else {
         enterDir = Math.random() < 0.5 ? 1 : -1;
+        const rawCenter = count > 2 ? this.w * 0.5 : center;
         target = Math.max(
           42 * this.d,
-          Math.min(this.w - 42 * this.d, center + (k - (count - 1) * 0.5) * 56 * this.d)
+          Math.min(this.w - 42 * this.d, rawCenter + (k - (count - 1) * 0.5) * stepX)
         );
         workDir = enterDir;
         exitDir = enterDir;
@@ -2658,7 +2684,7 @@ export class SnowEngine {
         phase: 0,
         timer: 0,
         throwCount: 0,
-        nextThrow: 0.35,
+        nextThrow: 0.35 + k * 0.12,
         buildProgress: 0,
         stridePhase: Math.random() * Math.PI * 2,
         blinkTimer: Math.random() * 3.5,
@@ -2674,7 +2700,7 @@ export class SnowEngine {
         pushDir: mode === 2 ? pushDir : undefined,
         pushSpeed: mode === 2 ? (14 + Math.random() * 26) * this.d * this.elfSpeed : undefined,
         pushDuration: mode === 2 ? 0.9 + Math.random() * 2.3 : undefined,
-        pushWait: mode === 2 ? (k === 0 ? 0 : 1) : undefined,
+        pushWait: mode === 2 ? k : undefined,
         pushesLeft: mode === 2 ? (count === 1 ? (Math.random() < 0.7 ? 1 : 0) : 0) : undefined,
       });
     }
@@ -3008,7 +3034,7 @@ export class SnowEngine {
               e.sharedSnowman ||
               !this.elves.some((other) => other !== e && other.sharedSnowman && other.mode === 1);
             if (isCreator) {
-              if (this.elfSnowmen.length >= 4) this.elfSnowmen.shift();
+              if (this.elfSnowmen.length >= 6) this.elfSnowmen.shift();
               this.elfSnowmen.push({
                 x: e.snowmanSpotX ?? e.targetX + e.workDir * 24 * this.d * e.size,
                 size: 0.58 * e.size,
@@ -3026,10 +3052,13 @@ export class SnowEngine {
           if (e.pushSubPhase === 'wait') {
             e.dir = this.snowmanX >= e.x ? 1 : -1;
             const otherActive = this.elves.some(
-              (other) => other !== e && other.mode === 2 && other.phase < 2 && other.pushWait !== 1
+              (other) =>
+                other !== e &&
+                other.mode === 2 &&
+                other.phase < 2 &&
+                (other.pushWait ?? 0) < (e.pushWait ?? 0)
             );
             if (!otherActive) {
-              e.pushWait = 0;
               e.pushSubPhase = 'approach';
               e.timer = 0;
             }
@@ -5740,6 +5769,29 @@ export class SnowEngine {
       c.arc(0, -11.5 * this.d, 2.4 * this.d, 0, Math.PI * 2);
       c.fill();
       c.restore();
+    } else if (style === 6) {
+      c.save();
+      c.translate(lerp(rHandX, x + 35 * this.d, q), lerp(handY, gy - 2.5 * this.d, q));
+      c.rotate((84 * q * Math.PI) / 180);
+      c.strokeStyle = '#5C3D2E';
+      c.lineWidth = 1.3 * this.d;
+      c.beginPath();
+      c.moveTo(0, 4 * this.d);
+      c.lineTo(1.5 * this.d, -10 * this.d);
+      c.stroke();
+      c.fillStyle = '#FFD166';
+      c.beginPath();
+      const wx = 1.8 * this.d;
+      const wy = -11.5 * this.d;
+      for (let si = 0; si < 8; si++) {
+        const ang = (si * Math.PI) / 4 - Math.PI / 2;
+        const rad = si % 2 === 0 ? 3.0 * this.d : 1.2 * this.d;
+        if (si === 0) c.moveTo(wx + Math.cos(ang) * rad, wy + Math.sin(ang) * rad);
+        else c.lineTo(wx + Math.cos(ang) * rad, wy + Math.sin(ang) * rad);
+      }
+      c.closePath();
+      c.fill();
+      c.restore();
     }
 
     // Night golden lantern held in left hand (or resting on snow mound if collapsed)
@@ -5870,6 +5922,45 @@ export class SnowEngine {
         c.lineTo(bxBtn - 1.5 * this.d, by);
         c.closePath();
         c.fill();
+      } else if (style === 5) {
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#F59E0B'), this.lightMul));
+        c.strokeStyle = rgbCss(multiplyRgb(parseHex('#92400E'), this.lightMul));
+        c.lineWidth = 0.6 * this.d;
+        c.beginPath();
+        c.arc(bxBtn, by, 1.55 * this.d, 0, Math.PI * 2);
+        c.fill();
+        c.stroke();
+      } else if (style === 6) {
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#FFD166'), this.lightMul));
+        c.beginPath();
+        c.moveTo(bxBtn, by - 1.9 * this.d);
+        c.lineTo(bxBtn + 0.6 * this.d, by - 0.6 * this.d);
+        c.lineTo(bxBtn + 1.9 * this.d, by);
+        c.lineTo(bxBtn + 0.6 * this.d, by + 0.6 * this.d);
+        c.lineTo(bxBtn, by + 1.9 * this.d);
+        c.lineTo(bxBtn - 0.6 * this.d, by + 0.6 * this.d);
+        c.lineTo(bxBtn - 1.9 * this.d, by);
+        c.lineTo(bxBtn - 0.6 * this.d, by - 0.6 * this.d);
+        c.closePath();
+        c.fill();
+      } else if (style === 7) {
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#DC2626'), this.lightMul));
+        c.beginPath();
+        c.arc(bxBtn, by, 1.4 * this.d, 0, Math.PI * 2);
+        c.fill();
+      } else if (style === 8) {
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#B45309'), this.lightMul));
+        c.beginPath();
+        c.arc(bxBtn, by, 1.45 * this.d, 0, Math.PI * 2);
+        c.fill();
+      } else if (style === 9) {
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#64748B'), this.lightMul));
+        c.strokeStyle = rgbCss(multiplyRgb(parseHex('#334155'), this.lightMul));
+        c.lineWidth = 0.6 * this.d;
+        c.beginPath();
+        c.arc(bxBtn, by, 1.5 * this.d, 0, Math.PI * 2);
+        c.fill();
+        c.stroke();
       } else {
         c.fillStyle = rgbCss(multiplyRgb(style === 1 ? C_RED : C_DARK, this.lightMul));
         c.beginPath();
@@ -5908,6 +5999,17 @@ export class SnowEngine {
         c.moveTo(5.4 * this.d, -1.5 * this.d);
         c.quadraticCurveTo(6.2 * this.d, 2.5 * this.d, 4.8 * this.d, 5.5 * this.d);
         c.stroke();
+      } else if (style === 5) {
+        c.strokeStyle = rgbCss(multiplyRgb(parseHex('#111827'), this.lightMul));
+        c.lineWidth = 0.9 * this.d;
+        c.beginPath();
+        c.moveTo(-7.8 * this.d, -4.8 * this.d);
+        c.lineTo(6.2 * this.d, 0.8 * this.d);
+        c.stroke();
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#111827'), this.lightMul));
+        c.beginPath();
+        c.arc(-3.2 * this.d, -2 * this.d, 2.1 * this.d, 0, Math.PI * 2);
+        c.fill();
       }
 
       if (showSunglasses) {
@@ -6025,7 +6127,17 @@ export class SnowEngine {
             ? '#2B6CB0'
             : style === 4
               ? '#1D3557'
-              : '#D64550';
+              : style === 5
+                ? '#B91C1C'
+                : style === 6
+                  ? '#6D28D9'
+                  : style === 7
+                    ? '#9F1239'
+                    : style === 8
+                      ? '#C2410C'
+                      : style === 9
+                        ? '#0E7490'
+                        : '#D64550';
       const stripeHex =
         style === 1
           ? '#D62F3A'
@@ -6033,7 +6145,17 @@ export class SnowEngine {
             ? '#90CDF4'
             : style === 4
               ? '#FFD166'
-              : '#B02A37';
+              : style === 5
+                ? '#1F2937'
+                : style === 6
+                  ? '#FFD166'
+                  : style === 7
+                    ? '#FFF7ED'
+                    : style === 8
+                      ? '#FEF3C7'
+                      : style === 9
+                        ? '#FCD34D'
+                        : '#B02A37';
       c.fillStyle = rgbCss(multiplyRgb(parseHex(scarfHex), this.lightMul));
       c.beginPath();
       c.roundRect(scarfX - 8 * this.d, neckY, 16 * this.d, 4.5 * this.d, this.d);
@@ -6096,7 +6218,7 @@ export class SnowEngine {
         c.roundRect(5.6 * this.d, -4 * this.d, 4.2 * this.d, 8.5 * this.d, 2 * this.d);
         c.roundRect(-7.8 * this.d, -5.5 * this.d, 15.6 * this.d, 5 * this.d, 2 * this.d);
         c.fill();
-      } else {
+      } else if (style === 4) {
         // Ice Prince golden crown with sapphire gem
         c.fillStyle = '#FFD166';
         c.strokeStyle = '#B87212';
@@ -6115,6 +6237,111 @@ export class SnowEngine {
         c.fillStyle = '#38BDF8';
         c.beginPath();
         c.arc(0, -3.2 * this.d, 1.5 * this.d, 0, Math.PI * 2);
+        c.fill();
+      } else if (style === 5) {
+        // Pirate tricorne hat with red band & gold emblem
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#1E1B24'), this.lightMul));
+        c.beginPath();
+        c.moveTo(-12.5 * this.d, -1 * this.d);
+        c.quadraticCurveTo(-8 * this.d, -9 * this.d, 0, -10.5 * this.d);
+        c.quadraticCurveTo(8 * this.d, -9 * this.d, 12.5 * this.d, -1 * this.d);
+        c.quadraticCurveTo(6 * this.d, 1.6 * this.d, 0, 1.2 * this.d);
+        c.quadraticCurveTo(-6 * this.d, 1.6 * this.d, -12.5 * this.d, -1 * this.d);
+        c.closePath();
+        c.fill();
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#C81E1E'), this.lightMul));
+        c.fillRect(-8 * this.d, -1.6 * this.d, 16 * this.d, 2.2 * this.d);
+        c.fillStyle = '#FFD166';
+        c.beginPath();
+        c.arc(0, -5.2 * this.d, 1.8 * this.d, 0, Math.PI * 2);
+        c.fill();
+      } else if (style === 6) {
+        // Pointed midnight-blue wizard hat with gold band & star
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#1E2B6B'), this.lightMul));
+        c.beginPath();
+        c.ellipse(0, 0, 12.2 * this.d, 2.5 * this.d, 0, 0, Math.PI * 2);
+        c.fill();
+        c.beginPath();
+        c.moveTo(-7.2 * this.d, -0.5 * this.d);
+        c.quadraticCurveTo(-1 * this.d, -10.5 * this.d, 4.5 * this.d, -18.5 * this.d);
+        c.quadraticCurveTo(3.8 * this.d, -9.5 * this.d, 7.2 * this.d, -0.5 * this.d);
+        c.closePath();
+        c.fill();
+        c.fillStyle = '#F59E0B';
+        c.fillRect(-6.8 * this.d, -2.5 * this.d, 13.6 * this.d, 1.9 * this.d);
+        c.fillStyle = '#FFD166';
+        c.beginPath();
+        c.arc(0.5 * this.d, -7.8 * this.d, 1.4 * this.d, 0, Math.PI * 2);
+        c.arc(2.4 * this.d, -12.5 * this.d, 0.9 * this.d, 0, Math.PI * 2);
+        c.fill();
+      } else if (style === 7) {
+        // Puffy white chef toque with red ribbon
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#FFFDF9'), this.lightMul));
+        c.strokeStyle = rgbCss(multiplyRgb(parseHex('#B9CBE6'), this.lightMul));
+        c.lineWidth = 0.7 * this.d;
+        c.beginPath();
+        c.arc(-4.5 * this.d, -9.5 * this.d, 4.2 * this.d, 0, Math.PI * 2);
+        c.arc(4.5 * this.d, -9.5 * this.d, 4.2 * this.d, 0, Math.PI * 2);
+        c.arc(0, -11.5 * this.d, 4.8 * this.d, 0, Math.PI * 2);
+        c.fill();
+        c.stroke();
+        c.beginPath();
+        c.roundRect(-7.2 * this.d, -8.5 * this.d, 14.4 * this.d, 8.8 * this.d, 1.6 * this.d);
+        c.fill();
+        c.stroke();
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#DC2626'), this.lightMul));
+        c.fillRect(-7.0 * this.d, -2.2 * this.d, 14.0 * this.d, 1.8 * this.d);
+      } else if (style === 8) {
+        // Brown western cowboy hat with leather band & gold buckle
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#6B4226'), this.lightMul));
+        c.beginPath();
+        c.moveTo(-12.8 * this.d, -3.2 * this.d);
+        c.quadraticCurveTo(-8.5 * this.d, 2.2 * this.d, 0, 1.6 * this.d);
+        c.quadraticCurveTo(8.5 * this.d, 2.2 * this.d, 12.8 * this.d, -3.2 * this.d);
+        c.quadraticCurveTo(8 * this.d, -1.2 * this.d, 0, -1.6 * this.d);
+        c.quadraticCurveTo(-8 * this.d, -1.2 * this.d, -12.8 * this.d, -3.2 * this.d);
+        c.closePath();
+        c.fill();
+        c.beginPath();
+        c.moveTo(-6.8 * this.d, -0.5 * this.d);
+        c.lineTo(-5.8 * this.d, -8.8 * this.d);
+        c.quadraticCurveTo(0, -7.0 * this.d, 5.8 * this.d, -8.8 * this.d);
+        c.lineTo(6.8 * this.d, -0.5 * this.d);
+        c.closePath();
+        c.fill();
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#3B2214'), this.lightMul));
+        c.fillRect(-6.5 * this.d, -2.8 * this.d, 13 * this.d, 2.0 * this.d);
+        c.fillStyle = '#FFD166';
+        c.fillRect(-1.8 * this.d, -3.1 * this.d, 3.6 * this.d, 2.5 * this.d);
+      } else {
+        // Viking horned steel helmet with fur rim
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#F5EFE0'), this.lightMul));
+        c.strokeStyle = rgbCss(multiplyRgb(parseHex('#BFA988'), this.lightMul));
+        c.lineWidth = 0.7 * this.d;
+        c.beginPath();
+        c.moveTo(-7.2 * this.d, -4 * this.d);
+        c.quadraticCurveTo(-13.5 * this.d, -6.5 * this.d, -11.5 * this.d, -13.5 * this.d);
+        c.quadraticCurveTo(-9.5 * this.d, -8.5 * this.d, -5.8 * this.d, -7.5 * this.d);
+        c.closePath();
+        c.fill();
+        c.stroke();
+        c.beginPath();
+        c.moveTo(7.2 * this.d, -4 * this.d);
+        c.quadraticCurveTo(13.5 * this.d, -6.5 * this.d, 11.5 * this.d, -13.5 * this.d);
+        c.quadraticCurveTo(9.5 * this.d, -8.5 * this.d, 5.8 * this.d, -7.5 * this.d);
+        c.closePath();
+        c.fill();
+        c.stroke();
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#8A9BB0'), this.lightMul));
+        c.beginPath();
+        c.arc(0, -1 * this.d, 8.2 * this.d, Math.PI, 0);
+        c.closePath();
+        c.fill();
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#475569'), this.lightMul));
+        c.fillRect(-8.4 * this.d, -2.6 * this.d, 16.8 * this.d, 2.2 * this.d);
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#E2E8F0'), this.lightMul));
+        c.beginPath();
+        c.roundRect(-8.8 * this.d, -1.2 * this.d, 17.6 * this.d, 2.6 * this.d, 1.3 * this.d);
         c.fill();
       }
       c.restore();

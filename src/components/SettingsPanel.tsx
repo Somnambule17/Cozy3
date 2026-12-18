@@ -5,6 +5,7 @@ import {
   BELL_STYLE_OPTIONS,
   CozySettings,
   CozyTriggers,
+  ELF_RESPAWN_LABELS,
   ELF_STYLE_OPTIONS,
   SNOWMAN_STYLE_OPTIONS,
   STALACTITE_STYLE_OPTIONS,
@@ -119,6 +120,9 @@ const PRESETS: PresetDef[] = [
       snowman_on: true,
       elves_on: true,
       elf_mode: 3,
+      elf_count: 3,
+      elf_random_style: true,
+      elf_respawn: 5,
       elf_interval: 3,
       yeti_on: true,
       yeti_freq: 3,
@@ -195,6 +199,9 @@ const PRESETS: PresetDef[] = [
       snowman_on: true,
       elves_on: true,
       elf_mode: 3,
+      elf_count: 0,
+      elf_random_style: true,
+      elf_respawn: 7,
       elf_interval: 6,
       yeti_on: true,
       yeti_freq: 2,
@@ -1568,6 +1575,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 value={settings.elf_style}
                 onChange={(v) => handleUpdate('elf_style', v)}
               />
+              <ToggleRow
+                label="Modèle aléatoire à chaque passage"
+                checked={settings.elf_random_style}
+                onChange={(v) => handleUpdate('elf_random_style', v)}
+              />
               <p className="mt-2.5 mb-1 text-[14px] text-[#F3F7F4]">
                 Action des lutins
               </p>
@@ -1578,18 +1590,27 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 onChange={(v) => handleUpdate('elf_mode', v)}
               />
               <SliderRow
+                label="Nombre de lutins par animation"
+                value={settings.elf_count}
+                max={6}
+                format={(v) =>
+                  v === 0 ? 'Aléatoire (1–2)' : v === 1 ? '1 lutin' : `${v} lutins`
+                }
+                onChange={(v) => handleUpdate('elf_count', v)}
+              />
+              <SliderRow
+                label="Vitesse de réapparition"
+                value={settings.elf_respawn}
+                max={11}
+                format={(v) => ELF_RESPAWN_LABELS[v] ?? '10 min'}
+                onChange={(v) => handleUpdate('elf_respawn', v)}
+              />
+              <SliderRow
                 label="Taille du splash de neige"
                 value={settings.splat_size}
                 max={100}
                 format={(v) => `${50 + v} %`}
                 onChange={(v) => handleUpdate('splat_size', v)}
-              />
-              <SliderRow
-                label="Temps entre les visites"
-                value={settings.elf_interval}
-                max={59}
-                format={(v) => `${1 + v} min`}
-                onChange={(v) => handleUpdate('elf_interval', v)}
               />
               <SliderRow
                 label="Vitesse de déplacement"

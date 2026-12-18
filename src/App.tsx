@@ -24,10 +24,13 @@ function loadInitialSettings(): CozySettings {
     merged.bell_cord = Math.max(0, Math.min(100, Number(merged.bell_cord ?? DEFAULT_SETTINGS.bell_cord) || 0));
     merged.snow_realistic = Boolean(merged.snow_realistic ?? DEFAULT_SETTINGS.snow_realistic);
     merged.snowman_front = Boolean(merged.snowman_front);
-    merged.snowman_style = Math.max(0, Math.min(4, Math.floor(Number(merged.snowman_style) || 0)));
+    merged.snowman_style = Math.max(0, Math.min(9, Math.floor(Number(merged.snowman_style) || 0)));
     merged.yeti_style = Math.max(0, Math.min(9, Math.floor(Number(merged.yeti_style) || 0)));
     merged.elf_style = Math.max(0, Math.min(9, Math.floor(Number(merged.elf_style) || 0)));
+    merged.elf_random_style = Boolean(merged.elf_random_style ?? DEFAULT_SETTINGS.elf_random_style);
     merged.elf_mode = Math.max(0, Math.min(3, Math.floor(Number(merged.elf_mode ?? DEFAULT_SETTINGS.elf_mode) || 0)));
+    merged.elf_count = Math.max(0, Math.min(6, Math.floor(Number(merged.elf_count ?? DEFAULT_SETTINGS.elf_count) || 0)));
+    merged.elf_respawn = Math.max(0, Math.min(11, Math.floor(Number(merged.elf_respawn ?? DEFAULT_SETTINGS.elf_respawn) || 0)));
     merged.bell_sound = Math.max(0, Math.min(7, Math.floor(Number(merged.bell_sound) || 0)));
     merged.vib_bell_on = Boolean(merged.vib_bell_on ?? DEFAULT_SETTINGS.vib_bell_on);
     merged.vib_firework_on = Boolean(merged.vib_firework_on ?? DEFAULT_SETTINGS.vib_firework_on);

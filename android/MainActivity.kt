@@ -625,6 +625,9 @@ class MainActivity : Activity() {
         } else if (st == 4) {
             p.color = Color.parseColor("#9BD8FF"); p.strokeWidth = 1.4f; c.drawLine(mr + 11f, my - 3f, mr + 11f, my - 18f, p)
             p.style = Paint.Style.FILL; p.color = Color.parseColor("#FFE484"); c.drawCircle(mr + 11f, my - 19.5f, 2.4f, p)
+        } else if (st == 6) {
+            p.color = Color.parseColor("#5C3D2E"); p.strokeWidth = 1.3f; c.drawLine(mr + 11f, my - 4f, mr + 12.5f, my - 18f, p)
+            p.style = Paint.Style.FILL; p.color = Color.parseColor("#FFD166"); c.drawCircle(mr + 12.8f, my - 19.5f, 2.6f, p)
         }
 
         p.style = Paint.Style.FILL; p.color = Color.parseColor(if (st == 4) "#EAF4FF" else "#F4F8FF")
@@ -633,17 +636,33 @@ class MainActivity : Activity() {
         c.drawCircle(0f, by, br, p); c.drawCircle(0f, my, mr, p); c.drawCircle(0f, hy, hr, p)
 
         p.style = Paint.Style.FILL
+        val btnColor = when (st) {
+            2 -> "#F2B134"
+            4 -> "#4FA8FF"
+            1 -> "#D64550"
+            5 -> "#F59E0B"
+            6 -> "#FFD166"
+            7 -> "#DC2626"
+            8 -> "#B45309"
+            9 -> "#64748B"
+            else -> "#2A2F3A"
+        }
         for (dy in floatArrayOf(-4.2f, 0.8f, 5.8f)) {
-            p.color = Color.parseColor(if (st == 2) "#F2B134" else if (st == 4) "#4FA8FF" else if (st == 1) "#D64550" else "#2A2F3A")
-            c.drawCircle(0f, my + dy, 1.35f, p)
+            p.color = Color.parseColor(btnColor)
+            c.drawCircle(0f, my + dy, if (st == 5 || st == 9) 1.5f else 1.35f, p)
         }
         p.color = Color.parseColor("#2A2F3A")
         c.drawCircle(-3.2f, hy - 2f, 1.2f, p); c.drawCircle(3.2f, hy - 2f, 1.2f, p)
+        if (st == 5) {
+            p.style = Paint.Style.STROKE; p.strokeWidth = 0.9f; p.color = Color.parseColor("#111827")
+            c.drawLine(-7.8f, hy - 4.8f, 6.2f, hy + 0.8f, p)
+            p.style = Paint.Style.FILL; c.drawCircle(-3.2f, hy - 2f, 2.1f, p)
+        }
         p.color = Color.parseColor("#F28C28")
         path.reset(); path.moveTo(0f, hy); path.lineTo(8.5f, hy + 1.5f); path.lineTo(0f, hy + 2.5f); path.close(); c.drawPath(path, p)
 
         val neckY = hy + hr - 3f
-        p.color = Color.parseColor(when (st) { 1 -> "#2E9E5B"; 2 -> "#C62828"; 3 -> "#2B6CB0"; 4 -> "#1D3557"; else -> "#D64550" })
+        p.color = Color.parseColor(when (st) { 1 -> "#2E9E5B"; 2 -> "#C62828"; 3 -> "#2B6CB0"; 4 -> "#1D3557"; 5 -> "#B91C1C"; 6 -> "#6D28D9"; 7 -> "#9F1239"; 8 -> "#C2410C"; 9 -> "#0E7490"; else -> "#D64550" })
         rect.set(-8f, neckY, 8f, neckY + 4.2f); c.drawRoundRect(rect, 1.5f, 1.5f, p)
         if (st != 2) { rect.set(3f, neckY + 2f, 7f, neckY + 11f); c.drawRoundRect(rect, 1f, 1f, p) }
 
@@ -654,7 +673,12 @@ class MainActivity : Activity() {
             1 -> { p.color = Color.parseColor("#D32F2F"); path.reset(); path.moveTo(-8.5f, 0f); path.quadTo(0f, -15f, 8.5f, 0f); path.close(); c.drawPath(path, p); p.color = Color.WHITE; rect.set(-9.2f, -2f, 9.2f, 2f); c.drawRoundRect(rect, 2f, 2f, p); c.drawCircle(2.5f, -12f, 2.8f, p) }
             2 -> { p.color = Color.parseColor("#3B2A22"); rect.set(-10.5f, -2.2f, 10.5f, 2.2f); c.drawOval(rect, p); rect.set(-7.2f, -8.2f, 7.2f, 6.2f); c.drawArc(rect, 180f, 180f, true, p); p.color = Color.parseColor("#FFD166"); c.drawRect(-7f, -2.8f, 7f, -1f, p) }
             3 -> { p.color = Color.parseColor("#2B6CB0"); rect.set(-8f, -10.5f, 8f, 0f); c.drawRoundRect(rect, 4f, 4f, p); p.color = Color.parseColor("#DCE8F5"); rect.set(-7.8f, -5.5f, 7.8f, -0.5f); c.drawRoundRect(rect, 2f, 2f, p) }
-            else -> { p.color = Color.parseColor("#FFD166"); path.reset(); path.moveTo(-7.5f, 0f); path.lineTo(-8.5f, -8f); path.lineTo(-3.8f, -3.5f); path.lineTo(0f, -10.5f); path.lineTo(3.8f, -3.5f); path.lineTo(8.5f, -8f); path.lineTo(7.5f, 0f); path.close(); c.drawPath(path, p) }
+            4 -> { p.color = Color.parseColor("#FFD166"); path.reset(); path.moveTo(-7.5f, 0f); path.lineTo(-8.5f, -8f); path.lineTo(-3.8f, -3.5f); path.lineTo(0f, -10.5f); path.lineTo(3.8f, -3.5f); path.lineTo(8.5f, -8f); path.lineTo(7.5f, 0f); path.close(); c.drawPath(path, p); p.color = Color.parseColor("#38BDF8"); c.drawCircle(0f, -3.2f, 1.5f, p) }
+            5 -> { p.color = Color.parseColor("#1E1B24"); path.reset(); path.moveTo(-12.5f, -1f); path.quadTo(-8f, -9f, 0f, -10.5f); path.quadTo(8f, -9f, 12.5f, -1f); path.quadTo(6f, 1.6f, 0f, 1.2f); path.quadTo(-6f, 1.6f, -12.5f, -1f); path.close(); c.drawPath(path, p); p.color = Color.parseColor("#C81E1E"); c.drawRect(-8f, -1.6f, 8f, 0.6f, p); p.color = Color.parseColor("#FFD166"); c.drawCircle(0f, -5.2f, 1.8f, p) }
+            6 -> { p.color = Color.parseColor("#1E2B6B"); rect.set(-12.2f, -2.5f, 12.2f, 2.5f); c.drawOval(rect, p); path.reset(); path.moveTo(-7.2f, -0.5f); path.quadTo(-1f, -10.5f, 4.5f, -18.5f); path.quadTo(3.8f, -9.5f, 7.2f, -0.5f); path.close(); c.drawPath(path, p); p.color = Color.parseColor("#F59E0B"); c.drawRect(-6.8f, -2.5f, 6.8f, -0.6f, p); p.color = Color.parseColor("#FFD166"); c.drawCircle(0.5f, -7.8f, 1.4f, p); c.drawCircle(2.4f, -12.5f, 0.9f, p) }
+            7 -> { p.color = Color.parseColor("#FFFDF9"); c.drawCircle(-4.5f, -9.5f, 4.2f, p); c.drawCircle(4.5f, -9.5f, 4.2f, p); c.drawCircle(0f, -11.5f, 4.8f, p); rect.set(-7.2f, -8.5f, 7.2f, 0.3f); c.drawRoundRect(rect, 1.6f, 1.6f, p); p.style = Paint.Style.STROKE; p.strokeWidth = 0.7f; p.color = Color.parseColor("#B9CBE6"); c.drawRoundRect(rect, 1.6f, 1.6f, p); p.style = Paint.Style.FILL; p.color = Color.parseColor("#DC2626"); c.drawRect(-7f, -2.2f, 7f, -0.4f, p) }
+            8 -> { p.color = Color.parseColor("#6B4226"); path.reset(); path.moveTo(-12.8f, -3.2f); path.quadTo(-8.5f, 2.2f, 0f, 1.6f); path.quadTo(8.5f, 2.2f, 12.8f, -3.2f); path.quadTo(8f, -1.2f, 0f, -1.6f); path.quadTo(-8f, -1.2f, -12.8f, -3.2f); path.close(); c.drawPath(path, p); path.reset(); path.moveTo(-6.8f, -0.5f); path.lineTo(-5.8f, -8.8f); path.quadTo(0f, -7f, 5.8f, -8.8f); path.lineTo(6.8f, -0.5f); path.close(); c.drawPath(path, p); p.color = Color.parseColor("#3B2214"); c.drawRect(-6.5f, -2.8f, 6.5f, -0.8f, p); p.color = Color.parseColor("#FFD166"); c.drawRect(-1.8f, -3.1f, 1.8f, -0.6f, p) }
+            else -> { p.color = Color.parseColor("#F5EFE0"); path.reset(); path.moveTo(-7.2f, -4f); path.quadTo(-13.5f, -6.5f, -11.5f, -13.5f); path.quadTo(-9.5f, -8.5f, -5.8f, -7.5f); path.close(); c.drawPath(path, p); path.reset(); path.moveTo(7.2f, -4f); path.quadTo(13.5f, -6.5f, 11.5f, -13.5f); path.quadTo(9.5f, -8.5f, 5.8f, -7.5f); path.close(); c.drawPath(path, p); p.color = Color.parseColor("#8A9BB0"); rect.set(-8.2f, -9.2f, 8.2f, 7.2f); c.drawArc(rect, 180f, 180f, true, p); p.color = Color.parseColor("#475569"); c.drawRect(-8.4f, -2.6f, 8.4f, -0.4f, p); p.color = Color.parseColor("#E2E8F0"); rect.set(-8.8f, -1.2f, 8.8f, 1.4f); c.drawRoundRect(rect, 1.3f, 1.3f, p) }
         }
         c.restore()
         c.restore()
@@ -1205,6 +1229,7 @@ class MainActivity : Activity() {
             ed.putBoolean("snow_on", true).putInt("density", 100).putInt("speed", 95)
             ed.putBoolean("snow_realistic", true).putBoolean("stars_on", true).putInt("stars_freq", 3)
             ed.putBoolean("yeti_on", true).putBoolean("elves_on", true).putBoolean("santa_on", true)
+            ed.putInt("elf_count", 3).putBoolean("elf_random_style", true).putInt("elf_respawn", 5)
             ed.putBoolean("stalactites_on", true).putBoolean("ledge_on", true).putBoolean("tap_plow_on", true)
         }
         addPresetChip("✨ Épuré", "#2E3A42") { ed ->
@@ -1217,6 +1242,7 @@ class MainActivity : Activity() {
             ed.putBoolean("snow_on", true).putBoolean("snow_realistic", true).putBoolean("stars_on", true)
             ed.putBoolean("sounds_on", true).putBoolean("vib_bell_on", true).putBoolean("vib_firework_on", true)
             ed.putBoolean("yeti_on", true).putBoolean("elves_on", true).putBoolean("santa_on", true)
+            ed.putInt("elf_count", 0).putBoolean("elf_random_style", true).putInt("elf_respawn", 7)
             ed.putBoolean("bell_on", true).putBoolean("snowman_on", true).putBoolean("stalactites_on", true)
             ed.putBoolean("ledge_on", true).putBoolean("tap_plow_on", true)
         }
@@ -1525,7 +1551,7 @@ class MainActivity : Activity() {
         note(cYeti, "Le Yéti descend uniquement si le bonhomme de neige est debout (et jamais pile au-dessus de lui), puis le casse et remonte le long de la corde.")
 
         // Lutins de Noel (10 modeles)
-        val cElves = card(col, "elves", "persos", "🧝 Les lutins de Noël", "lutins boules neige salto mini bonhomme pousser", false, "elves_on", true)
+        val cElves = card(col, "elves", "persos", "🧝 Les lutins de Noël", "lutins boules neige salto mini bonhomme pousser nombre reapparition aleatoire", false, "elves_on", true)
         settingImage(cElves, R.drawable.elf)
         val elfStyleLbl = TextView(this)
         elfStyleLbl.text = "Modèle de lutin (10 styles — défilement ↔)"
@@ -1540,9 +1566,18 @@ class MainActivity : Activity() {
             ),
             0, 72
         ) { cv, idx, pw, ph -> renderElfPreview(cv, idx, pw, ph) }
+        toggle(cElves, "Modèle aléatoire à chaque passage", "elf_random_style", false)
         choiceGrid(cElves, "elf_mode", arrayOf("Boules de neige", "Mini bonhomme", "Pousser bonhomme", "Au hasard"), 3, 2)
+        slider(cElves, "Nombre de lutins par animation", "elf_count", 0, 6) {
+            when (it) {
+                0 -> "Aléatoire (1–2)"
+                1 -> "1 lutin"
+                else -> "$it lutins"
+            }
+        }
+        val elfRespawnLabels = arrayOf("5 s", "10 s", "15 s", "30 s", "45 s", "1 min", "2 min", "5 min", "10 min", "15 min", "30 min", "60 min")
+        slider(cElves, "Vitesse de réapparition", "elf_respawn", 8, 11) { elfRespawnLabels.getOrElse(it) { "10 min" } }
         slider(cElves, "Taille du splash de neige", "splat_size", 50, 100) { (50 + it).toString() + " %" }
-        slider(cElves, "Temps entre les visites", "elf_interval", 9, 59) { (1 + it).toString() + " min" }
         slider(cElves, "Vitesse de déplacement", "elf_speed", 50, 100) { (30 + (140 * it / 100)).toString() + " %" }
         slider(cElves, "Taille des lutins", "elf_size", 50, 100) { (25 + (125 * it / 100)).toString() + " %" }
         button(cElves, "Faire venir les lutins maintenant", cGreen) {
@@ -1622,7 +1657,12 @@ class MainActivity : Activity() {
                 "🎅 Bonnet Noël",
                 "🧐 Gentleman",
                 "🧥 Montagnard",
-                "👑 Prince givré"
+                "👑 Prince givré",
+                "🏴‍☠️ Pirate des neiges",
+                "🧙 Magicien étoilé",
+                "🧑‍🍳 Chef pâtissier",
+                "🤠 Cow-boy d'hiver",
+                "❄️ Viking nordique"
             ),
             0,
             72

@@ -2740,6 +2740,25 @@ export function drawSnowmanVariant(
     c.beginPath();
     c.arc(rHandX, handY - 11.5 * d, 2.4 * d, 0, Math.PI * 2);
     c.fill();
+  } else if (style === 6) {
+    c.strokeStyle = '#5C3D2E';
+    c.lineWidth = 1.3 * d;
+    c.beginPath();
+    c.moveTo(rHandX, handY + 4 * d);
+    c.lineTo(rHandX + 1.5 * d, handY - 10 * d);
+    c.stroke();
+    c.fillStyle = '#FFD166';
+    c.beginPath();
+    const wx = rHandX + 1.8 * d;
+    const wy = handY - 11.5 * d;
+    for (let si = 0; si < 8; si++) {
+      const ang = (si * Math.PI) / 4 - Math.PI / 2;
+      const rad = si % 2 === 0 ? 3.0 * d : 1.2 * d;
+      if (si === 0) c.moveTo(wx + Math.cos(ang) * rad, wy + Math.sin(ang) * rad);
+      else c.lineTo(wx + Math.cos(ang) * rad, wy + Math.sin(ang) * rad);
+    }
+    c.closePath();
+    c.fill();
   }
 
   const ballColor =
@@ -2779,6 +2798,45 @@ export function drawSnowmanVariant(
       c.lineTo(-1.5 * d, bty);
       c.closePath();
       c.fill();
+    } else if (style === 5) {
+      c.fillStyle = rgbCss(multiplyRgb(parseHex('#F59E0B'), lightMul));
+      c.strokeStyle = rgbCss(multiplyRgb(parseHex('#92400E'), lightMul));
+      c.lineWidth = 0.6 * d;
+      c.beginPath();
+      c.arc(0, bty, 1.55 * d, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
+    } else if (style === 6) {
+      c.fillStyle = rgbCss(multiplyRgb(parseHex('#FFD166'), lightMul));
+      c.beginPath();
+      c.moveTo(0, bty - 1.9 * d);
+      c.lineTo(0.6 * d, bty - 0.6 * d);
+      c.lineTo(1.9 * d, bty);
+      c.lineTo(0.6 * d, bty + 0.6 * d);
+      c.lineTo(0, bty + 1.9 * d);
+      c.lineTo(-0.6 * d, bty + 0.6 * d);
+      c.lineTo(-1.9 * d, bty);
+      c.lineTo(-0.6 * d, bty - 0.6 * d);
+      c.closePath();
+      c.fill();
+    } else if (style === 7) {
+      c.fillStyle = rgbCss(multiplyRgb(parseHex('#DC2626'), lightMul));
+      c.beginPath();
+      c.arc(0, bty, 1.4 * d, 0, Math.PI * 2);
+      c.fill();
+    } else if (style === 8) {
+      c.fillStyle = rgbCss(multiplyRgb(parseHex('#B45309'), lightMul));
+      c.beginPath();
+      c.arc(0, bty, 1.45 * d, 0, Math.PI * 2);
+      c.fill();
+    } else if (style === 9) {
+      c.fillStyle = rgbCss(multiplyRgb(parseHex('#64748B'), lightMul));
+      c.strokeStyle = rgbCss(multiplyRgb(parseHex('#334155'), lightMul));
+      c.lineWidth = 0.6 * d;
+      c.beginPath();
+      c.arc(0, bty, 1.5 * d, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
     } else {
       c.fillStyle = rgbCss(multiplyRgb(style === 1 ? C_RED : C_DARK, lightMul));
       c.beginPath();
@@ -2806,6 +2864,17 @@ export function drawSnowmanVariant(
     c.beginPath();
     c.arc(3.2 * d, hy - 2 * d, 2.3 * d, 0, Math.PI * 2);
     c.stroke();
+  } else if (style === 5) {
+    c.strokeStyle = rgbCss(multiplyRgb(parseHex('#111827'), lightMul));
+    c.lineWidth = 0.9 * d;
+    c.beginPath();
+    c.moveTo(-7.8 * d, hy - 4.8 * d);
+    c.lineTo(6.2 * d, hy + 0.8 * d);
+    c.stroke();
+    c.fillStyle = rgbCss(multiplyRgb(parseHex('#111827'), lightMul));
+    c.beginPath();
+    c.arc(-3.2 * d, hy - 2 * d, 2.1 * d, 0, Math.PI * 2);
+    c.fill();
   }
   c.fillStyle = rgbCss(multiplyRgb(C_CARROT, lightMul));
   c.beginPath();
@@ -2840,9 +2909,41 @@ export function drawSnowmanVariant(
     c.fill();
   } else {
     const scarfHex =
-      style === 1 ? '#2E9E5B' : style === 3 ? '#2B6CB0' : style === 4 ? '#1D3557' : '#D64550';
+      style === 1
+        ? '#2E9E5B'
+        : style === 3
+          ? '#2B6CB0'
+          : style === 4
+            ? '#1D3557'
+            : style === 5
+              ? '#B91C1C'
+              : style === 6
+                ? '#6D28D9'
+                : style === 7
+                  ? '#9F1239'
+                  : style === 8
+                    ? '#C2410C'
+                    : style === 9
+                      ? '#0E7490'
+                      : '#D64550';
     const stripeHex =
-      style === 1 ? '#D62F3A' : style === 3 ? '#90CDF4' : style === 4 ? '#FFD166' : '#B02A37';
+      style === 1
+        ? '#D62F3A'
+        : style === 3
+          ? '#90CDF4'
+          : style === 4
+            ? '#FFD166'
+            : style === 5
+              ? '#1F2937'
+              : style === 6
+                ? '#FFD166'
+                : style === 7
+                  ? '#FFF7ED'
+                  : style === 8
+                    ? '#FEF3C7'
+                    : style === 9
+                      ? '#FCD34D'
+                      : '#B02A37';
     c.fillStyle = rgbCss(multiplyRgb(parseHex(scarfHex), lightMul));
     c.beginPath();
     c.roundRect(-8 * d, neckY, 16 * d, 4.5 * d, d);
@@ -2904,7 +3005,7 @@ export function drawSnowmanVariant(
     c.roundRect(5.6 * d, -4 * d, 4.2 * d, 8.5 * d, 2 * d);
     c.roundRect(-7.8 * d, -5.5 * d, 15.6 * d, 5 * d, 2 * d);
     c.fill();
-  } else {
+  } else if (style === 4) {
     c.fillStyle = '#FFD166';
     c.strokeStyle = '#B87212';
     c.lineWidth = 0.8 * d;
@@ -2922,6 +3023,111 @@ export function drawSnowmanVariant(
     c.fillStyle = '#38BDF8';
     c.beginPath();
     c.arc(0, -3.2 * d, 1.5 * d, 0, Math.PI * 2);
+    c.fill();
+  } else if (style === 5) {
+    // Pirate tricorne hat with red band & gold emblem
+    c.fillStyle = rgbCss(multiplyRgb(parseHex('#1E1B24'), lightMul));
+    c.beginPath();
+    c.moveTo(-12.5 * d, -1 * d);
+    c.quadraticCurveTo(-8 * d, -9 * d, 0, -10.5 * d);
+    c.quadraticCurveTo(8 * d, -9 * d, 12.5 * d, -1 * d);
+    c.quadraticCurveTo(6 * d, 1.6 * d, 0, 1.2 * d);
+    c.quadraticCurveTo(-6 * d, 1.6 * d, -12.5 * d, -1 * d);
+    c.closePath();
+    c.fill();
+    c.fillStyle = rgbCss(multiplyRgb(parseHex('#C81E1E'), lightMul));
+    c.fillRect(-8 * d, -1.6 * d, 16 * d, 2.2 * d);
+    c.fillStyle = '#FFD166';
+    c.beginPath();
+    c.arc(0, -5.2 * d, 1.8 * d, 0, Math.PI * 2);
+    c.fill();
+  } else if (style === 6) {
+    // Pointed midnight-blue wizard hat with gold band & star
+    c.fillStyle = rgbCss(multiplyRgb(parseHex('#1E2B6B'), lightMul));
+    c.beginPath();
+    c.ellipse(0, 0, 12.2 * d, 2.5 * d, 0, 0, Math.PI * 2);
+    c.fill();
+    c.beginPath();
+    c.moveTo(-7.2 * d, -0.5 * d);
+    c.quadraticCurveTo(-1 * d, -10.5 * d, 4.5 * d, -18.5 * d);
+    c.quadraticCurveTo(3.8 * d, -9.5 * d, 7.2 * d, -0.5 * d);
+    c.closePath();
+    c.fill();
+    c.fillStyle = '#F59E0B';
+    c.fillRect(-6.8 * d, -2.5 * d, 13.6 * d, 1.9 * d);
+    c.fillStyle = '#FFD166';
+    c.beginPath();
+    c.arc(0.5 * d, -7.8 * d, 1.4 * d, 0, Math.PI * 2);
+    c.arc(2.4 * d, -12.5 * d, 0.9 * d, 0, Math.PI * 2);
+    c.fill();
+  } else if (style === 7) {
+    // Puffy white chef toque with red ribbon
+    c.fillStyle = rgbCss(multiplyRgb(parseHex('#FFFDF9'), lightMul));
+    c.strokeStyle = rgbCss(multiplyRgb(parseHex('#B9CBE6'), lightMul));
+    c.lineWidth = 0.7 * d;
+    c.beginPath();
+    c.arc(-4.5 * d, -9.5 * d, 4.2 * d, 0, Math.PI * 2);
+    c.arc(4.5 * d, -9.5 * d, 4.2 * d, 0, Math.PI * 2);
+    c.arc(0, -11.5 * d, 4.8 * d, 0, Math.PI * 2);
+    c.fill();
+    c.stroke();
+    c.beginPath();
+    c.roundRect(-7.2 * d, -8.5 * d, 14.4 * d, 8.8 * d, 1.6 * d);
+    c.fill();
+    c.stroke();
+    c.fillStyle = rgbCss(multiplyRgb(parseHex('#DC2626'), lightMul));
+    c.fillRect(-7.0 * d, -2.2 * d, 14.0 * d, 1.8 * d);
+  } else if (style === 8) {
+    // Brown western cowboy hat with leather band & gold buckle
+    c.fillStyle = rgbCss(multiplyRgb(parseHex('#6B4226'), lightMul));
+    c.beginPath();
+    c.moveTo(-12.8 * d, -3.2 * d);
+    c.quadraticCurveTo(-8.5 * d, 2.2 * d, 0, 1.6 * d);
+    c.quadraticCurveTo(8.5 * d, 2.2 * d, 12.8 * d, -3.2 * d);
+    c.quadraticCurveTo(8 * d, -1.2 * d, 0, -1.6 * d);
+    c.quadraticCurveTo(-8 * d, -1.2 * d, -12.8 * d, -3.2 * d);
+    c.closePath();
+    c.fill();
+    c.beginPath();
+    c.moveTo(-6.8 * d, -0.5 * d);
+    c.lineTo(-5.8 * d, -8.8 * d);
+    c.quadraticCurveTo(0, -7.0 * d, 5.8 * d, -8.8 * d);
+    c.lineTo(6.8 * d, -0.5 * d);
+    c.closePath();
+    c.fill();
+    c.fillStyle = rgbCss(multiplyRgb(parseHex('#3B2214'), lightMul));
+    c.fillRect(-6.5 * d, -2.8 * d, 13 * d, 2.0 * d);
+    c.fillStyle = '#FFD166';
+    c.fillRect(-1.8 * d, -3.1 * d, 3.6 * d, 2.5 * d);
+  } else {
+    // Viking horned steel helmet with fur rim
+    c.fillStyle = rgbCss(multiplyRgb(parseHex('#F5EFE0'), lightMul));
+    c.strokeStyle = rgbCss(multiplyRgb(parseHex('#BFA988'), lightMul));
+    c.lineWidth = 0.7 * d;
+    c.beginPath();
+    c.moveTo(-7.2 * d, -4 * d);
+    c.quadraticCurveTo(-13.5 * d, -6.5 * d, -11.5 * d, -13.5 * d);
+    c.quadraticCurveTo(-9.5 * d, -8.5 * d, -5.8 * d, -7.5 * d);
+    c.closePath();
+    c.fill();
+    c.stroke();
+    c.beginPath();
+    c.moveTo(7.2 * d, -4 * d);
+    c.quadraticCurveTo(13.5 * d, -6.5 * d, 11.5 * d, -13.5 * d);
+    c.quadraticCurveTo(9.5 * d, -8.5 * d, 5.8 * d, -7.5 * d);
+    c.closePath();
+    c.fill();
+    c.stroke();
+    c.fillStyle = rgbCss(multiplyRgb(parseHex('#8A9BB0'), lightMul));
+    c.beginPath();
+    c.arc(0, -1 * d, 8.2 * d, Math.PI, 0);
+    c.closePath();
+    c.fill();
+    c.fillStyle = rgbCss(multiplyRgb(parseHex('#475569'), lightMul));
+    c.fillRect(-8.4 * d, -2.6 * d, 16.8 * d, 2.2 * d);
+    c.fillStyle = rgbCss(multiplyRgb(parseHex('#E2E8F0'), lightMul));
+    c.beginPath();
+    c.roundRect(-8.8 * d, -1.2 * d, 17.6 * d, 2.6 * d, 1.3 * d);
     c.fill();
   }
   c.restore();

@@ -68,7 +68,10 @@ export interface CozySettings {
   // Lutins de Noël
   elves_on: boolean;
   elf_style: number;
+  elf_random_style: boolean;
   elf_mode: number;
+  elf_count: number;
+  elf_respawn: number;
   splat_size: number;
   elf_interval: number;
   elf_speed: number;
@@ -166,6 +169,11 @@ export const SNOWMAN_STYLE_OPTIONS: string[] = [
   'Gentleman',
   'Montagnard',
   'Prince givré',
+  'Pirate des neiges',
+  'Magicien étoilé',
+  'Chef pâtissier',
+  "Cow-boy d'hiver",
+  'Viking nordique',
 ];
 
 export const YETI_STYLE_OPTIONS: string[] = [
@@ -192,6 +200,25 @@ export const ELF_STYLE_OPTIONS: string[] = [
   'Nuit étoilée',
   'Rose givré',
   'Bricoleur',
+];
+
+export const ELF_RESPAWN_SECONDS: number[] = [
+  5, 10, 15, 30, 45, 60, 120, 300, 600, 900, 1800, 3600,
+];
+
+export const ELF_RESPAWN_LABELS: string[] = [
+  '5 s',
+  '10 s',
+  '15 s',
+  '30 s',
+  '45 s',
+  '1 min',
+  '2 min',
+  '5 min',
+  '10 min',
+  '15 min',
+  '30 min',
+  '60 min',
 ];
 
 export const STALACTITE_STYLE_OPTIONS: string[] = [
@@ -265,7 +292,10 @@ export const DEFAULT_SETTINGS: CozySettings = {
 
   elves_on: true,
   elf_style: 0,
+  elf_random_style: false,
   elf_mode: 3,
+  elf_count: 0,
+  elf_respawn: 8,
   splat_size: 50,
   elf_interval: 9,
   elf_speed: 50,
