@@ -3927,7 +3927,9 @@ class SnowWallpaperService : WallpaperService() {
                 while (santaDustAcc >= 1f) {
                     santaDustAcc -= 1f
                     if (santaDust.size < 560) {
-                        val dustIsStar = Random.nextFloat() < (if (reindeerTurboTimer > 0f) 0.65f else 0.34f)
+                        val dustTurbo = reindeerTurboTimer > 0f
+                        val dustStarChance = if (dustTurbo) 0.65f else 0.34f
+                        val dustIsStar = dustStarChance > Random.nextFloat()
                         val lx = -santaDir * (26f + Random.nextFloat() * 24f) * uS
                         val ly = -(1f + Random.nextFloat() * 19f) * uS
                         santaDust.add(
