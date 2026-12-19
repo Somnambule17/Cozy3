@@ -73,6 +73,22 @@ class MainActivity : Activity() {
     private val starColorNames = arrayOf(
         "Blanc pur", "Or", "Bleu glacier", "Rose aurore", "Vert aurore", "Violet"
     )
+    private val auroraColorNames = arrayOf(
+        "Émeraude polaire", "Cyan boréal", "Violet cosmique", "Rose aurore", "Rouge solaire",
+        "Or impérial", "Émeraude & rose", "Bleu arctique", "Arc-en-ciel polaire", "Menthe glacée"
+    )
+    private val auroraColorSwatches: Array<IntArray> = arrayOf(
+        intArrayOf(Color.parseColor("#34F5B8"), Color.parseColor("#26D0CE"), Color.parseColor("#9E56F5")),
+        intArrayOf(Color.parseColor("#38F2FF"), Color.parseColor("#2563EB"), Color.parseColor("#7C3AED")),
+        intArrayOf(Color.parseColor("#C084FC"), Color.parseColor("#7C3AED"), Color.parseColor("#F43F5E")),
+        intArrayOf(Color.parseColor("#FF7EB6"), Color.parseColor("#EC4899"), Color.parseColor("#8B5CF6")),
+        intArrayOf(Color.parseColor("#FF6B6B"), Color.parseColor("#DC2626"), Color.parseColor("#9333EA")),
+        intArrayOf(Color.parseColor("#FFD166"), Color.parseColor("#F59E0B"), Color.parseColor("#EF4444")),
+        intArrayOf(Color.parseColor("#4ADE80"), Color.parseColor("#14B8A6"), Color.parseColor("#F472B6")),
+        intArrayOf(Color.parseColor("#7DD3FC"), Color.parseColor("#3B82F6"), Color.parseColor("#A78BFA")),
+        intArrayOf(Color.parseColor("#5EEAD4"), Color.parseColor("#A78BFA"), Color.parseColor("#FB7185")),
+        intArrayOf(Color.parseColor("#A7F3D0"), Color.parseColor("#34D399"), Color.parseColor("#67E8F9"))
+    )
     private val dropdownSetters = ArrayList<(Boolean) -> Unit>()
     private val uiRefreshers = ArrayList<() -> Unit>()
     private val cardEntries = ArrayList<CardEntry>()
@@ -684,110 +700,6 @@ class MainActivity : Activity() {
         c.restore()
     }
 
-    private fun renderYetiPreview(c: Canvas, st: Int, w: Int, h: Int) {
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        val path = Path()
-        val rect = RectF()
-        val furC = Color.parseColor(arrayOf("#DCE8F5", "#7A4B2A", "#6CC4F2", "#EEF4FA", "#2F6E49", "#5A3791", "#4F5B69", "#F3E6C8", "#252B36", "#F49AC1")[st])
-        val shadeC = Color.parseColor(arrayOf("#A9BBD3", "#513019", "#378BBF", "#B6C6D9", "#1B472E", "#371D63", "#2E3640", "#BFA878", "#141820", "#C96694")[st])
-        val lightC = Color.parseColor(arrayOf("#F4F8FF", "#A8734A", "#C7ECFF", "#FFFFFF", "#66A67D", "#9A75D6", "#808E9E", "#FFF9EB", "#465066", "#FFD4E8")[st])
-        val faceC = Color.parseColor(arrayOf("#9CC4E8", "#E5B890", "#E1F6FF", "#F4C2A6", "#B9D9AF", "#C7B0F2", "#D8B094", "#E8D3AD", "#A9B8CC", "#FFE8F3")[st])
-        val mouthC = Color.parseColor(arrayOf("#3E5B7A", "#3A1E10", "#1E4B6B", "#733030", "#193322", "#24133D", "#2E1C1A", "#573B26", "#161B24", "#7D2C52")[st])
-        val sc = h / 102f
-        c.save()
-        c.translate(w * 0.46f, h * 0.90f)
-        c.scale(sc, sc)
-
-        p.style = Paint.Style.FILL
-        p.color = Color.argb(66, 12, 20, 36)
-        rect.set(-20f, -3.5f, 22f, 4.5f)
-        c.drawOval(rect, p)
-
-        if (st == 7) {
-            p.color = Color.parseColor("#B91C1C")
-            path.reset(); path.moveTo(-8f, -54f); path.quadTo(-24f, -30f, -22f, -6f); path.lineTo(-4f, -10f); path.close(); c.drawPath(path, p)
-        }
-        p.color = shadeC
-        rect.set(-12f, -18f, -2f, 0f); c.drawRoundRect(rect, 4f, 4f, p)
-        rect.set(2f, -18f, 12f, 0f); c.drawRoundRect(rect, 4f, 4f, p)
-        p.color = Color.argb(180, 244, 250, 255)
-        rect.set(-11f, -4f, -3f, -1.5f); c.drawRoundRect(rect, 1f, 1f, p)
-        rect.set(3f, -4f, 11f, -1.5f); c.drawRoundRect(rect, 1f, 1f, p)
-
-        // Torse touffu avec dégradé volumétrique
-        p.shader = RadialGradient(2f, -44f, 25f, intArrayOf(lightC, furC, shadeC), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
-        path.reset()
-        for (i in 0 until 14) {
-            val a0 = (i / 14f) * (2f * PI.toFloat())
-            val aMid = ((i + 0.5f) / 14f) * (2f * PI.toFloat())
-            val jit = 0.85f + 0.3f * sin(i * 2.7f + 0.8f)
-            val ox = cos(a0) * (17.5f + 3.4f * jit)
-            val oy = -36f + sin(a0) * (22f + 3.0f * jit)
-            val ix = cos(aMid) * 16.3f
-            val iy = -36f + sin(aMid) * 21f
-            if (i == 0) path.moveTo(ox, oy) else path.lineTo(ox, oy)
-            path.lineTo(ix, iy)
-        }
-        path.close()
-        c.drawPath(path, p)
-        p.shader = null
-
-        p.color = lightC
-        rect.set(-7f, -50f, 13f, -20f); c.drawOval(rect, p)
-        if (st == 3) { p.color = Color.parseColor("#1F242D"); c.drawRect(-16f, -29f, 16f, -24.2f, p); p.color = Color.parseColor("#FFD166"); c.drawRect(3f, -30f, 9f, -23.2f, p) }
-
-        // Oreille et contour tête touffue + barbe
-        p.color = shadeC; c.drawCircle(-4.5f, -64.5f, 3.6f, p)
-        p.color = faceC; c.drawCircle(-4.3f, -64.5f, 1.9f, p)
-        p.shader = RadialGradient(4f, -69f, 15.5f, intArrayOf(lightC, furC, shadeC), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
-        path.reset()
-        for (i in 0 until 11) {
-            val a0 = (i / 11f) * (2f * PI.toFloat())
-            val aMid = ((i + 0.5f) / 11f) * (2f * PI.toFloat())
-            val jit = 0.85f + 0.3f * sin(i * 2.7f + 1.9f)
-            val ox = 6f + cos(a0) * (12.2f + 2.4f * jit)
-            val oy = -64f + sin(a0) * (12.2f + 2.2f * jit)
-            val ix = 6f + cos(aMid) * 11f
-            val iy = -64f + sin(aMid) * 11.2f
-            if (i == 0) path.moveTo(ox, oy) else path.lineTo(ox, oy)
-            path.lineTo(ix, iy)
-        }
-        path.close()
-        c.drawPath(path, p)
-        p.shader = null
-        p.color = furC
-        path.reset(); path.moveTo(-2f, -59f); path.lineTo(1f, -51.5f); path.lineTo(5f, -55f); path.lineTo(9f, -51f); path.lineTo(14f, -55.5f); path.lineTo(16f, -59f); path.close(); c.drawPath(path, p)
-
-        p.color = faceC; rect.set(1f, -71f, 17f, -55f); c.drawOval(rect, p)
-        p.color = Color.argb(90, Color.red(shadeC), Color.green(shadeC), Color.blue(shadeC))
-        rect.set(4.5f, -69f, 16.5f, -65f); c.drawOval(rect, p)
-        p.color = Color.argb(180, Color.red(mouthC), Color.green(mouthC), Color.blue(mouthC))
-        c.drawCircle(9.4f, -61.2f, 0.95f, p); c.drawCircle(12.8f, -61.2f, 0.95f, p)
-
-        when (st) {
-            1 -> { p.color = Color.parseColor("#F3E5C8"); c.drawCircle(-2f, -77f, 4f, p); c.drawCircle(14f, -77f, 4f, p) }
-            2 -> { p.color = Color.parseColor("#DDF5FF"); for (bx in floatArrayOf(0f, 6f, 11f)) { path.reset(); path.moveTo(bx - 2.5f, -75f); path.lineTo(bx, -88f); path.lineTo(bx + 2.5f, -75f); path.close(); c.drawPath(path, p) } }
-            3 -> { p.color = Color.parseColor("#D62839"); path.reset(); path.moveTo(-5f, -73f); path.quadTo(4f, -92f, 16f, -73f); path.close(); c.drawPath(path, p); p.color = Color.WHITE; rect.set(-6f, -76f, 17f, -71f); c.drawRoundRect(rect, 2f, 2f, p); c.drawCircle(1f, -86f, 3.2f, p) }
-            4 -> { p.style = Paint.Style.STROKE; p.strokeWidth = 2.2f; p.color = Color.parseColor("#6B4226"); c.drawLine(1f, -74f, -4f, -86f, p); c.drawLine(10f, -74f, 15f, -86f, p); p.style = Paint.Style.FILL }
-            5 -> { p.color = Color.parseColor("#FFD166"); c.drawCircle(-6f, -42f, 1.8f, p); c.drawCircle(9f, -29f, 1.5f, p) }
-            6 -> { p.color = Color.parseColor("#D62839"); rect.set(-5f, -74f, 17f, -69f); c.drawRect(rect, p) }
-            7 -> { p.color = Color.parseColor("#FFD166"); path.reset(); path.moveTo(-2f, -74f); path.lineTo(-4f, -85f); path.lineTo(6f, -88f); path.lineTo(16f, -85f); path.lineTo(14f, -74f); path.close(); c.drawPath(path, p) }
-            8 -> { p.color = Color.parseColor("#D62839"); c.drawRect(-5f, -74f, 17f, -70f, p) }
-            9 -> { p.color = Color.parseColor("#2DD4BF"); rect.set(-2f, -55f, 17f, -50f); c.drawRoundRect(rect, 2f, 2f, p) }
-        }
-        val scleraC = Color.parseColor(if (st == 2) "#B8F3FF" else if (st == 5) "#FFD166" else if (st == 8) "#FF5A5F" else "#FFFFFF")
-        for (ex in floatArrayOf(8f, 14f)) {
-            p.color = scleraC; c.drawCircle(ex, -65f, 2.7f, p)
-            p.color = shadeC; c.drawCircle(ex + 0.8f, -65f, 1.6f, p)
-            p.color = Color.parseColor("#141820"); c.drawCircle(ex + 1.0f, -65f, 0.95f, p)
-            p.color = Color.WHITE; c.drawCircle(ex - 0.7f, -65.8f, 0.6f, p)
-        }
-        p.color = mouthC; rect.set(6.5f, -59f, 15.5f, -54.8f); c.drawOval(rect, p)
-        p.color = Color.WHITE
-        path.reset(); path.moveTo(7.8f, -58.2f); path.lineTo(9.3f, -55.8f); path.lineTo(10.8f, -58.2f); path.lineTo(12.2f, -58.2f); path.lineTo(13.6f, -55.8f); path.lineTo(14.8f, -58.2f); path.close(); c.drawPath(path, p)
-        c.restore()
-    }
-
     private fun playTestVibration(durPct: Int) {
         try {
             @Suppress("DEPRECATION")
@@ -958,6 +870,57 @@ class MainActivity : Activity() {
             btns.add(b)
         }
         saveAndRefresh()
+    }
+
+    private fun auroraColorGrid(card: LinearLayout, key: String, defIdx: Int) {
+        val sp = getSharedPreferences("cozy", MODE_PRIVATE)
+        val btns = ArrayList<Button>()
+        fun refresh() {
+            val cur = sp.getInt(key, defIdx).coerceIn(0, auroraColorNames.lastIndex)
+            for (i in btns.indices) {
+                val on = cur == i
+                val sw = auroraColorSwatches[i]
+                val cols = if (on) sw else intArrayOf(
+                    Color.argb(95, Color.red(sw[0]), Color.green(sw[0]), Color.blue(sw[0])),
+                    Color.argb(80, Color.red(sw[1]), Color.green(sw[1]), Color.blue(sw[1])),
+                    Color.argb(80, Color.red(sw[2]), Color.green(sw[2]), Color.blue(sw[2]))
+                )
+                val gd = GradientDrawable(GradientDrawable.Orientation.TL_BR, cols)
+                gd.cornerRadius = dp(14).toFloat()
+                gd.setStroke(
+                    dp(if (on) 2 else 1),
+                    if (on) Color.WHITE else Color.argb(145, Color.red(sw[0]), Color.green(sw[0]), Color.blue(sw[0]))
+                )
+                btns[i].background = gd
+                btns[i].setTextColor(Color.WHITE)
+                btns[i].text = (if (on) "✓ " else "● ") + auroraColorNames[i]
+            }
+        }
+        var row = LinearLayout(this)
+        for (i in auroraColorNames.indices) {
+            if (i % 2 == 0) {
+                row = LinearLayout(this)
+                row.orientation = LinearLayout.HORIZONTAL
+                card.addView(row, lp(2, 0))
+            }
+            val b = Button(this)
+            b.text = auroraColorNames[i]
+            b.isAllCaps = false
+            b.textSize = 12f
+            b.stateListAnimator = null
+            b.setPadding(dp(8), dp(8), dp(8), dp(8))
+            b.setShadowLayer(4f, 0f, 1f, Color.argb(200, 0, 0, 0))
+            b.setOnClickListener {
+                sp.edit().putInt(key, i).apply()
+                refresh()
+            }
+            val p = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            p.setMargins(dp(3), dp(3), dp(3), dp(3))
+            row.addView(b, p)
+            btns.add(b)
+        }
+        uiRefreshers.add { refresh() }
+        refresh()
     }
 
     private fun parseDisabledSlots(raw: String): HashSet<Int> {
@@ -1162,26 +1125,26 @@ class MainActivity : Activity() {
         addPresetChip("🌙 Douce nuit", "#1E3A5F") { ed ->
             ed.putBoolean("snow_on", true).putInt("density", 60).putInt("speed", 55)
             ed.putBoolean("stars_on", true).putInt("stars_freq", 2).putBoolean("sounds_on", false)
-            ed.putBoolean("yeti_on", false).putBoolean("elves_on", false).putBoolean("santa_on", true)
+            ed.putBoolean("elves_on", false).putBoolean("santa_on", true)
             ed.putBoolean("stalactites_on", true).putBoolean("ledge_on", false)
         }
         addPresetChip("❄️ Blizzard festif", "#1E4D45") { ed ->
             ed.putBoolean("snow_on", true).putInt("density", 100).putInt("speed", 95)
             ed.putBoolean("snow_realistic", true).putBoolean("stars_on", true).putInt("stars_freq", 3)
-            ed.putBoolean("yeti_on", true).putBoolean("elves_on", true).putBoolean("santa_on", true)
+            ed.putBoolean("elves_on", true).putBoolean("santa_on", true)
             ed.putInt("elf_count", 3).putBoolean("elf_random_style", true).putInt("elf_respawn", 5)
             ed.putBoolean("stalactites_on", true).putBoolean("ledge_on", true).putBoolean("tap_plow_on", true)
         }
         addPresetChip("✨ Épuré", "#2E3A42") { ed ->
             ed.putBoolean("snow_on", true).putInt("density", 50).putInt("speed", 55)
             ed.putBoolean("stars_on", false).putBoolean("sounds_on", false)
-            ed.putBoolean("yeti_on", false).putBoolean("elves_on", false).putBoolean("santa_on", false)
+            ed.putBoolean("elves_on", false).putBoolean("santa_on", false)
             ed.putBoolean("stalactites_on", false).putBoolean("ledge_on", false).putBoolean("tap_plow_on", false)
         }
         addPresetChip("🎉 Tout activé", "#6B21A8") { ed ->
             ed.putBoolean("snow_on", true).putBoolean("snow_realistic", true).putBoolean("stars_on", true)
             ed.putBoolean("sounds_on", false).putBoolean("vib_bell_on", true).putBoolean("vib_firework_on", true)
-            ed.putBoolean("yeti_on", true).putBoolean("elves_on", true).putBoolean("santa_on", true)
+            ed.putBoolean("elves_on", true).putBoolean("santa_on", true)
             ed.putInt("elf_count", 0).putBoolean("elf_random_style", true).putInt("elf_respawn", 7)
             ed.putBoolean("bell_on", true).putBoolean("snowman_on", true).putBoolean("stalactites_on", true)
             ed.putBoolean("ledge_on", true).putBoolean("tap_plow_on", true)
@@ -1247,6 +1210,7 @@ class MainActivity : Activity() {
             b.setPadding(dp(4), dp(8), dp(4), dp(8))
             b.setOnClickListener {
                 activeTab = tid
+                for (entry in cardEntries) entry.setOpen(false)
                 if (searchQuery.isNotEmpty()) {
                     searchQuery = ""
                     searchBox.setText("")
@@ -1270,7 +1234,7 @@ class MainActivity : Activity() {
         })
 
         // ================= AMBIANCE =================
-        val cDecor = card(col, "decor", "ambiance", "🖼️ Décor et ciel", "activer fond ecran wallpaper apk scene foret chalet village lac sapin aurores marche photo heure", true)
+        val cDecor = card(col, "decor", "ambiance", "🖼️ Décor et ciel", "activer fond ecran wallpaper apk scene foret chalet village lac sapin aurores marche photo heure", false)
         button(cDecor, "Activer le fond d'écran de neige", cRed) {
             val i = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
             i.putExtra(
@@ -1300,6 +1264,21 @@ class MainActivity : Activity() {
         }
         slider(cDecor, "Assombrir la photo", "dim", 30, 80) { "$it %" }
         note(cDecor, "Une photo choisie remplace le décor intégré. Le ciel « Nuit » reste toujours nocturne.")
+
+        // Aurores boréales
+        val cAurora = card(
+            col, "aurora", "ambiance", "🌌 Aurores boréales",
+            "aurore boreale aurores couleurs emeraude cyan violet rose rouge or bleu arc-en-ciel menthe nuit on off",
+            false, "aurora_on", true
+        )
+        toggle(cAurora, "Afficher les aurores boréales (la nuit)", "aurora_on", true)
+        val aurLbl = TextView(this)
+        aurLbl.text = "Couleur des aurores boréales (10 choix)"
+        aurLbl.textSize = 15f
+        aurLbl.setTextColor(cText)
+        cAurora.addView(aurLbl, lp(8, 4))
+        auroraColorGrid(cAurora, "aurora_color", 0)
+        note(cAurora, "Les aurores brillent automatiquement la nuit sur les décors intégrés et teintent doucement la neige.")
 
         // Neige
         val cSnow = card(col, "snow", "ambiance", "❄️ La neige", "flocons densite vitesse accumulation hauteur cristaux", false, "snow_on", true)
@@ -1430,38 +1409,6 @@ class MainActivity : Activity() {
         note(cPlow, "La lame incurvée coupe la neige au sol en biseau, forme une vague qui roule devant la pelle et projette des mottes réalistes éclairées par les phares.")
         note(cPlow, "Tu peux aussi l'appeler en touchant le bas de l'écran.")
 
-        // Yeti (10 modeles)
-        val cYeti = card(col, "yeti", "persos", "🐾 Le Yéti", "yeti poils corde glissade rugissement modele taille vitesse", false, "yeti_on", true)
-        settingImage(cYeti, R.drawable.yeti)
-        val yetiStyleLbl = TextView(this)
-        yetiStyleLbl.text = "Modèle de Yéti (10 styles — défilement ↔)"
-        yetiStyleLbl.textSize = 15f
-        yetiStyleLbl.setTextColor(cText)
-        cYeti.addView(yetiStyleLbl, lp(8, 2))
-        previewCarousel(
-            cYeti, "yeti_style",
-            arrayOf(
-                "❄️ Polaire blanc", "🏔️ Montagnard", "💎 Cristal glacé", "🎅 Yéti Noël", "🌲 Forestier",
-                "🌌 Cosmique", "🏴‍☠️ Pirate", "👑 Roi couronné", "🥷 Ninja", "🍬 Barbe à papa"
-            ),
-            0, 72
-        ) { cv, idx, pw, ph -> renderYetiPreview(cv, idx, pw, ph) }
-        slider(cYeti, "Fréquence d'apparition", "yeti_freq", 1, 3) {
-            when (it) {
-                0 -> "rare (~15 min)"
-                1 -> "normale (~8 min)"
-                2 -> "fréquente (~4 min)"
-                else -> "très fréquente (~1,5 min)"
-            }
-        }
-        slider(cYeti, "Taille du yéti", "yeti_pct", 25, 140) { "$it %" }
-        slider(cYeti, "Vitesse de déplacement", "yeti_speed", 50, 100) { "$it %" }
-        button(cYeti, "Faire surgir le yéti maintenant", cRed) {
-            sp.edit().putLong("call_yeti", System.currentTimeMillis()).apply()
-            Toast.makeText(this, "Retourne sur l'écran d'accueil pour le voir", Toast.LENGTH_SHORT).show()
-        }
-        note(cYeti, "Le Yéti descend uniquement si le bonhomme de neige est debout (et jamais pile au-dessus de lui), puis le casse et remonte le long de la corde.")
-
         // Lutins de Noel (10 modeles)
         val cElves = card(col, "elves", "persos", "🧝 Les lutins de Noël", "lutins boules neige salto bonhomme pousser nombre reapparition aleatoire", false, "elves_on", true)
         settingImage(cElves, R.drawable.elf)
@@ -1580,6 +1527,10 @@ class MainActivity : Activity() {
             72
         ) { cv, idx, pw, ph -> renderSnowmanPreview(cv, idx, pw, ph) }
         slider(cMan, "Taille du bonhomme de neige", "size_snowman", 50, 100) { (50 + it).toString() + " %" }
+        val snowmanRespawnLabels = arrayOf("Immédiat", "5 s", "10 s", "20 s", "30 s", "1 min", "2 min", "5 min", "10 min", "15 min", "30 min")
+        slider(cMan, "Délai d'apparition du bonhomme principal", "snowman_respawn", 0, 10) {
+            snowmanRespawnLabels[it.coerceIn(0, snowmanRespawnLabels.lastIndex)]
+        }
         slider(cMan, "Sensibilité aux chocs", "shake", 60, 100) { "$it %" }
         button(cMan, "Secouer / faire tomber le bonhomme", cRed) {
             sp.edit().putLong("call_shake", System.currentTimeMillis()).apply()

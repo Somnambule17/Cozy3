@@ -1,21 +1,21 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Download, Search, X } from 'lucide-react';
 import {
+  AURORA_COLOR_OPTIONS,
   BELL_STYLE_OPTIONS,
   CozySettings,
   CozyTriggers,
   ELF_RESPAWN_LABELS,
   ELF_STYLE_OPTIONS,
+  SNOWMAN_RESPAWN_LABELS,
   SNOWMAN_STYLE_OPTIONS,
   STALACTITE_STYLE_OPTIONS,
   STAR_COLOR_OPTIONS,
-  YETI_STYLE_OPTIONS,
 } from '../types/cozy';
 import {
   drawBellOrBaubleBody,
   drawSnowmanVariant,
   drawStyledElfVector,
-  drawStyledYetiVector,
 } from '../engine/characterStyles';
 
 interface SettingsPanelProps {
@@ -74,7 +74,6 @@ const PRESETS: PresetDef[] = [
       santa_gifts: 4,
       snowman_on: true,
       elves_on: false,
-      yeti_on: false,
       sounds_on: false,
       vib_bell_on: true,
       vib_firework_on: true,
@@ -122,8 +121,6 @@ const PRESETS: PresetDef[] = [
       elf_random_style: true,
       elf_respawn: 5,
       elf_interval: 3,
-      yeti_on: true,
-      yeti_freq: 3,
       sounds_on: false,
       vib_bell_on: true,
       vib_firework_on: true,
@@ -158,7 +155,6 @@ const PRESETS: PresetDef[] = [
       bell_on: false,
       snowman_on: true,
       elves_on: false,
-      yeti_on: false,
       sounds_on: false,
       vib_bell_on: false,
       vib_firework_on: false,
@@ -201,8 +197,6 @@ const PRESETS: PresetDef[] = [
       elf_random_style: true,
       elf_respawn: 7,
       elf_interval: 6,
-      yeti_on: true,
-      yeti_freq: 2,
       sounds_on: false,
       vib_bell_on: true,
       vib_firework_on: true,
@@ -239,6 +233,11 @@ const SECTION_META: SectionMeta[] = [
     keywords: 'decor ciel scene hiver foret chalet village lac gele sapin aurores marche heure photo fond assombrir',
   },
   {
+    id: 'aurora',
+    tab: 'ambiance',
+    keywords: 'aurore boreale aurores couleurs emeraude cyan violet rose rouge or bleu arc-en-ciel menthe nuit on off',
+  },
+  {
     id: 'snow',
     tab: 'ambiance',
     keywords: 'neige flocons taille style cristaux plats densite vitesse accumulation sol hauteur realiste vent',
@@ -267,11 +266,6 @@ const SECTION_META: SectionMeta[] = [
     id: 'elves',
     tab: 'personnages',
     keywords: 'lutins noel elfes boules neige splash bonhomme pousser intervalle vitesse taille',
-  },
-  {
-    id: 'yeti',
-    tab: 'personnages',
-    keywords: 'yeti monstre corde rappel style frequence taille vitesse',
   },
   {
     id: 'stalactites',
@@ -394,7 +388,7 @@ const Card: React.FC<{
 
   return (
     <div
-      className="mb-3 rounded-[20px] backdrop-blur-xl transition-all duration-200"
+      className="mb-3 rounded-[20px] transition-[background-color,border-color,box-shadow] duration-200"
       style={{
         background: open
           ? 'linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.065) 100%)'
@@ -648,7 +642,7 @@ const SettingImage: React.FC<{ src: string; alt: string }> = ({ src, alt }) => (
   </div>
 );
 
-type PreviewKind = 'bell' | 'snowman' | 'yeti' | 'elf';
+type PreviewKind = 'bell' | 'snowman' | 'elf';
 
 const PREVIEW_SNOW = [
   { x: -6, y: -4, r: 1.0 },
@@ -689,13 +683,6 @@ const PreviewThumbnail: React.FC<{ kind: PreviewKind; index: number }> = ({ kind
       c.translate(size / 2, size - 4);
       c.scale(0.66, 0.66);
       drawSnowmanVariant(c, index);
-    } else if (kind === 'yeti') {
-      c.translate(size / 2 + 1, size - 4);
-      c.scale(0.47, 0.47);
-      drawStyledYetiVector(c, index, {
-        roar: true,
-        fur: { dragX: -3.2, dragY: -0.8, flare: 0.25, time: index * 0.9, roarShake: 0.1 },
-      });
     } else {
       c.translate(size / 2, size - 3);
       c.scale(0.84, 0.84);
@@ -772,7 +759,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>('ambiance');
-  const [openSection, setOpenSection] = useState<string | null>('decor');
+  const [openSection, setOpenSection] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [activePreset, setActivePreset] = useState<string | null>(null);
 
@@ -801,13 +788,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const handleTabChange = (tab: TabId) => {
     setActiveTab(tab);
     if (isSearching) setSearchQuery('');
-    const defaultOpen: Record<TabId, string | null> = {
-      ambiance: 'decor',
-      personnages: 'santa',
-      effets: 'stalactites',
-      export: 'export',
-    };
-    setOpenSection(defaultOpen[tab]);
+    setOpenSection(null);
   };
 
   const handleUpdate = <K extends keyof CozySettings>(key: K, value: CozySettings[K]) => {
@@ -914,8 +895,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       total: 3,
     },
     personnages: {
-      on: [settings.santa_on, settings.snowman_on, settings.elves_on, settings.yeti_on].filter(Boolean).length,
-      total: 4,
+      on: [settings.santa_on, settings.snowman_on, settings.elves_on].filter(Boolean).length,
+      total: 3,
     },
     effets: {
       on: [settings.stalactites_on, plowAnyOn, settings.ledge_on, tiltAnyOn].filter(Boolean).length,
@@ -930,7 +911,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       onClick={onClose}
     >
       <div
-        className="cozy-panel-in relative flex h-full w-full max-w-[440px] flex-col border-l border-[#FFD97D]/20 shadow-2xl backdrop-blur-2xl"
+        className="cozy-panel-in relative flex h-full w-full max-w-[440px] flex-col border-l border-[#FFD97D]/20 shadow-2xl backdrop-blur-xl"
         style={{
           background:
             'radial-gradient(ellipse at 85% 0%, rgba(255, 217, 125, 0.14) 0%, transparent 45%), radial-gradient(ellipse at 0% 30%, rgba(16, 185, 129, 0.1) 0%, transparent 50%), linear-gradient(180deg, rgba(11, 35, 31, 0.9) 0%, rgba(7, 21, 22, 0.94) 100%)',
@@ -1172,6 +1153,65 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               />
               <Note>
                 Une photo choisie remplace le décor intégré. Le ciel « Nuit » reste toujours nocturne.
+              </Note>
+            </Card>
+          )}
+
+          {/* Aurores boréales */}
+          {showSection('aurora') && (
+            <Card
+              title="🌌 Aurores boréales"
+              open={isSectionOpen('aurora')}
+              onToggle={() => toggleSection('aurora')}
+              switchChecked={settings.aurora_on}
+              onSwitchChange={(v) => handleUpdate('aurora_on', v)}
+            >
+              <ToggleRow
+                label="Afficher les aurores boréales (la nuit)"
+                checked={settings.aurora_on}
+                onChange={(v) => handleUpdate('aurora_on', v)}
+              />
+              <p className="mt-2.5 mb-1.5 text-[14px] text-[#F3F7F4]">
+                Couleur des aurores boréales (10 choix)
+              </p>
+              <div className="my-2 grid grid-cols-2 gap-2">
+                {AURORA_COLOR_OPTIONS.map((opt, idx) => {
+                  const selected = settings.aurora_color === idx;
+                  const grad = `linear-gradient(125deg, ${opt.hexA} 0%, ${opt.hexB} 52%, ${opt.hexC} 100%)`;
+                  return (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      onClick={() => handleUpdate('aurora_color', idx)}
+                      className="flex cursor-pointer items-center gap-2 rounded-[14px] px-2.5 py-2 text-left text-[12px] font-bold transition-[transform,filter,box-shadow,border-color] duration-150 hover:brightness-110 active:scale-[0.95] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+                      style={{
+                        background: selected
+                          ? grad
+                          : `linear-gradient(125deg, ${opt.hexA}44 0%, ${opt.hexB}38 52%, ${opt.hexC}38 100%)`,
+                        color: '#FFFFFF',
+                        border: `1.5px solid ${selected ? '#FFFFFF' : `${opt.hexA}88`}`,
+                        boxShadow: selected
+                          ? `0 0 14px ${opt.hexA}88, inset 0 1px 0 rgba(255,255,255,0.45)`
+                          : 'inset 0 1px 0 rgba(255,255,255,0.12)',
+                        textShadow: '0 1px 3px rgba(0,0,0,0.8)',
+                      }}
+                    >
+                      <span
+                        className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full ring-1 ring-white/80"
+                        style={{
+                          background: selected ? 'rgba(15, 23, 42, 0.35)' : grad,
+                          boxShadow: selected ? 'none' : `0 0 6px ${opt.hexA}99`,
+                        }}
+                      >
+                        {selected && <Check className="h-3 w-3 text-white" strokeWidth={3} />}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <Note>
+                Les aurores brillent automatiquement la nuit sur les décors intégrés et teintent doucement la neige.
               </Note>
             </Card>
           )}
@@ -1498,6 +1538,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 onChange={(v) => handleUpdate('size_snowman', v)}
               />
               <SliderRow
+                label="Délai d'apparition du bonhomme principal"
+                value={settings.snowman_respawn ?? 0}
+                max={SNOWMAN_RESPAWN_LABELS.length - 1}
+                format={(v) => SNOWMAN_RESPAWN_LABELS[Math.max(0, Math.min(SNOWMAN_RESPAWN_LABELS.length - 1, v))]}
+                onChange={(v) => handleUpdate('snowman_respawn', v)}
+              />
+              <SliderRow
                 label="Sensibilité aux chocs"
                 value={settings.shake}
                 max={100}
@@ -1607,62 +1654,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 classique différent du tien ou pousser le bonhomme de neige un peu à droite et à
                 gauche au sol avant de repartir. À deux, deux
                 modèles différents s&apos;entraident !
-              </Note>
-            </Card>
-          )}
-
-          {/* Yeti */}
-          {showSection('yeti') && (
-            <Card
-              title="🐾 Yéti"
-              open={isSectionOpen('yeti')}
-              onToggle={() => toggleSection('yeti')}
-              switchChecked={settings.yeti_on}
-              onSwitchChange={(v) => handleUpdate('yeti_on', v)}
-            >
-              <p className="mt-1 mb-1 text-[14px] text-[#F3F7F4]">
-                Choisir le style du Yéti (10 modèles)
-              </p>
-              <HorizontalPreviewCarousel
-                kind="yeti"
-                options={YETI_STYLE_OPTIONS}
-                value={settings.yeti_style}
-                onChange={(v) => handleUpdate('yeti_style', v)}
-              />
-              <SliderRow
-                label="Fréquence d'apparition"
-                value={settings.yeti_freq}
-                max={3}
-                format={freqLabel4}
-                onChange={(v) => handleUpdate('yeti_freq', v)}
-              />
-              <SliderRow
-                label="Taille du yéti"
-                value={settings.yeti_pct}
-                max={140}
-                onChange={(v) => handleUpdate('yeti_pct', v)}
-              />
-              <SliderRow
-                label="Vitesse de déplacement"
-                value={settings.yeti_speed}
-                max={100}
-                onChange={(v) => handleUpdate('yeti_speed', v)}
-              />
-              <ActionButton
-                label="Faire surgir le yéti maintenant"
-                color="#C62828"
-                onClick={() => {
-                  if (!isSnowmanStanding()) {
-                    showToast('Le bonhomme doit être debout pour que le Yéti descende !');
-                    return;
-                  }
-                  onTrigger('call_yeti');
-                  showToast('Le Yéti descend en rappel !');
-                }}
-              />
-              <Note>
-                Le Yéti descend uniquement si le bonhomme de neige est debout (et jamais pile au-dessus
-                de lui), puis le casse et remonte le long de la corde.
               </Note>
             </Card>
           )}

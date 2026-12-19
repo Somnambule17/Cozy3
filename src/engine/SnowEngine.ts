@@ -1,4 +1,5 @@
 import {
+  AURORA_COLOR_OPTIONS,
   CozySettings,
   CozyTriggers,
   DEFAULT_SETTINGS,
@@ -6,13 +7,12 @@ import {
   PLOW_PALETTE,
   PLOW_PALETTE_DARK,
   PLOW_PALETTE_LIGHT,
+  SNOWMAN_RESPAWN_SECONDS,
   STAR_COLOR_OPTIONS,
 } from '../types/cozy';
 import {
   drawBellOrBaubleBody,
   drawStyledElfVector,
-  drawStyledYetiVector,
-  drawYetiRopeVector,
 } from './characterStyles';
 import { CozyAudio } from './CozyAudio';
 import {
@@ -158,7 +158,21 @@ interface Gift {
   swayPhase?: number;
 }
 
-type FireworkStyle = 'chrysanthemum' | 'willow' | 'crackle' | 'ring' | 'crossette';
+type FireworkStyle =
+  | 'chrysanthemum'
+  | 'willow'
+  | 'crackle'
+  | 'ring'
+  | 'crossette'
+  | 'palm'
+  | 'strobe'
+  | 'rainbow'
+  | 'heart'
+  | 'star'
+  | 'spiral'
+  | 'kamuro'
+  | 'butterfly'
+  | 'snowflake';
 
 interface GiftOpenBox {
   x: number;
@@ -392,6 +406,12 @@ interface ElfSnowman {
   size: number;
   style: number;
   life: number;
+  vx: number;
+  lean: number;
+  dustAcc: number;
+  endMode: 0 | 1 | 2;
+  endProg: number;
+  debrisStep?: number;
 }
 
 interface Icicle {
@@ -418,6 +438,19 @@ interface IceShard {
   maxLife: number;
   bounced: boolean;
   mist: boolean;
+  kind?: 'ice' | 'mist' | 'clod' | 'plume';
+}
+
+interface IcicleImpact {
+  x: number;
+  rx: number;
+  depth: number;
+  life: number;
+  maxLife: number;
+  seed: number;
+  stubTilt: number;
+  stubLen: number;
+  stubW: number;
 }
 
 interface BellSnowParticle {
@@ -469,14 +502,30 @@ const GIFT_STYLES: GiftStyleDef[] = [
 ];
 const TREE_COLORS = ['#FF4D4D', '#FFD166', '#5AC8FA', '#9BE564'].map(parseHex);
 const FIREWORK_COLORS = [
-  '#FF3B5C',
-  '#FFD166',
-  '#38BDF8',
-  '#4ADE80',
-  '#C084FC',
-  '#FB923C',
-  '#F472B6',
-  '#FFF2B2',
+  '#FF2A55',
+  '#FFD966',
+  '#00D4FF',
+  '#10E88A',
+  '#B44CFF',
+  '#FF6B35',
+  '#FF5EC4',
+  '#FFF4C2',
+  '#00F5D4',
+  '#FFE66D',
+  '#60A5FA',
+  '#F43F5E',
+  '#A3E635',
+  '#E879F9',
+];
+const FIREWORK_PALETTES: Array<[string, string]> = [
+  ['#FF2A55', '#FFD966'], // Rubis & Or impérial
+  ['#00D4FF', '#E0F7FF'], // Saphir & Glace
+  ['#10E88A', '#FFE066'], // Émeraude & Or
+  ['#B44CFF', '#FF5EC4'], // Améthyste & Rose néon
+  ['#FF6B35', '#FFE66D'], // Corail & Ambre
+  ['#00F5D4', '#F15BB5'], // Turquoise & Magenta
+  ['#FFFFFF', '#FFB3C6'], // Diamant & Or rose
+  ['#38BDF8', '#FDE047'], // Azur & Soleil
 ];
 const FIREWORK_STYLES: FireworkStyle[] = [
   'chrysanthemum',
@@ -484,6 +533,15 @@ const FIREWORK_STYLES: FireworkStyle[] = [
   'crackle',
   'ring',
   'crossette',
+  'palm',
+  'strobe',
+  'rainbow',
+  'heart',
+  'star',
+  'spiral',
+  'kamuro',
+  'butterfly',
+  'snowflake',
 ];
 
 const C_SKY1 = parseHex('#070D18');
@@ -581,6 +639,8 @@ export class SnowEngine {
   private snowmanVx = 0;
   private rollAngle = 0;
   private snowmanScale = 0;
+  private snowmanRespawnDelay = 0;
+  private snowmanRespawnTimer = 0;
   private snowmanInit = false;
   private wobbleA = 0;
   private wobbleV = 0;
@@ -717,40 +777,29 @@ export class SnowEngine {
   private chunks: Chunk[] = [];
   private snowmanDebris: SnowDebris[] = [];
 
-  // Yeti
-  private yetiOn = true;
-  private yetiStyle = 0;
-  private yetiInterval = 480;
-  private yetiScale = 0.5;
-  private yetiSpeed = 330;
-  private yetiState = 0;
-  private yetiX = 0;
-  private yetiDir = 1;
-  private yetiTimer = 0;
-  private yetiHit = false;
-  private lastYetiEnd = 0;
-  private yetiRopeY = 0;
-  private yetiRopeX = 0;
-  private yetiRopeLen = 0;
-  private yetiRopeVel = 0;
-  private yetiSwingAngle = 0;
-  private yetiSwingVel = 0;
-  private yetiClimbPhase = 0;
-  private yetiCrouch = 0;
-  private yetiStepDist = 0;
-  private yetiBreathTimer = 0;
-  // Secondary-motion spring physics for Yeti's long fur
-  private yetiFurDragX = 0;
-  private yetiFurDragY = 0;
-  private yetiFurVelX = 0;
-  private yetiFurVelY = 0;
-  private yetiFurFlare = 0;
-  private yetiFurFlareVel = 0;
-  private yetiRoarShake = 0;
-  private yetiTapTimes: number[] = [];
-  private yetiFurShakeTimer = 0;
-  private yetiSlideTimer = 0;
-  private yetiSlideDir = 1;
+  private screenShake = 0;
+
+  // Cached offscreen aurora borealis sprites & gradients for silky-smooth 60/120fps frame pacing
+  private auroraOn = true;
+  private auroraColor = 0;
+  private auroraSpriteColor = -1;
+  private auroraCanvas: HTMLCanvasElement | null = null;
+  private auroraCtx: CanvasRenderingContext2D | null = null;
+  private auroraW = 0;
+  private auroraH = 0;
+  private auroraRaySprites: HTMLCanvasElement[] | null = null;
+  private auroraRimSprite: HTMLCanvasElement | null = null;
+  private auroraWashSprite: HTMLCanvasElement | null = null;
+  private skyGradCached: CanvasGradient | null = null;
+  private skyGradKey = '';
+  private snowGradCached: CanvasGradient | null = null;
+  private snowGradKey = '';
+  private mistGradCached: CanvasGradient | null = null;
+  private mistGradKey = '';
+  private moonStandaloneGrad: CanvasGradient | null = null;
+  private moonStandaloneKey = '';
+  private moonArcGrad: CanvasGradient | null = null;
+  private moonArcKey = '';
 
   // Elves & snow splats
   private elvesOn = true;
@@ -769,6 +818,12 @@ export class SnowEngine {
   private splatParticles: SplatParticle[] = [];
   private snowSplatSize = 1;
   private draggingElf: ElfActor | null = null;
+  private draggingElfSnowman: ElfSnowman | null = null;
+  private elfSmDragOffsetX = 0;
+  private elfSmDragLastX = 0;
+  private elfSmDragLastTime = 0;
+  private elfSmDragTiltTarget = 0;
+  private elfSmDragTrailAcc = 0;
   private elfDragMoved = 0;
   private elfDragLastX = 0;
   private elfDragLastY = 0;
@@ -782,11 +837,11 @@ export class SnowEngine {
   private stalactiteRegenDelay = 30;
   private icicles: Icicle[] = [];
   private iceShards: IceShard[] = [];
+  private icicleCraters: IcicleImpact[] = [];
 
   // Trigger tracking
   private seenTriggers: CozyTriggers = {
     call_plow: 0,
-    call_yeti: 0,
     call_santa: 0,
     call_elves: 0,
     call_shake: 0,
@@ -821,11 +876,13 @@ export class SnowEngine {
     bctx.fillStyle = '#000';
     const cuts: number[][][] = [
       [
-        [133, 93], [158.5, 93], [158.5, 97.5], [164, 97.5], [166, 95],
-        [191, 95], [191, 97.5], [242, 97.5], [242, 138], [133, 138],
+        [133, 94.5], [150, 95], [156, 96.5], [163, 96.5], [166, 95.5],
+        [184, 96], [190, 98.5], [200, 101.0], [208, 101.2], [216, 100.2],
+        [231, 98.5], [242, 97.5], [242, 138], [133, 138],
       ],
       [
-        [255, 107.5], [276, 108.5], [295, 109.5], [334, 109.5], [334, 138], [255, 138],
+        [255, 108.5], [266, 109], [278, 110.2], [290, 110.6], [299, 111.5],
+        [306, 111.0], [318, 111.2], [330, 110.5], [334, 110], [334, 138], [255, 138],
       ],
     ];
     for (const poly of cuts) {
@@ -840,14 +897,14 @@ export class SnowEngine {
     const defs: Array<{
       px: number; py: number; deer: number; phaseOffset: number; amp: number; poly: number[][];
     }> = [
-      { px: 149, py: 90.0, deer: 0, phaseOffset: 0.0, amp: 0.62, poly: [[132,85],[159,85],[159,117],[132,117]] },
-      { px: 176, py: 92.0, deer: 0, phaseOffset: 0.72, amp: 0.56, poly: [[162,85],[192,85],[192,123],[162,123]] },
-      { px: 209, py: 94.5, deer: 0, phaseOffset: 3.15, amp: 0.62, poly: [[190,89],[217,89],[217,104],[219,112],[215,120],[190,120]] },
-      { px: 220, py: 94.5, deer: 0, phaseOffset: 3.92, amp: 0.60, poly: [[212,89],[229,89],[241,131],[218,131],[217,112],[214,104]] },
-      { px: 266, py: 104.5, deer: 1, phaseOffset: 0.0, amp: 0.62, poly: [[254,98],[278,98],[279,136],[254,136]] },
-      { px: 282, py: 105.5, deer: 1, phaseOffset: 0.72, amp: 0.56, poly: [[273,99],[293,99],[301,137],[279,137],[274,118]] },
-      { px: 309, py: 106.5, deer: 1, phaseOffset: 3.15, amp: 0.62, poly: [[292,101],[317,101],[313,123],[309,133],[292,133],[293,120]] },
-      { px: 321, py: 106.5, deer: 1, phaseOffset: 3.92, amp: 0.60, poly: [[312,101],[333,101],[333,131],[309,131],[312,122]] },
+      { px: 149.5, py: 93.0, deer: 0, phaseOffset: 0.0, amp: 0.62, poly: [[141,89],[159,89],[158,99],[153,108],[148,115.5],[136.5,115.5],[136,105],[139.5,97]] },
+      { px: 174.5, py: 94.0, deer: 0, phaseOffset: 0.72, amp: 0.56, poly: [[164,89],[186,89],[184,98],[186,108],[188.5,122],[174,122],[172,110],[164,99]] },
+      { px: 207.5, py: 97.0, deer: 0, phaseOffset: 3.15, amp: 0.62, poly: [[197,94],[216,94],[216,107],[217,112.5],[213,118],[194,118],[194,108],[200,104],[198,99]] },
+      { px: 221.0, py: 97.5, deer: 0, phaseOffset: 3.92, amp: 0.60, poly: [[216,94],[233,94],[231,101],[236,111],[241,129.5],[220,129.5],[218,115],[217,111.5],[216,105]] },
+      { px: 266.0, py: 106.5, deer: 1, phaseOffset: 0.0, amp: 0.62, poly: [[257,103],[274,103],[272.5,113],[274,122],[278,128],[278,135.5],[268,135.5],[263,124],[257,113]] },
+      { px: 281.0, py: 107.0, deer: 1, phaseOffset: 0.72, amp: 0.56, poly: [[273,103],[289,103],[288,113],[291,122],[292.5,126],[292.5,136.5],[279.5,136.5],[278.5,126],[274,118]] },
+      { px: 306.5, py: 108.0, deer: 1, phaseOffset: 3.15, amp: 0.62, poly: [[299,104],[312.5,104],[312.5,113],[312.5,120],[309.5,124],[307.5,134],[292.8,134],[292.8,124],[298,120],[300,114]] },
+      { px: 319.5, py: 108.5, deer: 1, phaseOffset: 3.92, amp: 0.60, poly: [[312.5,104],[331,104],[331,118],[326,125],[319,131],[307.5,131],[309.5,124],[312.5,120],[312.5,113]] },
     ];
 
     const legs: SantaPhotoLeg[] = [];
@@ -949,6 +1006,8 @@ export class SnowEngine {
     if (this.w === 0 || this.h === 0) return;
 
     const sp = this.settings;
+    this.auroraOn = Boolean(sp.aurora_on ?? true);
+    this.auroraColor = Math.max(0, Math.min(9, Math.floor(Number(sp.aurora_color ?? 0) || 0)));
     this.snowOn = sp.snow_on;
     this.snowRealistic = Boolean(sp.snow_realistic ?? true);
     this.snowmanOn = sp.snowman_on;
@@ -1032,6 +1091,12 @@ export class SnowEngine {
     this.snowmanFront = Boolean(sp.snowman_front);
     this.snowmanStyle = Math.max(0, Math.min(9, Math.floor(sp.snowman_style ?? 0)));
     this.snowmanSize = (50 + sp.size_snowman) / 100;
+    const smRespIdx = Math.max(
+      0,
+      Math.min(SNOWMAN_RESPAWN_SECONDS.length - 1, Math.floor(sp.snowman_respawn ?? 0))
+    );
+    this.snowmanRespawnDelay = SNOWMAN_RESPAWN_SECONDS[smRespIdx];
+    this.snowmanRespawnTimer = Math.min(this.snowmanRespawnTimer, this.snowmanRespawnDelay);
     for (const m of this.elfSnowmen) {
       if (m.style === this.snowmanStyle) m.style = this.pickElfSnowmanStyle();
       m.size = this.snowmanSize;
@@ -1041,8 +1106,6 @@ export class SnowEngine {
     this.vibBellOn = Boolean(sp.vib_bell_on ?? true);
     this.vibFireworkOn = Boolean(sp.vib_firework_on ?? true);
     this.vibDurationPct = Math.max(0, Math.min(100, Math.floor(sp.vib_duration ?? 35)));
-    this.yetiScale = sp.yeti_pct / 100;
-    this.yetiSpeed = 120 + (440 * sp.yeti_speed) / 100;
     this.sceneIdx = Math.max(0, Math.min(7, sp.scene));
     this.cycleOn = sp.cycle_on;
     this.simHour = sp.sim_hour;
@@ -1103,8 +1166,6 @@ export class SnowEngine {
     }
 
     this.plowColorIdx = Math.max(0, Math.min(PLOW_PALETTE.length - 1, sp.plowcolor));
-    this.yetiOn = sp.yeti_on;
-    this.yetiStyle = Math.max(0, Math.min(9, Math.floor(sp.yeti_style ?? 0)));
     this.elvesOn = sp.elves_on;
     this.elfStyle = Math.max(0, Math.min(9, Math.floor(sp.elf_style ?? 0)));
     this.elfRandomStyle = Boolean(sp.elf_random_style ?? false);
@@ -1118,14 +1179,6 @@ export class SnowEngine {
     }
     this.elfSpeed = 0.3 + (1.4 * sp.elf_speed) / 100;
     this.elfScale = 0.25 + (1.25 * sp.elf_size) / 100;
-    this.yetiInterval =
-      sp.yeti_freq === 0
-        ? 900
-        : sp.yeti_freq === 1
-          ? 480
-          : sp.yeti_freq === 2
-            ? 240
-            : 90;
 
     // Background photo
     this.dimAlpha = Math.max(0, Math.min(1, sp.dim / 100));
@@ -1185,10 +1238,6 @@ export class SnowEngine {
     if (triggers.call_plow !== this.seenTriggers.call_plow) {
       this.seenTriggers.call_plow = triggers.call_plow;
       if (!this.plowing) this.startPlow();
-    }
-    if (triggers.call_yeti !== this.seenTriggers.call_yeti) {
-      this.seenTriggers.call_yeti = triggers.call_yeti;
-      this.startYeti();
     }
     if (triggers.call_santa !== this.seenTriggers.call_santa) {
       this.seenTriggers.call_santa = triggers.call_santa;
@@ -1366,6 +1415,30 @@ export class SnowEngine {
       }
     }
 
+    // Check if grabbing an elf-built snowman to slide & lean it
+    if (this.snowmanOn) {
+      for (let i = this.elfSnowmen.length - 1; i >= 0; i--) {
+        const m = this.elfSnowmen[i];
+        if (m.endMode !== 0) continue;
+        const mgy = this.h - 4 * this.d - this.pileAt(m.x);
+        if (
+          Math.abs(x - m.x) < 38 * this.d * this.snowmanSize &&
+          y <= mgy + 14 * this.d &&
+          y >= mgy - 84 * this.d * this.snowmanSize
+        ) {
+          this.draggingElfSnowman = m;
+          this.elfSmDragOffsetX = m.x - x;
+          this.elfSmDragLastX = x;
+          this.elfSmDragLastTime = performance.now();
+          this.elfSmDragTiltTarget = 0;
+          this.elfSmDragTrailAcc = 0;
+          m.vx = 0;
+          this.burst(x, y);
+          return;
+        }
+      }
+    }
+
     this.handleTap(x, y);
   }
 
@@ -1429,11 +1502,38 @@ export class SnowEngine {
       return;
     }
 
+    if (this.draggingElfSnowman) {
+      const m = this.draggingElfSnowman;
+      const now = performance.now();
+      const dtMove = Math.max(0.008, (now - this.elfSmDragLastTime) / 1000);
+      const dx = x - this.elfSmDragLastX;
+      const lim = 28 * this.d * this.snowmanSize;
+      m.x = Math.max(lim, Math.min(this.w - lim, x + this.elfSmDragOffsetX));
+      m.vx = 0;
+      const pullVx = dx / dtMove;
+      this.elfSmDragTiltTarget = Math.max(-14, Math.min(14, pullVx / (32 * this.d)));
+      m.lean += (this.elfSmDragTiltTarget - m.lean) * 0.45;
+      this.elfSmDragTrailAcc += Math.abs(dx);
+      if (this.elfSmDragTrailAcc >= 7 * this.d) {
+        this.elfSmDragTrailAcc = 0;
+        const mgy = this.h - 4 * this.d - this.pileAt(m.x);
+        this.emitSnowBurstAt(m.x - Math.sign(dx) * 8 * this.d, mgy - 4 * this.d, 2, 48 * this.d);
+      }
+      this.elfSmDragLastX = x;
+      this.elfSmDragLastTime = now;
+      return;
+    }
+
     this.tapStalactite(x, y);
   }
 
   public pointerUp() {
     this.touchActive = false;
+    if (this.draggingElfSnowman) {
+      this.draggingElfSnowman = null;
+      this.elfSmDragTiltTarget = 0;
+      return;
+    }
     if (this.draggingElf) {
       const e = this.draggingElf;
       this.draggingElf = null;
@@ -1680,22 +1780,19 @@ export class SnowEngine {
       });
     }
 
-    // Launch 1 primary mortar shell (plus occasional twin companion shell)
-    const shellCount = Math.random() < 0.32 ? 2 : 1;
+    // Launch 1 primary mortar shell (plus frequent twin companion shell for richer sky)
+    const shellCount = Math.random() < 0.48 ? 2 : 1;
     for (let s = 0; s < shellCount; s++) {
       const style = FIREWORK_STYLES[Math.floor(Math.random() * FIREWORK_STYLES.length)];
+      const pal = FIREWORK_PALETTES[Math.floor(Math.random() * FIREWORK_PALETTES.length)];
       const primaryColor =
-        s === 0
-          ? style === 'willow'
-            ? '#FFD670'
-            : Math.random() < 0.55
+        s === 0 && style === 'willow'
+          ? '#FFD670'
+          : s === 0 && Math.random() < 0.35
             ? gift.body
-            : FIREWORK_COLORS[Math.floor(Math.random() * FIREWORK_COLORS.length)]
-          : FIREWORK_COLORS[Math.floor(Math.random() * FIREWORK_COLORS.length)];
+            : pal[0];
       const secondaryColor =
-        s === 0
-          ? gift.ribbon
-          : FIREWORK_COLORS[Math.floor(Math.random() * FIREWORK_COLORS.length)];
+        s === 0 && Math.random() < 0.35 ? gift.ribbon : pal[1];
 
       const startY = gift.y - gift.size * 0.85;
       const minTargetY = 48 * this.d;
@@ -1748,10 +1845,10 @@ export class SnowEngine {
     this.fireworkFlashes.push({
       x: cx,
       y: cy,
-      maxR: (style === 'willow' ? 105 : 92) * this.d,
-      shockMaxR: 132 * this.d,
+      maxR: (style === 'willow' || style === 'rainbow' ? 128 : 108) * this.d,
+      shockMaxR: 152 * this.d,
       life: 0,
-      maxLife: 0.44,
+      maxLife: 0.48,
       rgb: primaryRgb,
       groundGlow: true,
     });
@@ -1927,6 +2024,374 @@ export class SnowEngine {
           twinkleOffset: Math.random() * 12,
           kind: 'star',
         });
+      }
+      // Second perpendicular Saturn inner ring!
+      const ring2Count = 26;
+      const roll2 = roll + Math.PI * 0.5;
+      const cosR2 = Math.cos(roll2);
+      const sinR2 = Math.sin(roll2);
+      const baseSpd2 = 132 * this.d;
+      for (let i = 0; i < ring2Count; i++) {
+        const a = (i / ring2Count) * Math.PI * 2;
+        const rx = Math.cos(a) * baseSpd2;
+        const ry = Math.sin(a) * baseSpd2 * 0.48;
+        this.fireworkSparks.push({
+          x: cx,
+          y: cy,
+          vx: rx * cosR2 - ry * sinR2,
+          vy: rx * sinR2 + ry * cosR2,
+          trail: [{ x: cx, y: cy }],
+          trailAcc: 0,
+          r: (1.7 + Math.random() * 0.8) * this.d,
+          color: secondaryColor,
+          rgb: secondaryRgb,
+          life: 0,
+          maxLife: 0.92 + Math.random() * 0.25,
+          drag: 1.98,
+          gravity: 122 * this.d,
+          twinkleOffset: Math.random() * 12,
+          kind: 'star',
+          emberAcc: 0,
+        });
+      }
+    } else if (style === 'palm') {
+      // Majestic golden/colorful palm fronds sweeping out and cascading gracefully
+      const fronds = 10;
+      for (let f = 0; f < fronds; f++) {
+        const ang = (f / fronds) * Math.PI * 2 + (Math.random() - 0.5) * 0.2;
+        for (let k = 0; k < 5; k++) {
+          const spd = (120 + k * 28 + Math.random() * 18) * this.d;
+          const useSec = k >= 3;
+          this.fireworkSparks.push({
+            x: cx,
+            y: cy,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd - 28 * this.d,
+            trail: [{ x: cx, y: cy }],
+            trailAcc: 0,
+            r: (2.8 - k * 0.28) * this.d,
+            color: useSec ? secondaryColor : primaryColor,
+            rgb: useSec ? secondaryRgb : primaryRgb,
+            life: 0,
+            maxLife: 1.42 + k * 0.08 + Math.random() * 0.2,
+            drag: 1.32,
+            gravity: 175 * this.d,
+            twinkleOffset: Math.random() * 12,
+            kind: 'willow',
+            emberAcc: 0,
+          });
+        }
+      }
+    } else if (style === 'strobe') {
+      // High-energy glittering multi-color strobe bouquet
+      const count = 64;
+      for (let i = 0; i < count; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = (75 + Math.random() * 195) * this.d;
+        const colHex =
+          i % 3 === 0 ? primaryColor : i % 3 === 1 ? secondaryColor : FIREWORK_COLORS[i % FIREWORK_COLORS.length];
+        this.fireworkSparks.push({
+          x: cx,
+          y: cy,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd,
+          trail: [{ x: cx, y: cy }],
+          trailAcc: 0,
+          r: (2.0 + Math.random() * 1.4) * this.d,
+          color: colHex,
+          rgb: parseHex(colHex),
+          life: 0,
+          maxLife: 1.15 + Math.random() * 0.55,
+          drag: 2.15,
+          gravity: 112 * this.d,
+          twinkleOffset: Math.random() * 12,
+          kind: 'crackle',
+          splitDone: true,
+          strobeFreq: 26 + Math.random() * 28,
+        });
+      }
+    } else if (style === 'rainbow') {
+      // Full-spectrum rainbow peony with white-hot core
+      const outerCount = 68;
+      for (let i = 0; i < outerCount; i++) {
+        const ang = (i / outerCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.08;
+        const spd = (165 + Math.random() * 88) * this.d;
+        const colHex = FIREWORK_COLORS[i % FIREWORK_COLORS.length];
+        this.fireworkSparks.push({
+          x: cx,
+          y: cy,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd,
+          trail: [{ x: cx, y: cy }],
+          trailAcc: 0,
+          r: (2.1 + Math.random() * 1.2) * this.d,
+          color: colHex,
+          rgb: parseHex(colHex),
+          life: 0,
+          maxLife: 1.18 + Math.random() * 0.42,
+          drag: 1.98,
+          gravity: 132 * this.d,
+          twinkleOffset: Math.random() * 12,
+          kind: 'star',
+          emberAcc: 0,
+        });
+      }
+      const whiteRgb = parseHex('#FFFFFF');
+      for (let i = 0; i < 22; i++) {
+        const ang = (i / 22) * Math.PI * 2;
+        const spd = (72 + Math.random() * 34) * this.d;
+        this.fireworkSparks.push({
+          x: cx,
+          y: cy,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd,
+          trail: [{ x: cx, y: cy }],
+          trailAcc: 0,
+          r: (1.7 + Math.random() * 0.9) * this.d,
+          color: '#FFFFFF',
+          rgb: whiteRgb,
+          life: 0,
+          maxLife: 0.72 + Math.random() * 0.25,
+          drag: 2.25,
+          gravity: 115 * this.d,
+          twinkleOffset: Math.random() * 12,
+          kind: 'star',
+        });
+      }
+    } else if (style === 'heart') {
+      // Parametric luminous heart burst with soft rose/white inner shimmer
+      const count = 58;
+      const scale = 12.2 * this.d;
+      const heartColor = Math.random() < 0.5 ? '#FF2A6D' : primaryColor;
+      const heartRgb = parseHex(heartColor);
+      for (let i = 0; i < count; i++) {
+        const th = (i / count) * Math.PI * 2;
+        const hx = 16 * Math.pow(Math.sin(th), 3);
+        const hy = -(13 * Math.cos(th) - 5 * Math.cos(2 * th) - 2 * Math.cos(3 * th) - Math.cos(4 * th));
+        this.fireworkSparks.push({
+          x: cx,
+          y: cy,
+          vx: hx * scale,
+          vy: hy * scale,
+          trail: [{ x: cx, y: cy }],
+          trailAcc: 0,
+          r: (2.3 + Math.random() * 0.9) * this.d,
+          color: heartColor,
+          rgb: heartRgb,
+          life: 0,
+          maxLife: 1.25 + Math.random() * 0.35,
+          drag: 2.05,
+          gravity: 88 * this.d,
+          twinkleOffset: Math.random() * 12,
+          kind: 'star',
+          emberAcc: 0,
+        });
+      }
+      const whiteRgb = parseHex('#FFE8F0');
+      for (let i = 0; i < 18; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const spd = (35 + Math.random() * 55) * this.d;
+        this.fireworkSparks.push({
+          x: cx,
+          y: cy,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd,
+          trail: [{ x: cx, y: cy }],
+          trailAcc: 0,
+          r: (1.5 + Math.random() * 0.8) * this.d,
+          color: '#FFE8F0',
+          rgb: whiteRgb,
+          life: 0,
+          maxLife: 0.9 + Math.random() * 0.28,
+          drag: 2.2,
+          gravity: 82 * this.d,
+          twinkleOffset: Math.random() * 12,
+          kind: 'star',
+        });
+      }
+    } else if (style === 'star') {
+      // Crisp 5-pointed star radiating outward
+      const points = 5;
+      const total = 60;
+      const rot0 = -Math.PI * 0.5 + (Math.random() - 0.5) * 0.35;
+      for (let i = 0; i < total; i++) {
+        const f = i / total;
+        const seg = f * points;
+        const segIdx = Math.floor(seg);
+        const segT = seg - segIdx;
+        const a0 = rot0 + (segIdx / points) * Math.PI * 2;
+        const aMid = rot0 + ((segIdx + 0.5) / points) * Math.PI * 2;
+        const a1 = rot0 + ((segIdx + 1) / points) * Math.PI * 2;
+        const rOuter = 215 * this.d;
+        const rInner = 88 * this.d;
+        const ax = segT < 0.5 ? Math.cos(a0) * rOuter : Math.cos(aMid) * rInner;
+        const ay = segT < 0.5 ? Math.sin(a0) * rOuter : Math.sin(aMid) * rInner;
+        const bx = segT < 0.5 ? Math.cos(aMid) * rInner : Math.cos(a1) * rOuter;
+        const by = segT < 0.5 ? Math.sin(aMid) * rInner : Math.sin(a1) * rOuter;
+        const u = segT < 0.5 ? segT * 2 : (segT - 0.5) * 2;
+        const vx = ax + (bx - ax) * u;
+        const vy = ay + (by - ay) * u;
+        const tipSpark = Math.abs(segT) < 0.08 || Math.abs(segT - 1) < 0.08;
+        this.fireworkSparks.push({
+          x: cx,
+          y: cy,
+          vx,
+          vy,
+          trail: [{ x: cx, y: cy }],
+          trailAcc: 0,
+          r: (tipSpark ? 2.9 : 2.0) * this.d,
+          color: tipSpark ? '#FFFFFF' : primaryColor,
+          rgb: tipSpark ? parseHex('#FFFFFF') : primaryRgb,
+          life: 0,
+          maxLife: 1.2 + Math.random() * 0.3,
+          drag: 2.02,
+          gravity: 96 * this.d,
+          twinkleOffset: Math.random() * 12,
+          kind: 'star',
+          emberAcc: 0,
+        });
+      }
+    } else if (style === 'spiral') {
+      // Triple-arm galactic spiral with smooth hue transition
+      const arms = 3;
+      const perArm = 22;
+      for (let arm = 0; arm < arms; arm++) {
+        const baseA = (arm / arms) * Math.PI * 2;
+        for (let k = 0; k < perArm; k++) {
+          const frac = k / (perArm - 1);
+          const ang = baseA + frac * Math.PI * 2.15;
+          const spd = (48 + frac * 198) * this.d;
+          const colHex = FIREWORK_COLORS[(k + arm * 4) % FIREWORK_COLORS.length];
+          this.fireworkSparks.push({
+            x: cx,
+            y: cy,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd,
+            trail: [{ x: cx, y: cy }],
+            trailAcc: 0,
+            r: (1.6 + frac * 1.4) * this.d,
+            color: colHex,
+            rgb: parseHex(colHex),
+            life: 0,
+            maxLife: 1.05 + frac * 0.55,
+            drag: 1.85,
+            gravity: 108 * this.d,
+            twinkleOffset: Math.random() * 12,
+            kind: 'star',
+            emberAcc: 0,
+          });
+        }
+      }
+    } else if (style === 'kamuro') {
+      // Ultra-dense golden/champagne cascading brocade canopy
+      const kamuroColors = ['#FFF1B8', '#FFD670', '#F59E0B', '#FDE68A'];
+      const count = 78;
+      for (let i = 0; i < count; i++) {
+        const ang = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.12;
+        const spd = (95 + Math.random() * 155) * this.d;
+        const colHex = kamuroColors[i % kamuroColors.length];
+        this.fireworkSparks.push({
+          x: cx,
+          y: cy,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 22 * this.d,
+          trail: [{ x: cx, y: cy }],
+          trailAcc: 0,
+          r: (2.0 + Math.random() * 1.3) * this.d,
+          color: colHex,
+          rgb: parseHex(colHex),
+          life: 0,
+          maxLife: 1.75 + Math.random() * 0.65,
+          drag: 1.35,
+          gravity: 158 * this.d,
+          twinkleOffset: Math.random() * 12,
+          kind: 'willow',
+          emberAcc: 0,
+        });
+      }
+    } else if (style === 'butterfly') {
+      // Symmetrical dual-wing butterfly burst in vivid dual-tone palette
+      const count = 64;
+      const scale = 68 * this.d;
+      for (let i = 0; i < count; i++) {
+        const th = (i / count) * Math.PI * 2;
+        const r = Math.exp(Math.cos(th)) - 2 * Math.cos(4 * th) - Math.pow(Math.sin(th / 12), 5);
+        const vx = Math.sin(th) * r * scale;
+        const vy = -Math.cos(th) * r * scale;
+        const useSec = Math.abs(Math.sin(th)) > 0.65;
+        this.fireworkSparks.push({
+          x: cx,
+          y: cy,
+          vx,
+          vy,
+          trail: [{ x: cx, y: cy }],
+          trailAcc: 0,
+          r: (2.1 + Math.random() * 0.9) * this.d,
+          color: useSec ? secondaryColor : primaryColor,
+          rgb: useSec ? secondaryRgb : primaryRgb,
+          life: 0,
+          maxLife: 1.25 + Math.random() * 0.35,
+          drag: 2.04,
+          gravity: 90 * this.d,
+          twinkleOffset: Math.random() * 12,
+          kind: 'star',
+          emberAcc: 0,
+        });
+      }
+    } else if (style === 'snowflake') {
+      // Crisp 6-branch crystalline winter snowflake
+      const branches = 6;
+      const iceHex = ['#FFFFFF', '#BAE6FD', '#38BDF8'];
+      for (let b = 0; b < branches; b++) {
+        const ang = (b / branches) * Math.PI * 2 - Math.PI * 0.5;
+        const cosA = Math.cos(ang);
+        const sinA = Math.sin(ang);
+        for (let k = 1; k <= 7; k++) {
+          const dist = k * 31 * this.d;
+          const colHex = iceHex[k % iceHex.length];
+          this.fireworkSparks.push({
+            x: cx,
+            y: cy,
+            vx: cosA * dist,
+            vy: sinA * dist,
+            trail: [{ x: cx, y: cy }],
+            trailAcc: 0,
+            r: (k === 7 ? 2.8 : 1.9) * this.d,
+            color: colHex,
+            rgb: parseHex(colHex),
+            life: 0,
+            maxLife: 1.28 + Math.random() * 0.28,
+            drag: 2.02,
+            gravity: 78 * this.d,
+            twinkleOffset: Math.random() * 12,
+            kind: 'star',
+            emberAcc: 0,
+          });
+          // Delicate side crystal barbs at k=3 and k=5
+          if (k === 3 || k === 5) {
+            const barbLen = k === 3 ? 42 * this.d : 34 * this.d;
+            for (const sgn of [-1, 1]) {
+              const ba = ang + sgn * 0.95;
+              this.fireworkSparks.push({
+                x: cx,
+                y: cy,
+                vx: cosA * dist + Math.cos(ba) * barbLen,
+                vy: sinA * dist + Math.sin(ba) * barbLen,
+                trail: [{ x: cx, y: cy }],
+                trailAcc: 0,
+                r: 1.7 * this.d,
+                color: '#E0F7FF',
+                rgb: parseHex('#E0F7FF'),
+                life: 0,
+                maxLife: 1.18 + Math.random() * 0.25,
+                drag: 2.05,
+                gravity: 78 * this.d,
+                twinkleOffset: Math.random() * 12,
+                kind: 'star',
+              });
+            }
+          }
+        }
       }
     } else {
       // Crossette: heavy primary comets that split cleanly in mid-air
@@ -2132,10 +2597,6 @@ export class SnowEngine {
       }
     }
 
-    // 2. Check Yeti (before debounce so rapid multi-taps trigger butt-slide reliably!)
-    if (this.hitTestAndInteractYeti(x, y)) {
-      return;
-    }
 
     const nowTap = performance.now();
     if (nowTap - this.lastTapMs < 220) {
@@ -2286,114 +2747,6 @@ export class SnowEngine {
     }
   }
 
-  private hitTestAndInteractYeti(x: number, y: number): boolean {
-    if (this.yetiState === 0 || this.yetiState === 6 || this.yetiState === 7) {
-      return false;
-    }
-    const ys = this.yetiScale;
-    const bodyScale = ys * this.d;
-
-    // On the braided rope (descending or climbing back up)
-    if (this.yetiState === 1 || this.yetiState === 5) {
-      const handRopeY = Math.max(0, this.yetiRopeY - 58 * bodyScale);
-      const pt = this.getRopePointAt(handRopeY, Math.max(1, this.yetiRopeLen), false);
-      const cy = this.yetiRopeY - 38 * bodyScale;
-      const hitW = 50 * bodyScale;
-      const hitH = 62 * bodyScale;
-      if (Math.abs(x - pt.x) <= hitW && Math.abs(y - cy) <= hitH) {
-        const pushDir = x <= pt.x ? 1 : -1;
-        this.yetiSwingVel += pushDir * 2.85;
-        if (this.yetiState === 1) {
-          const maxRopeY = this.h - this.pileAt(this.yetiRopeX) - 18 * this.d;
-          this.yetiRopeY = Math.min(maxRopeY, this.yetiRopeY + 18 * this.d);
-        } else {
-          this.yetiRopeY = Math.min(
-            this.h - this.pileAt(this.yetiRopeX) - 10 * this.d,
-            this.yetiRopeY + 14 * this.d
-          );
-        }
-        this.yetiFurShakeTimer = 0.65;
-        this.yetiFurFlareVel += 11;
-        this.emitSnowBurstAt(pt.x, cy, 14, 125 * this.d);
-        this.emitFunPopups(pt.x, cy - 28 * bodyScale, 5, true);
-        this.audio.playYetiRoar();
-        this.vibratePattern([70, 28, 55]);
-        this.burst(pt.x, cy);
-        return true;
-      }
-      return false;
-    }
-
-    // On the ground (landing, charging, smashing, retreating)
-    const gy = this.h - 4 * this.d - this.pileAt(this.yetiX);
-    const hitW = 54 * bodyScale;
-    const hitTop = gy - 104 * bodyScale;
-    const hitBottom = gy + 16 * this.d;
-    if (Math.abs(x - this.yetiX) > hitW || y < hitTop || y > hitBottom) {
-      return false;
-    }
-
-    const now = performance.now();
-    this.yetiTapTimes.push(now);
-    this.yetiTapTimes = this.yetiTapTimes.filter((t) => now - t <= 1100);
-
-    // Rapid 3+ taps -> hilarious butt-slide across the snow!
-    if (this.yetiTapTimes.length >= 3 && this.yetiSlideTimer <= 0) {
-      this.yetiTapTimes = [];
-      this.yetiSlideTimer = 0.98;
-      this.yetiSlideDir = x <= this.yetiX ? 1 : -1;
-      this.yetiDir = this.yetiSlideDir;
-      this.yetiCrouch = 0.9;
-      this.yetiFurShakeTimer = 0.85;
-      this.yetiFurFlareVel += 15;
-      this.yetiFurVelX -= 45;
-      this.yetiFurVelY -= 28;
-      this.emitSnowBurstAt(this.yetiX, gy - 26 * bodyScale, 18, 155 * this.d);
-      this.emitFunPopups(this.yetiX, gy - 60 * bodyScale, 8, true);
-      this.audio.playYetiSlide();
-      this.vibratePattern([90, 40, 130]);
-      this.burst(this.yetiX, gy - 32 * bodyScale);
-      return true;
-    }
-
-    // Single tap -> fur shake, icy breath roar, frost burst & scare away from snowman!
-    this.yetiFurShakeTimer = 0.72;
-    this.yetiFurFlareVel += 12;
-    this.yetiFurVelY -= 26;
-    this.yetiFurVelX += (x <= this.yetiX ? -1 : 1) * 32;
-    this.emitSnowBurstAt(this.yetiX, gy - 44 * bodyScale, 14, 130 * this.d);
-
-    // Icy breath plume
-    const mouthX = this.yetiX + this.yetiDir * 14 * bodyScale;
-    const mouthY = gy - 58 * bodyScale;
-    for (let k = 0; k < 6; k++) {
-      if (this.puffs.length >= 340) break;
-      this.puffs.push({
-        x: mouthX + this.yetiDir * k * 2.5 * this.d,
-        y: mouthY + (Math.random() - 0.5) * 4 * this.d,
-        vx: this.yetiDir * (38 + Math.random() * 44) * this.d,
-        vy: -(12 + Math.random() * 22) * this.d,
-        maxLife: 0.48 + Math.random() * 0.28,
-        r: (2.4 + Math.random() * 2.6) * this.d * Math.max(0.7, ys),
-        big: true,
-        life: 0,
-      });
-    }
-
-    this.audio.playYetiRoar();
-    this.vibratePattern([80, 30, 100]);
-    this.burst(this.yetiX, gy - 40 * bodyScale);
-
-    // Save the snowman if the Yeti is charging toward it!
-    if (this.yetiState === 2) {
-      this.yetiState = 4;
-      this.yetiTimer = 0;
-      this.emitFunPopups(this.yetiX, gy - 70 * bodyScale, 6, true);
-    } else {
-      this.emitFunPopups(this.yetiX, gy - 68 * bodyScale, 4, true);
-    }
-    return true;
-  }
 
   private applyFlakeStyle(f: Flake) {
     if (this.flakeStyle === 0) {
@@ -3125,6 +3478,12 @@ export class SnowEngine {
                 size: this.snowmanSize,
                 style: this.pickElfSnowmanStyle(),
                 life: 0,
+                vx: 0,
+                lean: 0,
+                dustAcc: 0,
+                endMode: 0,
+                endProg: 0,
+                debrisStep: 0,
               });
             }
             e.phase = 2;
@@ -3330,63 +3689,90 @@ export class SnowEngine {
       }
     }
 
+    const elfLim = 28 * this.d * this.snowmanSize;
     for (let i = this.elfSnowmen.length - 1; i >= 0; i--) {
-      this.elfSnowmen[i].life += dt;
-      if (this.elfSnowmen[i].life > 180) this.elfSnowmen.splice(i, 1);
+      const m = this.elfSnowmen[i];
+      m.life += dt;
+      if (m.endMode === 0) {
+        if (m === this.draggingElfSnowman) {
+          if (performance.now() - this.elfSmDragLastTime > 45) {
+            this.elfSmDragTiltTarget *= Math.max(0, 1 - 12 * dt);
+          }
+          m.lean += (this.elfSmDragTiltTarget - m.lean) * Math.min(1, 14 * dt);
+        } else if (this.tiltManOn && Math.abs(this.tilt) > this.tiltThr) {
+          m.vx += this.tilt * 1050 * this.d * dt;
+          m.vx *= Math.max(0, 1 - 1.15 * dt);
+          m.x += m.vx * dt;
+          if (m.x < elfLim) {
+            m.x = elfLim;
+            m.vx = Math.abs(m.vx) * 0.25;
+          }
+          if (m.x > this.w - elfLim) {
+            m.x = this.w - elfLim;
+            m.vx = -Math.abs(m.vx) * 0.25;
+          }
+          const leanTarget = Math.max(-14, Math.min(14, m.vx / (24 * this.d)));
+          m.lean += (leanTarget - m.lean) * Math.min(1, 10 * dt);
+          m.dustAcc += Math.abs(m.vx) * dt;
+          if (m.dustAcc >= 9 * this.d && Math.abs(m.vx) > 14 * this.d) {
+            m.dustAcc = 0;
+            const mgy = this.h - 4 * this.d - this.pileAt(m.x);
+            this.emitSnowBurstAt(m.x - Math.sign(m.vx) * 9 * this.d, mgy - 4 * this.d, 2, 46 * this.d);
+          }
+        } else if (Math.abs(m.vx) > 4 * this.d) {
+          m.x += m.vx * dt;
+          m.vx *= Math.max(0, 1 - 3.4 * dt);
+          if (m.x < elfLim) {
+            m.x = elfLim;
+            m.vx = Math.abs(m.vx) * 0.25;
+          }
+          if (m.x > this.w - elfLim) {
+            m.x = this.w - elfLim;
+            m.vx = -Math.abs(m.vx) * 0.25;
+          }
+          const leanTarget = Math.max(-14, Math.min(14, m.vx / (24 * this.d)));
+          m.lean += (leanTarget - m.lean) * Math.min(1, 10 * dt);
+          m.dustAcc += Math.abs(m.vx) * dt;
+          if (m.dustAcc >= 10 * this.d && Math.abs(m.vx) > 14 * this.d) {
+            m.dustAcc = 0;
+            const mgy = this.h - 4 * this.d - this.pileAt(m.x);
+            this.emitSnowBurstAt(m.x - Math.sign(m.vx) * 9 * this.d, mgy - 4 * this.d, 1, 38 * this.d);
+          }
+        } else {
+          m.vx = 0;
+          m.lean += (0 - m.lean) * Math.min(1, 8 * dt);
+          if (Math.abs(m.lean) < 0.2) m.lean = 0;
+        }
+        // After 30 seconds: melt in the sun (day), break apart gradually at night
+        if (m.life >= 30) {
+          if (this.draggingElfSnowman === m) this.draggingElfSnowman = null;
+          m.endMode = this.nightF > 0.45 ? 2 : 1;
+          m.endProg = 0;
+          m.debrisStep = 0;
+        }
+      } else if (m.endMode === 1) {
+        // Melting smoothly under the sun (~5.5 s)
+        m.endProg = Math.min(1, m.endProg + dt / 5.5);
+        m.lean *= Math.max(0, 1 - 4 * dt);
+        if (Math.random() < dt * 4.5) {
+          const mgy = this.h - 4 * this.d - this.pileAt(m.x);
+          this.emitSnowBurstAt(m.x + (Math.random() - 0.5) * 18 * this.d, mgy - 3 * this.d, 1, 20 * this.d);
+        }
+        if (m.endProg >= 1) this.elfSnowmen.splice(i, 1);
+      } else {
+        // Breaking apart gradually at night (~5.0 s)
+        m.endProg = Math.min(1, m.endProg + dt / 5.0);
+        const step = Math.floor(m.endProg * 5);
+        if (step > (m.debrisStep ?? 0)) {
+          m.debrisStep = step;
+          const mgy = this.h - 4 * this.d - this.pileAt(m.x);
+          this.emitSnowBurstAt(m.x, mgy - (26 - step * 4) * this.d * this.snowmanSize, 6, 85 * this.d);
+        }
+        if (m.endProg >= 1) this.elfSnowmen.splice(i, 1);
+      }
     }
   }
 
-  public startYeti(): boolean {
-    if (this.w === 0 || this.yetiState !== 0 || !this.isSnowmanStanding()) {
-      return false;
-    }
-
-    const minMargin = 45 * this.d;
-    const minDistFromSnowman = Math.min(this.w * 0.28, 105 * this.d);
-    let candidate = minMargin + Math.random() * Math.max(10, this.w - 2 * minMargin);
-
-    // Ensure the Yeti never drops right above the snowman
-    for (let tries = 0; tries < 12; tries++) {
-      if (Math.abs(candidate - this.snowmanX) >= minDistFromSnowman) break;
-      candidate = minMargin + Math.random() * Math.max(10, this.w - 2 * minMargin);
-    }
-    if (Math.abs(candidate - this.snowmanX) < minDistFromSnowman) {
-      const spaceRight = this.w - minMargin - this.snowmanX;
-      const spaceLeft = this.snowmanX - minMargin;
-      candidate =
-        spaceRight >= spaceLeft
-          ? Math.min(this.w - minMargin, this.snowmanX + minDistFromSnowman)
-          : Math.max(minMargin, this.snowmanX - minDistFromSnowman);
-    }
-
-    this.yetiRopeX = candidate;
-    this.yetiX = this.yetiRopeX;
-    this.yetiDir = this.snowmanX >= this.yetiX ? 1 : -1;
-    this.yetiRopeY = 0;
-    this.yetiRopeLen = 12 * this.d;
-    this.yetiRopeVel = 180 * this.d;
-    this.yetiSwingAngle = (Math.random() < 0.5 ? -1 : 1) * 0.035;
-    this.yetiSwingVel = 0;
-    this.yetiClimbPhase = 0;
-    this.yetiCrouch = 0;
-    this.yetiStepDist = 0;
-    this.yetiBreathTimer = 0.2;
-    this.yetiFurDragX = 0;
-    this.yetiFurDragY = -3;
-    this.yetiFurVelX = 0;
-    this.yetiFurVelY = 0;
-    this.yetiFurFlare = 0;
-    this.yetiFurFlareVel = 0;
-    this.yetiRoarShake = 0;
-    this.yetiTapTimes = [];
-    this.yetiFurShakeTimer = 0;
-    this.yetiSlideTimer = 0;
-    this.yetiSlideDir = 1;
-    this.yetiState = 6; // Start by unrolling the rope from the top!
-    this.yetiTimer = 0;
-    this.yetiHit = false;
-    return true;
-  }
 
   private tapStalactite(x: number, y: number) {
     if (!this.stalactitesOn || y > 115 * this.d || x < 40 * this.d || x > this.w - 40 * this.d) {
@@ -3429,40 +3815,123 @@ export class SnowEngine {
     }
   }
 
-  private shatterIcicle(x: number, groundY: number, scale: number, widthFactor: number) {
-    const count = 14 + Math.floor(Math.random() * 5);
+  private carveSnowCrater(x: number, radiusPx: number, depthPx: number) {
+    if (this.pile.length === 0 || this.colW <= 0) return;
+    const center = x / this.colW;
+    const rCols = radiusPx / this.colW;
+    const iMin = Math.max(0, Math.floor(center - rCols * 1.9));
+    const iMax = Math.min(this.pile.length - 1, Math.ceil(center + rCols * 1.9));
+    for (let i = iMin; i <= iMax; i++) {
+      const dist = Math.abs(i - center) / Math.max(0.5, rCols);
+      if (dist <= 1.0) {
+        // Parabolic snow hole depression
+        const k = 1 - dist * dist;
+        this.pile[i] = Math.max(0, this.pile[i] - depthPx * k);
+      } else if (dist <= 1.85) {
+        // Displaced raised snow lip surrounding the crater
+        const u = (dist - 1.0) / 0.85;
+        const rim = Math.sin(u * Math.PI);
+        this.pile[i] = Math.min(this.maxPileH, this.pile[i] + depthPx * 0.42 * rim);
+      }
+    }
+  }
+
+  private shatterIcicle(
+    x: number,
+    groundY: number,
+    scale: number,
+    widthFactor: number,
+    isGround = false,
+    lenPx = 40
+  ) {
+    const sc = Math.max(0.75, scale * 0.9);
+    const wF = Math.max(0.55, Math.min(1.5, widthFactor));
+
+    // Carve realistic ground hole + crater visual + micro thud shake
+    if (isGround) {
+      const rx = (13 + 12 * wF) * this.d * Math.max(0.72, Math.min(1.38, scale));
+      const pileHere = this.pileAt(x);
+      const depth = Math.min(Math.max(pileHere * 0.82, 4 * this.d), (8 + 0.22 * lenPx) * Math.max(0.72, Math.min(1.35, scale)));
+      this.carveSnowCrater(x, rx, depth);
+      if (this.icicleCraters.length >= 16) this.icicleCraters.shift();
+      this.icicleCraters.push({
+        x,
+        rx,
+        depth,
+        life: 0,
+        maxLife: 13 + Math.random() * 6,
+        seed: Math.random() * 100,
+        stubTilt: (Math.random() - 0.5) * 0.42,
+        stubLen: (8 + Math.random() * 9) * this.d * Math.max(0.75, Math.min(1.35, scale)),
+        stubW: (3.2 + 2.6 * wF) * this.d * Math.max(0.72, Math.min(1.25, scale)),
+      });
+      this.screenShake = Math.max(this.screenShake, Math.min(0.24, 0.11 + 0.06 * scale));
+    }
+
+    // Translucent ice crystal shards
+    const count = 16 + Math.floor(Math.random() * 6);
     for (let k = 0; k < count; k++) {
-      if (this.iceShards.length >= 260) this.iceShards.shift();
-      const spread = (Math.random() - 0.5) * 2.0;
-      const spd = (55 + Math.random() * 145) * this.d * Math.max(0.75, scale * 0.85);
+      if (this.iceShards.length >= 340) this.iceShards.shift();
+      const spread = (Math.random() - 0.5) * 2.1;
+      const spd = (65 + Math.random() * 155) * this.d * sc;
       this.iceShards.push({
-        x: x + (Math.random() - 0.5) * 6 * this.d * widthFactor,
+        x: x + (Math.random() - 0.5) * 7 * this.d * wF,
         y: groundY - (1 + Math.random() * 4) * this.d,
         vx: spread * spd,
-        vy: -(85 + Math.random() * 175) * this.d * Math.max(0.75, scale * 0.85),
-        size: (2.2 + Math.random() * 4.4) * this.d * Math.max(0.7, scale * 0.85),
+        vy: -(95 + Math.random() * 185) * this.d * sc,
+        size: (2.2 + Math.random() * 4.5) * this.d * sc,
         rot: Math.random() * Math.PI * 2,
-        vrot: (Math.random() - 0.5) * 14,
+        vrot: (Math.random() - 0.5) * 15,
         life: 0,
-        maxLife: 0.72 + Math.random() * 0.55,
+        maxLife: 0.78 + Math.random() * 0.55,
         bounced: false,
         mist: false,
+        kind: 'ice',
       });
     }
-    for (let m = 0; m < 7; m++) {
-      if (this.iceShards.length >= 260) this.iceShards.shift();
+
+    // Dramatic ground snow projection: heavy ballistic snow clods arcing outward
+    const clodCount = isGround ? 12 + Math.floor(Math.random() * 5) : 4;
+    for (let c = 0; c < clodCount; c++) {
+      if (this.iceShards.length >= 340) this.iceShards.shift();
+      const side = c % 2 === 0 ? -1 : 1;
+      const fan = side * (0.28 + Math.random() * 0.95);
+      const spd = (80 + Math.random() * 150) * this.d * sc;
       this.iceShards.push({
-        x: x + (Math.random() - 0.5) * 10 * this.d,
-        y: groundY - 2 * this.d,
-        vx: (Math.random() - 0.5) * 85 * this.d,
-        vy: -(24 + Math.random() * 55) * this.d,
-        size: (4.5 + Math.random() * 5.5) * this.d * Math.max(0.7, scale * 0.85),
+        x: x + side * (2 + Math.random() * 8) * this.d * wF,
+        y: groundY - (1 + Math.random() * 3) * this.d,
+        vx: fan * spd,
+        vy: -(110 + Math.random() * 205) * this.d * sc,
+        size: (2.6 + Math.random() * 4.2) * this.d * sc,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 10,
+        life: 0,
+        maxLife: 0.65 + Math.random() * 0.45,
+        bounced: false,
+        mist: false,
+        kind: 'clod',
+      });
+    }
+
+    // Upward powdery snow plume & low lateral splash puffs
+    const plumeCount = isGround ? 13 + Math.floor(Math.random() * 4) : 7;
+    for (let m = 0; m < plumeCount; m++) {
+      if (this.iceShards.length >= 340) this.iceShards.shift();
+      const isSideSplash = m >= plumeCount - 5;
+      const side = m % 2 === 0 ? -1 : 1;
+      this.iceShards.push({
+        x: x + (isSideSplash ? side * (6 + Math.random() * 10) * this.d * wF : (Math.random() - 0.5) * 10 * this.d),
+        y: groundY - (2 + Math.random() * 3) * this.d,
+        vx: isSideSplash ? side * (75 + Math.random() * 85) * this.d * sc : (Math.random() - 0.5) * 95 * this.d * sc,
+        vy: isSideSplash ? -(18 + Math.random() * 38) * this.d * sc : -(48 + Math.random() * 105) * this.d * sc,
+        size: (5.2 + Math.random() * 6.8) * this.d * sc,
         rot: 0,
         vrot: 0,
         life: 0,
-        maxLife: 0.55 + Math.random() * 0.4,
+        maxLife: 0.58 + Math.random() * 0.45,
         bounced: true,
         mist: true,
+        kind: isGround ? 'plume' : 'mist',
       });
     }
   }
@@ -3485,11 +3954,11 @@ export class SnowEngine {
         ) {
           this.collapseSnowman(520 * this.d, 0);
           this.burst(this.snowmanX, this.snowmanY - 24 * this.d);
-          this.shatterIcicle(x, this.snowmanY - 42 * this.d * this.snowmanSize, this.stalactiteScale, ice.width);
+          this.shatterIcicle(x, this.snowmanY - 42 * this.d * this.snowmanSize, this.stalactiteScale, ice.width, false, len);
           ice.state = 2;
           ice.timer = 0;
         } else if (ice.y + len >= groundY) {
-          this.shatterIcicle(x, groundY, this.stalactiteScale, ice.width);
+          this.shatterIcicle(x, groundY, this.stalactiteScale, ice.width, true, len);
           ice.state = 2;
           ice.timer = 0;
         }
@@ -3508,16 +3977,28 @@ export class SnowEngine {
       }
     }
 
+    for (let i = this.icicleCraters.length - 1; i >= 0; i--) {
+      const cr = this.icicleCraters[i];
+      cr.life += dt;
+      if (cr.life >= cr.maxLife) this.icicleCraters.splice(i, 1);
+    }
+
     for (let i = this.iceShards.length - 1; i >= 0; i--) {
       const sh = this.iceShards[i];
       sh.life += dt;
-      if (sh.mist) {
+      if (sh.kind === 'plume') {
+        sh.vx *= Math.max(0, 1 - 2.3 * dt);
+        sh.vy += 120 * this.d * dt;
+        sh.vy *= Math.max(0, 1 - 1.7 * dt);
+        sh.x += sh.vx * dt;
+        sh.y += sh.vy * dt;
+      } else if (sh.mist) {
         sh.vx *= Math.max(0, 1 - 2.6 * dt);
         sh.vy *= Math.max(0, 1 - 2.0 * dt);
         sh.x += sh.vx * dt;
         sh.y += sh.vy * dt;
       } else {
-        sh.vy += 820 * this.d * dt;
+        sh.vy += (sh.kind === 'clod' ? 920 : 820) * this.d * dt;
         sh.vx *= Math.max(0, 1 - 0.55 * dt);
         sh.x += sh.vx * dt;
         sh.y += sh.vy * dt;
@@ -3527,8 +4008,8 @@ export class SnowEngine {
           sh.y = gy;
           if (!sh.bounced && sh.vy > 45 * this.d) {
             sh.bounced = true;
-            sh.vy = -sh.vy * 0.36;
-            sh.vx *= 0.72;
+            sh.vy = -sh.vy * (sh.kind === 'clod' ? 0.24 : 0.36);
+            sh.vx *= sh.kind === 'clod' ? 0.56 : 0.72;
             sh.vrot *= 0.65;
           } else {
             sh.vy = 0;
@@ -3747,7 +4228,7 @@ export class SnowEngine {
     }
 
     // 4. Illuminated smoke clouds
-    const smokeBreeze = (Math.sin(this.t * 0.45) * 14 + this.tilt * 22) * this.d;
+    const smokeBreeze = (Math.sin(this.t * 0.45) * 14 + this.tilt * 22) * this.d + this.snowGust * 1.15;
     for (let i = this.fireworkSmoke.length - 1; i >= 0; i--) {
       const sm = this.fireworkSmoke[i];
       sm.life += dt;
@@ -3786,7 +4267,7 @@ export class SnowEngine {
         (sp.kind === 'willow' || sp.kind === 'star') &&
         sp.emberAcc !== undefined &&
         sp.life < sp.maxLife * 0.85 &&
-        this.fireworkSparks.length < 900
+        this.fireworkSparks.length < 1300
       ) {
         sp.emberAcc += dt * (sp.kind === 'willow' ? 18 : 7);
         while (sp.emberAcc >= 1) {
@@ -3893,9 +4374,27 @@ export class SnowEngine {
     this.beaconPhase += dt;
     this.updatePlowEffects(dt);
     this.updateFireworks(dt);
+    // Subtle cold breath wisps from active elves in chilly twilight/night air
+    if (this.elvesOn && this.elves.length > 0 && this.puffs.length < 320 && this.nightF > 0.25) {
+      for (const e of this.elves) {
+        if (Math.random() < dt * 0.72) {
+          this.puffs.push({
+            x: e.x + (e.dir >= 0 ? 1 : -1) * 8 * this.d * e.size,
+            y: this.h - 4 * this.d - this.pileAt(e.x) - (e.jumpY ?? 0) - 29 * this.d * e.size,
+            vx: ((e.dir >= 0 ? 1 : -1) * 12 + this.snowGust * 0.35) * this.d,
+            vy: -(10 + Math.random() * 10) * this.d,
+            maxLife: 0.42 + Math.random() * 0.2,
+            r: (1.2 + Math.random() * 1.0) * this.d * Math.max(0.7, e.size),
+            big: false,
+            life: 0,
+          });
+        }
+      }
+    }
     if (this.bellOn) {
+      const gustSway = Math.max(-0.22, Math.min(0.22, this.snowGust / Math.max(1, 140 * this.d)));
       const targetIdle =
-        Math.sin(this.t * 0.85) * 0.024 + Math.sin(this.t * 1.93 + 0.7) * 0.011;
+        Math.sin(this.t * 0.85) * 0.024 + Math.sin(this.t * 1.93 + 0.7) * 0.011 + gustSway;
       const bellAccel =
         -38 * Math.sin(this.bellAngle - targetIdle) - 1.95 * this.bellAngVel;
       this.bellAngVel += bellAccel * dt;
@@ -4082,39 +4581,45 @@ export class SnowEngine {
       Math.abs(this.tilt) > this.tiltThr
     ) {
       this.snowmanVx += this.tilt * 1100 * this.d * dt;
-      this.snowmanVx *= Math.max(0, 1 - 0.6 * dt);
+      this.snowmanVx *= Math.max(0, 1 - 1.15 * dt);
       this.snowmanX += this.snowmanVx * dt;
       if (this.snowmanX < lim) {
         this.snowmanX = lim;
-        this.snowmanVx = Math.abs(this.snowmanVx) * 0.3;
+        this.snowmanVx = Math.abs(this.snowmanVx) * 0.25;
       }
       if (this.snowmanX > this.w - lim) {
         this.snowmanX = this.w - lim;
-        this.snowmanVx = -Math.abs(this.snowmanVx) * 0.3;
+        this.snowmanVx = -Math.abs(this.snowmanVx) * 0.25;
       }
-      this.rollAngle += ((this.snowmanVx * dt) / (36 * this.d * this.snowmanSize)) * 57.2958;
+      // Stay upright (never spin/roll), lean into slide direction, trail snow dust
+      this.rollAngle = 0;
+      const leanTarget = Math.max(-14, Math.min(14, this.snowmanVx / (24 * this.d)));
+      this.wobbleA += (leanTarget - this.wobbleA) * Math.min(1, 10 * dt);
+      this.wobbleV = 0;
+      if (Math.abs(this.snowmanVx) > 12 * this.d && Math.random() < Math.min(0.95, Math.abs(this.snowmanVx) / (155 * this.d))) {
+        this.emitSnowmanPowder(1, Math.sign(this.snowmanVx));
+      }
     } else if (Math.abs(this.snowmanVx) > 4 * this.d) {
-      const prevX = this.snowmanX;
       this.snowmanX += this.snowmanVx * dt;
-      this.snowmanVx *= Math.max(0, 1 - 3.2 * dt);
+      this.snowmanVx *= Math.max(0, 1 - 3.4 * dt);
       if (this.snowmanX < lim) {
         this.snowmanX = lim;
-        this.snowmanVx = Math.abs(this.snowmanVx) * 0.35;
+        this.snowmanVx = Math.abs(this.snowmanVx) * 0.25;
       }
       if (this.snowmanX > this.w - lim) {
         this.snowmanX = this.w - lim;
-        this.snowmanVx = -Math.abs(this.snowmanVx) * 0.35;
+        this.snowmanVx = -Math.abs(this.snowmanVx) * 0.25;
       }
-      const dxF = this.snowmanX - prevX;
-      this.rollAngle += (dxF / (38 * this.d * this.snowmanSize)) * 57.2958 * 0.55;
-      if (Math.random() < Math.min(0.85, Math.abs(this.snowmanVx) / (190 * this.d))) {
+      this.rollAngle = 0;
+      const leanTarget = Math.max(-14, Math.min(14, this.snowmanVx / (24 * this.d)));
+      this.wobbleA += (leanTarget - this.wobbleA) * Math.min(1, 10 * dt);
+      this.wobbleV = 0;
+      if (Math.random() < Math.min(0.85, Math.abs(this.snowmanVx) / (175 * this.d))) {
         this.emitSnowmanPowder(1, Math.sign(this.snowmanVx));
       }
     } else {
       this.snowmanVx = 0;
-      const tgtA = Math.round(this.rollAngle / 360) * 360;
-      this.rollAngle += (tgtA - this.rollAngle) * Math.min(1, 4 * dt);
-      if (Math.abs(this.rollAngle - tgtA) < 0.5) this.rollAngle = 0;
+      this.rollAngle = 0;
     }
 
     // Vertical fall / double-tap hop physics
@@ -4148,7 +4653,16 @@ export class SnowEngine {
       this.snowmanY += (targetY - this.snowmanY) * Math.min(1, 6 * dt);
     }
 
-    if (!this.collapsed && !this.standingUp && this.pileAt(sx) >= 6 * this.d && this.snowmanScale < 1) {
+    if (this.snowmanRespawnTimer > 0) {
+      this.snowmanRespawnTimer = Math.max(0, this.snowmanRespawnTimer - dt);
+    }
+    if (
+      !this.collapsed &&
+      !this.standingUp &&
+      this.snowmanRespawnTimer <= 0 &&
+      this.pileAt(sx) >= 6 * this.d &&
+      this.snowmanScale < 1
+    ) {
       this.snowmanScale = Math.min(1, this.snowmanScale + dt / 3);
     }
 
@@ -4616,347 +5130,7 @@ export class SnowEngine {
       if (fp.life >= fp.maxLife) this.funPopups.splice(i, 1);
     }
 
-    // Yeti (only descends when snowman is standing!)
-    this.yetiFurShakeTimer = Math.max(0, this.yetiFurShakeTimer - dt);
-    if (this.yetiState === 0) {
-      if (
-        this.yetiOn &&
-        this.yetiInterval > 0 &&
-        this.isSnowmanStanding() &&
-        this.t - this.lastYetiEnd > this.yetiInterval
-      ) {
-        this.startYeti();
-      }
-    } else {
-      this.yetiTimer += dt;
-      const climbSpeed = Math.max(90, this.yetiSpeed) * this.d;
-      const targetGY = this.h - this.pileAt(this.yetiRopeX) - 4 * this.d;
-
-      // Natural damped pendulum swing for the rope (driven by hand-over-hand pulls or breeze)
-      const isClimbing = this.yetiState === 1 || this.yetiState === 5;
-      const climbTorque = isClimbing ? -Math.sin(this.yetiClimbPhase) * 0.55 : 0;
-      const breezeTorque = Math.sin(this.t * 1.9 + this.yetiRopeX * 0.02) * 0.08 + this.tilt * 2.2;
-      this.yetiSwingVel += (-9.5 * this.yetiSwingAngle - 2.4 * this.yetiSwingVel + climbTorque + breezeTorque) * dt;
-      this.yetiSwingAngle += this.yetiSwingVel * dt;
-
-      const emitYetiFootPowder = (amount: number, xPos: number) => {
-        for (let k = 0; k < amount; k++) {
-          if (this.puffs.length >= 340) break;
-          this.puffs.push({
-            x: xPos + (Math.random() - 0.5) * 18 * this.d * this.yetiScale,
-            y: this.h - this.pileAt(xPos) - (2 + Math.random() * 4) * this.d,
-            vx: -this.yetiDir * (14 + Math.random() * 42) * this.d + (Math.random() - 0.5) * 28 * this.d,
-            vy: -(18 + Math.random() * 42) * this.d,
-            maxLife: 0.35 + Math.random() * 0.25,
-            r: (1.2 + Math.random() * 1.8) * this.d * Math.max(0.7, this.yetiScale),
-            big: k % 3 === 0,
-            life: 0,
-          });
-        }
-      };
-
-      const emitYetiBreath = () => {
-        const mouthX = this.yetiX + this.yetiDir * 14 * this.d * this.yetiScale;
-        const mouthY = this.h - this.pileAt(this.yetiX) - 4 * this.d - 56 * this.d * this.yetiScale * (1 - this.yetiCrouch * 0.14);
-        for (let k = 0; k < 4; k++) {
-          if (this.puffs.length >= 340) break;
-          this.puffs.push({
-            x: mouthX + this.yetiDir * k * 2.5 * this.d,
-            y: mouthY + (Math.random() - 0.5) * 3 * this.d,
-            vx: this.yetiDir * (26 + Math.random() * 34) * this.d,
-            vy: -(8 + Math.random() * 18) * this.d,
-            maxLife: 0.45 + Math.random() * 0.28,
-            r: (2.2 + Math.random() * 2.4) * this.d * Math.max(0.7, this.yetiScale),
-            big: true,
-            life: 0,
-          });
-        }
-      };
-
-      if (this.yetiSlideTimer > 0) {
-        this.yetiRopeLen = targetGY;
-        this.yetiSlideTimer = Math.max(0, this.yetiSlideTimer - dt);
-        const slideFrac = this.yetiSlideTimer / 0.98;
-        const slideSpd = (260 + 180 * slideFrac) * this.d;
-        const lim = 34 * this.d * Math.max(0.6, this.yetiScale);
-        const nextX = this.yetiX + this.yetiSlideDir * slideSpd * dt;
-        if (nextX <= lim || nextX >= this.w - lim) {
-          this.yetiSlideDir = -this.yetiSlideDir;
-          this.yetiDir = this.yetiSlideDir;
-          this.yetiX = Math.max(lim, Math.min(this.w - lim, nextX));
-          this.emitSnowBurstAt(this.yetiX, this.h - this.pileAt(this.yetiX) - 10 * this.d, 8, 110 * this.d);
-        } else {
-          this.yetiX = nextX;
-        }
-        // Thick sideways snow plume behind the sliding Yeti!
-        if (this.puffs.length < 340) {
-          this.puffs.push({
-            x: this.yetiX - this.yetiSlideDir * 14 * this.d * this.yetiScale,
-            y: this.h - this.pileAt(this.yetiX) - (4 + Math.random() * 8) * this.d,
-            vx: -this.yetiSlideDir * (55 + Math.random() * 90) * this.d,
-            vy: -(48 + Math.random() * 72) * this.d,
-            maxLife: 0.45 + Math.random() * 0.28,
-            r: (2.0 + Math.random() * 2.4) * this.d * Math.max(0.7, this.yetiScale),
-            big: Math.random() < 0.45,
-            life: 0,
-          });
-        }
-        if (this.yetiSlideTimer <= 0) {
-          this.yetiCrouch = 0;
-          this.yetiState = 4; // Scramble back up and run to the rope!
-          this.yetiTimer = 0;
-        }
-      } else if (this.yetiState === 6) {
-        // Phase 6: Unroll braided rope from the top down to the snow
-        if (!this.isSnowmanStanding()) {
-          this.yetiState = 7;
-          this.yetiTimer = 0;
-        } else {
-          this.yetiRopeVel = Math.min(1350 * this.d, this.yetiRopeVel + 1600 * this.d * dt);
-          this.yetiRopeLen += this.yetiRopeVel * dt;
-          if (this.yetiRopeLen >= targetGY) {
-            this.yetiRopeLen = targetGY;
-            this.yetiSwingVel += (Math.random() < 0.5 ? -1 : 1) * 0.45;
-            // Small snow puff where the rope knot lands
-            emitYetiFootPowder(4, this.yetiRopeX);
-            this.yetiState = 1;
-            this.yetiTimer = 0;
-            this.yetiRopeY = 0;
-          }
-        }
-      } else if (this.yetiState === 1) {
-        // Phase 1: Hand-over-hand descent down the hanging rope
-        this.yetiRopeLen = targetGY;
-        if (!this.isSnowmanStanding()) {
-          this.yetiState = 5;
-          this.yetiTimer = 0;
-        } else {
-          const cadence = 6.2 + climbSpeed / Math.max(1, 52 * this.d);
-          this.yetiClimbPhase += cadence * dt;
-          const handPullFactor = 0.58 + 0.68 * Math.abs(Math.sin(this.yetiClimbPhase));
-          this.yetiRopeY += climbSpeed * handPullFactor * dt;
-          this.yetiBreathTimer -= dt;
-          if (this.yetiBreathTimer <= 0) {
-            this.yetiBreathTimer = 0.42 + Math.random() * 0.22;
-            const swayX = this.yetiRopeX + Math.sin(this.yetiSwingAngle) * this.yetiRopeY * 0.35;
-            this.puffs.push({
-              x: swayX + 6 * this.d * this.yetiScale,
-              y: Math.max(8 * this.d, this.yetiRopeY - 56 * this.d * this.yetiScale),
-              vx: (12 + Math.random() * 20) * this.d,
-              vy: -(10 + Math.random() * 14) * this.d,
-              maxLife: 0.45 + Math.random() * 0.25,
-              r: (2.0 + Math.random() * 2.0) * this.d * Math.max(0.7, this.yetiScale),
-              big: true,
-              life: 0,
-            });
-          }
-          if (this.yetiRopeY >= targetGY) {
-            this.yetiRopeY = targetGY;
-            this.yetiX = this.yetiRopeX + Math.sin(this.yetiSwingAngle) * targetGY * 0.35;
-            this.yetiState = 8; // Heavy snow landing crouch
-            this.yetiTimer = 0;
-            this.yetiCrouch = 1;
-            // Big upward/outward fur billow on heavy landing impact!
-            this.yetiFurVelY -= 48;
-            this.yetiFurFlareVel += 8.5;
-            emitYetiFootPowder(13, this.yetiX);
-            emitYetiBreath();
-          }
-        }
-      } else if (this.yetiState === 8) {
-        // Phase 8: Heavy landing crouch & dust settle before charging
-        this.yetiRopeLen = targetGY;
-        const p = Math.min(1, this.yetiTimer / 0.34);
-        this.yetiCrouch = Math.max(0, 1 - p * p);
-        this.yetiDir = this.snowmanX >= this.yetiX ? 1 : -1;
-        if (this.yetiTimer >= 0.34) {
-          this.yetiCrouch = 0;
-          this.yetiState = 2;
-          this.yetiTimer = 0;
-        }
-      } else if (this.yetiState === 2) {
-        // Phase 2: Heavy charging run toward the snowman
-        this.yetiRopeLen = targetGY;
-        const dir = this.snowmanX >= this.yetiX ? 1 : -1;
-        this.yetiDir = dir;
-        const step = dir * climbSpeed * dt;
-        this.yetiX += step;
-        this.yetiStepDist += Math.abs(step);
-        if (this.yetiStepDist >= 26 * this.d * Math.max(0.7, this.yetiScale)) {
-          this.yetiStepDist = 0;
-          emitYetiFootPowder(3, this.yetiX);
-        }
-        this.yetiBreathTimer -= dt;
-        if (this.yetiBreathTimer <= 0) {
-          this.yetiBreathTimer = 0.28 + Math.random() * 0.16;
-          emitYetiBreath();
-        }
-        if (Math.abs(this.snowmanX - this.yetiX) < 38 * this.d) {
-          this.yetiX = this.snowmanX - dir * 30 * this.d;
-          this.yetiState = 3;
-          this.yetiTimer = 0;
-        }
-      } else if (this.yetiState === 3) {
-        // Phase 3: Wind-up crouch + smash + roar
-        this.yetiRopeLen = targetGY;
-        if (this.yetiTimer < 0.24) {
-          this.yetiCrouch = (this.yetiTimer / 0.24) * 0.65;
-        } else if (this.yetiTimer < 0.48) {
-          this.yetiCrouch = 0.65 * (1 - (this.yetiTimer - 0.24) / 0.24);
-        } else {
-          this.yetiCrouch = 0;
-        }
-        if (!this.yetiHit && this.yetiTimer >= 0.42) {
-          this.yetiHit = true;
-          // Whip fur violently forward & puff outward on smash impact!
-          this.yetiFurVelX += 78;
-          this.yetiFurVelY -= 26;
-          this.yetiFurFlareVel += 10.5;
-          emitYetiFootPowder(7, this.yetiX);
-          emitYetiBreath();
-          if (this.isSnowmanStanding()) {
-            this.collapseSnowman(480 * this.d, this.yetiDir);
-          }
-          for (let k = 0; k < 14; k++) {
-            this.puffs.push({
-              x: this.snowmanX + (Math.random() - 0.5) * 18 * this.d,
-              y: this.snowmanY - (18 + Math.random() * 24) * this.d,
-              vx: this.yetiDir * (75 + Math.random() * 145) * this.d,
-              vy: -(60 + Math.random() * 140) * this.d,
-              maxLife: 0.55 + Math.random() * 0.45,
-              r: (1.8 + Math.random() * 2.5) * this.d,
-              big: k % 4 === 0,
-              life: 0,
-            });
-          }
-          this.burst(this.snowmanX, this.snowmanY - 25 * this.d);
-        }
-        if (this.yetiTimer >= 1.15) {
-          this.yetiCrouch = 0;
-          this.yetiState = 4;
-          this.yetiTimer = 0;
-        }
-      } else if (this.yetiState === 4) {
-        // Phase 4: Running back to the hanging rope
-        this.yetiRopeLen = targetGY;
-        const ropeGrabX = this.yetiRopeX + Math.sin(this.yetiSwingAngle) * targetGY * 0.35;
-        const dir = ropeGrabX >= this.yetiX ? 1 : -1;
-        this.yetiDir = dir;
-        const step = dir * climbSpeed * dt;
-        this.yetiX += step;
-        this.yetiStepDist += Math.abs(step);
-        if (this.yetiStepDist >= 26 * this.d * Math.max(0.7, this.yetiScale)) {
-          this.yetiStepDist = 0;
-          emitYetiFootPowder(4, this.yetiX);
-        }
-        this.yetiBreathTimer -= dt;
-        if (this.yetiBreathTimer <= 0) {
-          this.yetiBreathTimer = 0.34 + Math.random() * 0.18;
-          emitYetiBreath();
-        }
-        if (Math.abs(ropeGrabX - this.yetiX) < 24 * this.d) {
-          this.yetiX = this.yetiRopeX;
-          this.yetiRopeY = targetGY;
-          this.yetiSwingVel += dir * 0.55; // Grabbing the rope imparts a realistic sway!
-          emitYetiFootPowder(4, this.yetiRopeX);
-          this.yetiState = 5;
-          this.yetiTimer = 0;
-        }
-      } else if (this.yetiState === 5) {
-        // Phase 5: Hand-over-hand ascent up the rope
-        const cadence = 6.6 + climbSpeed / Math.max(1, 50 * this.d);
-        this.yetiClimbPhase -= cadence * dt;
-        const handPullFactor = 0.6 + 0.65 * Math.abs(Math.sin(this.yetiClimbPhase));
-        this.yetiRopeY -= climbSpeed * handPullFactor * dt;
-        this.yetiRopeLen = Math.max(this.yetiRopeY + 40 * this.d, Math.min(targetGY, this.yetiRopeLen));
-        if (this.yetiRopeY <= 18 * this.d) {
-          this.yetiRopeY = 0;
-          this.yetiState = 7; // Reel the rope back up cleanly!
-          this.yetiTimer = 0;
-          this.yetiRopeVel = 450 * this.d;
-        }
-      } else if (this.yetiState === 7) {
-        // Phase 7: Reel/coil the remaining rope rapidly back up off-screen
-        this.yetiRopeVel = Math.min(1450 * this.d, this.yetiRopeVel + 1500 * this.d * dt);
-        this.yetiRopeLen -= this.yetiRopeVel * dt;
-        if (this.yetiRopeLen <= 0) {
-          this.yetiRopeLen = 0;
-          this.yetiState = 0;
-          this.lastYetiEnd = this.t;
-        }
-      }
-
-      // Spring-damper secondary motion for Yeti's long fur based on current action
-      const breezeX = (Math.sin(this.t * 0.45) * 1.9 + this.tilt * 4.5 + Math.sin(this.t * 2.2) * 1.4) * (isClimbing ? 1 : this.yetiDir);
-      let targetDragX = breezeX;
-      let targetDragY = 0;
-      let targetFlare = 0.05;
-      let targetShake = 0;
-
-      if (this.yetiState === 1) {
-        // Descending rope: fur streams upward + sways opposite to pendulum swing
-        targetDragX = -this.yetiSwingVel * 12 + breezeX;
-        targetDragY = -8.5 - 3.5 * Math.abs(Math.sin(this.yetiClimbPhase));
-        targetFlare = 0.25 + 0.14 * Math.abs(Math.sin(this.yetiClimbPhase));
-      } else if (this.yetiState === 5) {
-        // Climbing up rope: fur drags downward heavily
-        targetDragX = -this.yetiSwingVel * 12 + breezeX;
-        targetDragY = 6.2 + 2.6 * Math.abs(Math.sin(this.yetiClimbPhase));
-        targetFlare = 0.14;
-      } else if (this.yetiState === 8) {
-        // Landing crouch: fur flares wide and floats down
-        targetDragX = breezeX;
-        targetDragY = -4.2 * this.yetiCrouch;
-        targetFlare = 0.72 * this.yetiCrouch;
-      } else if (this.yetiState === 2 || this.yetiState === 4) {
-        // Charging sprint: fur streams strongly behind facing direction and bounces per stride
-        const speedNorm = Math.min(1.6, climbSpeed / Math.max(1, 220 * this.d));
-        targetDragX = -9.2 * speedNorm + breezeX * 0.45;
-        targetDragY = -1.6 + Math.cos(this.t * 15.5) * 3.2;
-        targetFlare = 0.22;
-        targetShake = 0.12;
-      } else if (this.yetiState === 3) {
-        // Wind-up -> smash lunge -> roar tremor
-        if (this.yetiTimer < 0.24) {
-          targetDragX = 4.5;
-          targetDragY = -2.2;
-          targetFlare = 0.35;
-        } else if (this.yetiTimer < 0.56) {
-          targetDragX = -7.5;
-          targetDragY = -3.8;
-          targetFlare = 0.9;
-          targetShake = 0.95;
-        } else {
-          targetDragX = 1.8 + breezeX * 0.4;
-          targetDragY = -1.2;
-          targetFlare = 0.55;
-          targetShake = 0.65;
-        }
-      }
-
-      if (this.yetiSlideTimer > 0) {
-        targetDragX = -13;
-        targetDragY = -4.2;
-        targetFlare = 0.95;
-        targetShake = 0.45;
-      } else if (this.yetiFurShakeTimer > 0) {
-        const shakeEnv = Math.min(1, this.yetiFurShakeTimer / 0.45);
-        targetDragX += Math.sin(this.t * 44) * 9.5 * shakeEnv;
-        targetFlare = Math.max(targetFlare, 0.92 * shakeEnv);
-        targetShake = Math.max(targetShake, 0.95 * shakeEnv);
-      }
-
-      const kSpring = 42;
-      const damp = 6.8;
-      this.yetiFurVelX += (kSpring * (targetDragX - this.yetiFurDragX) - damp * this.yetiFurVelX) * dt;
-      this.yetiFurVelY += (kSpring * (targetDragY - this.yetiFurDragY) - damp * this.yetiFurVelY) * dt;
-      this.yetiFurDragX += this.yetiFurVelX * dt;
-      this.yetiFurDragY += this.yetiFurVelY * dt;
-
-      this.yetiFurFlareVel += (38 * (targetFlare - this.yetiFurFlare) - 6.2 * this.yetiFurFlareVel) * dt;
-      this.yetiFurFlare = Math.max(0, Math.min(1.25, this.yetiFurFlare + this.yetiFurFlareVel * dt));
-      this.yetiRoarShake += (targetShake - this.yetiRoarShake) * Math.min(1, dt * 10);
-    }
+    this.screenShake = Math.max(0, this.screenShake - dt * 2.8);
 
     // Snowplow (with optional 4-edge perimeter loop)
     if (
@@ -5055,6 +5229,7 @@ export class SnowEngine {
             this.collapseP = 0;
             this.collapseWait = 0;
             this.snowmanScale = 0;
+            this.snowmanRespawnTimer = this.snowmanRespawnDelay;
             for (let k = 0; k < 16; k++) {
               this.puffs.push({
                 x: this.snowmanX + (Math.random() - 0.5) * 30 * this.d,
@@ -5132,6 +5307,17 @@ export class SnowEngine {
   public render(c: CanvasRenderingContext2D) {
     if (this.w === 0 || this.h === 0) return;
 
+    const shaking = this.screenShake > 0.01;
+    if (shaking) {
+      const mag = this.screenShake * this.screenShake * 6.5 * this.d;
+      const ox = (Math.sin(this.t * 78) + Math.cos(this.t * 113)) * 0.5 * mag;
+      const oy = (Math.cos(this.t * 91) + Math.sin(this.t * 67)) * 0.5 * mag;
+      c.save();
+      c.translate(this.w * 0.5 + ox, this.h * 0.5 + oy);
+      c.scale(1.018, 1.018);
+      c.translate(-this.w * 0.5, -this.h * 0.5);
+    }
+
     this.drawBackground(c);
     this.drawStalactites(c);
     this.drawShoots(c);
@@ -5147,7 +5333,20 @@ export class SnowEngine {
       this.drawLedges(c);
     }
 
-    // Ground snow pile
+    // Ground snow pile with cached depth gradient, aurora crest tint & glistening ice sparkles
+    const baseSnow = multiplyRgb(C_SNOW, this.lightMul);
+    const auroraPulse = 0.78 + 0.22 * Math.sin(this.t * 0.65);
+    const auroraActive = this.auroraOn && this.bgImg === null && this.nightF > 0.14;
+    const auroraGlow = auroraActive ? Math.min(1, (this.nightF - 0.14) / 0.55) * auroraPulse * (this.sceneIdx === 6 ? 1 : 0.78) : 0;
+    const crestOpt = AURORA_COLOR_OPTIONS[this.auroraColor] ?? AURORA_COLOR_OPTIONS[0];
+    const rawCrest = lerpColor(baseSnow, { r: 255, g: 255, b: 255 }, 0.35);
+    const crestSnow = auroraGlow > 0 ? lerpColor(rawCrest, { r: crestOpt.crest[0], g: crestOpt.crest[1], b: crestOpt.crest[2] }, 0.3 * auroraGlow) : rawCrest;
+    const deepSnow = lerpColor(baseSnow, { r: 162, g: 192, b: 226 }, 0.38);
+    let minPileY = this.h - 14 * this.d;
+    for (let i = 0; i < this.pile.length; i++) {
+      const py = this.h - 4 * this.d - this.pile[i];
+      if (py < minPileY) minPileY = py;
+    }
     c.beginPath();
     c.moveTo(0, this.h);
     for (let i = 0; i < this.pile.length; i++) {
@@ -5155,10 +5354,56 @@ export class SnowEngine {
     }
     c.lineTo(this.w + this.colW, this.h);
     c.closePath();
-    c.fillStyle = rgbCss(multiplyRgb(C_SNOW, this.lightMul));
+    const minYBucket = Math.round(minPileY / 3) * 3;
+    const sgKey = `${minYBucket},${this.h},${crestSnow.r},${crestSnow.g},${crestSnow.b},${baseSnow.r},${baseSnow.g},${baseSnow.b}`;
+    if (!this.snowGradCached || this.snowGradKey !== sgKey) {
+      const snowGrad = c.createLinearGradient(0, minYBucket, 0, this.h);
+      snowGrad.addColorStop(0, rgbCss(crestSnow));
+      snowGrad.addColorStop(0.42, rgbCss(baseSnow));
+      snowGrad.addColorStop(1, rgbCss(deepSnow));
+      this.snowGradCached = snowGrad;
+      this.snowGradKey = sgKey;
+    }
+    c.fillStyle = this.snowGradCached;
     c.fill();
 
+    // Soft sunlit/moonlit rim crest along the top snow contour
+    c.save();
+    c.beginPath();
+    for (let i = 0; i < this.pile.length; i++) {
+      const px = i * this.colW;
+      const py = this.h - 4 * this.d - this.pile[i];
+      if (i === 0) c.moveTo(px, py);
+      else c.lineTo(px, py);
+    }
+    c.strokeStyle = this.nightF > 0.5 ? 'rgba(205, 228, 255, 0.55)' : 'rgba(255, 255, 255, 0.78)';
+    c.lineWidth = Math.max(1.2, 2.0 * this.d);
+    c.stroke();
+
+    // Subtle animated snow crystal glints across the ground drift
+    const glintBoost = this.nightF > 0.45 ? 0.68 : 0.92;
+    for (let g = 0; g < 16; g++) {
+      const gx = ((g * 0.6180339 + 0.07) % 1) * this.w;
+      const pDepth = this.pileAt(gx);
+      if (pDepth < 2 * this.d) continue;
+      const gy = this.h - 3 * this.d - pDepth * (0.28 + ((g * 37) % 10) * 0.058);
+      const tw = Math.pow(Math.max(0, Math.sin(this.t * (1.8 + (g % 5) * 0.35) + g * 2.4)), 6);
+      if (tw < 0.08) continue;
+      const ga = tw * glintBoost;
+      const arm = (1.6 + tw * 2.2) * this.d;
+      c.strokeStyle = `rgba(255, 255, 255, ${ga.toFixed(3)})`;
+      c.lineWidth = Math.max(0.7, 0.95 * this.d);
+      c.beginPath();
+      c.moveTo(gx - arm, gy);
+      c.lineTo(gx + arm, gy);
+      c.moveTo(gx, gy - arm);
+      c.lineTo(gx, gy + arm);
+      c.stroke();
+    }
+    c.restore();
+
     this.drawSnowmanLanternGroundGlow(c);
+    this.drawIcicleCraters(c);
 
     if (this.snowmanFront) {
       this.drawSnowman(c);
@@ -5174,11 +5419,194 @@ export class SnowEngine {
     this.drawSanta(c);
     this.drawPlow(c);
     this.drawPlowClods(c);
-    this.drawYeti(c);
     this.drawElves(c);
     this.drawFunPopups(c);
     this.drawSnowSplats(c);
     this.drawBell(c);
+
+    if (shaking) {
+      c.restore();
+    }
+  }
+
+  private ensureAuroraSprites() {
+    if (
+      this.auroraSpriteColor === this.auroraColor &&
+      this.auroraRaySprites &&
+      this.auroraRimSprite &&
+      this.auroraWashSprite
+    ) {
+      return;
+    }
+    this.auroraSpriteColor = this.auroraColor;
+
+    type Stop = readonly [number, number, number, number, number];
+    const palettes: { ray0: Stop[]; ray1: Stop[]; ray2: Stop[]; rim: [number, number, number]; wash: [[number, number, number], [number, number, number], [number, number, number]] }[] = [
+      // 0: Émeraude polaire
+      {
+        ray0: [[0, 48, 226, 178, 0], [0.09, 52, 232, 184, 0.88], [0.28, 42, 178, 214, 0.68], [0.54, 118, 92, 238, 0.44], [0.78, 212, 74, 198, 0.24], [1, 195, 58, 165, 0]],
+        ray1: [[0, 96, 255, 186, 0], [0.07, 112, 255, 190, 1], [0.16, 48, 246, 172, 0.9], [0.36, 36, 206, 188, 0.64], [0.6, 88, 128, 236, 0.36], [0.82, 182, 78, 226, 0.16], [1, 196, 68, 185, 0]],
+        ray2: [[0, 140, 255, 198, 0], [0.08, 126, 255, 204, 0.98], [0.2, 46, 238, 198, 0.84], [0.44, 48, 178, 228, 0.54], [0.72, 152, 92, 242, 0.26], [1, 214, 82, 192, 0]],
+        rim: [182, 255, 222],
+        wash: [[34, 218, 168], [36, 152, 192], [84, 68, 164]],
+      },
+      // 1: Cyan boréal
+      {
+        ray0: [[0, 56, 228, 255, 0], [0.09, 68, 238, 255, 0.9], [0.3, 36, 146, 248, 0.68], [0.58, 72, 92, 238, 0.44], [0.82, 124, 66, 224, 0.22], [1, 124, 58, 205, 0]],
+        ray1: [[0, 118, 252, 255, 0], [0.07, 112, 248, 255, 1], [0.18, 42, 216, 252, 0.9], [0.4, 38, 132, 245, 0.62], [0.68, 96, 78, 236, 0.34], [1, 124, 58, 210, 0]],
+        ray2: [[0, 164, 255, 255, 0], [0.08, 108, 244, 255, 0.96], [0.22, 34, 196, 248, 0.8], [0.5, 56, 118, 242, 0.48], [0.8, 132, 72, 232, 0.2], [1, 132, 62, 215, 0]],
+        rim: [176, 250, 255],
+        wash: [[44, 212, 246], [34, 112, 220], [82, 54, 185]],
+      },
+      // 2: Violet cosmique
+      {
+        ray0: [[0, 168, 98, 255, 0], [0.09, 186, 112, 255, 0.9], [0.3, 126, 58, 238, 0.68], [0.58, 212, 58, 178, 0.44], [0.82, 244, 72, 132, 0.22], [1, 212, 48, 112, 0]],
+        ray1: [[0, 212, 152, 255, 0], [0.07, 206, 136, 255, 1], [0.18, 152, 82, 248, 0.9], [0.42, 118, 52, 235, 0.62], [0.68, 224, 62, 164, 0.34], [1, 240, 62, 118, 0]],
+        ray2: [[0, 232, 178, 255, 0], [0.08, 196, 126, 255, 0.96], [0.22, 148, 72, 244, 0.8], [0.5, 228, 68, 172, 0.48], [0.8, 244, 78, 122, 0.2], [1, 210, 52, 108, 0]],
+        rim: [232, 192, 255],
+        wash: [[154, 86, 242], [136, 52, 206], [214, 58, 136]],
+      },
+      // 3: Rose aurore
+      {
+        ray0: [[0, 255, 118, 186, 0], [0.09, 255, 136, 198, 0.9], [0.3, 236, 72, 156, 0.68], [0.58, 168, 68, 238, 0.44], [0.82, 128, 62, 228, 0.22], [1, 112, 52, 204, 0]],
+        ray1: [[0, 255, 176, 216, 0], [0.07, 255, 154, 204, 1], [0.18, 248, 92, 172, 0.9], [0.42, 212, 68, 188, 0.62], [0.68, 148, 76, 242, 0.34], [1, 124, 62, 220, 0]],
+        ray2: [[0, 255, 192, 226, 0], [0.08, 255, 136, 194, 0.96], [0.22, 238, 82, 168, 0.8], [0.52, 176, 78, 238, 0.48], [0.8, 132, 68, 228, 0.2], [1, 118, 56, 206, 0]],
+        rim: [255, 204, 232],
+        wash: [[244, 108, 178], [206, 66, 156], [128, 66, 208]],
+      },
+      // 4: Rouge solaire
+      {
+        ray0: [[0, 255, 116, 98, 0], [0.09, 255, 108, 96, 0.9], [0.3, 224, 48, 58, 0.7], [0.58, 168, 42, 148, 0.46], [0.82, 128, 38, 192, 0.22], [1, 108, 32, 164, 0]],
+        ray1: [[0, 255, 162, 132, 0], [0.07, 255, 134, 112, 1], [0.18, 244, 72, 74, 0.92], [0.42, 198, 38, 88, 0.64], [0.68, 152, 46, 178, 0.34], [1, 124, 36, 168, 0]],
+        ray2: [[0, 255, 178, 144, 0], [0.08, 255, 124, 104, 0.96], [0.22, 232, 58, 66, 0.82], [0.52, 184, 46, 142, 0.48], [0.8, 138, 42, 188, 0.2], [1, 112, 34, 164, 0]],
+        rim: [255, 188, 164],
+        wash: [[232, 74, 72], [186, 42, 82], [116, 38, 156]],
+      },
+      // 5: Or impérial
+      {
+        ray0: [[0, 255, 220, 112, 0], [0.09, 255, 214, 102, 0.9], [0.3, 244, 154, 38, 0.68], [0.58, 234, 82, 62, 0.42], [0.82, 186, 56, 108, 0.2], [1, 154, 42, 92, 0]],
+        ray1: [[0, 255, 240, 162, 0], [0.07, 255, 226, 124, 1], [0.18, 252, 184, 58, 0.9], [0.42, 242, 124, 36, 0.62], [0.68, 222, 68, 72, 0.32], [1, 182, 48, 86, 0]],
+        ray2: [[0, 255, 246, 184, 0], [0.08, 255, 218, 112, 0.96], [0.22, 248, 168, 48, 0.8], [0.52, 232, 96, 54, 0.46], [0.8, 194, 58, 92, 0.2], [1, 158, 42, 78, 0]],
+        rim: [255, 244, 188],
+        wash: [[246, 182, 58], [218, 114, 38], [156, 52, 72]],
+      },
+      // 6: Émeraude & rose
+      {
+        ray0: [[0, 68, 236, 146, 0], [0.09, 76, 244, 154, 0.9], [0.28, 36, 198, 178, 0.7], [0.54, 244, 108, 182, 0.48], [0.8, 248, 118, 196, 0.24], [1, 226, 86, 172, 0]],
+        ray1: [[0, 132, 255, 168, 0], [0.07, 118, 255, 164, 1], [0.18, 46, 232, 156, 0.9], [0.38, 34, 196, 188, 0.66], [0.62, 244, 104, 178, 0.4], [0.84, 248, 128, 202, 0.2], [1, 228, 92, 178, 0]],
+        ray2: [[0, 152, 255, 186, 0], [0.08, 106, 248, 172, 0.96], [0.24, 42, 212, 182, 0.8], [0.52, 238, 98, 178, 0.52], [0.8, 246, 118, 194, 0.22], [1, 224, 86, 172, 0]],
+        rim: [176, 255, 206],
+        wash: [[48, 218, 158], [52, 154, 178], [218, 86, 162]],
+      },
+      // 7: Bleu arctique
+      {
+        ray0: [[0, 126, 212, 255, 0], [0.09, 138, 218, 255, 0.9], [0.3, 76, 154, 252, 0.68], [0.58, 128, 122, 250, 0.44], [0.82, 172, 132, 252, 0.22], [1, 162, 116, 238, 0]],
+        ray1: [[0, 186, 232, 255, 0], [0.07, 168, 224, 255, 1], [0.18, 92, 178, 255, 0.9], [0.42, 62, 126, 246, 0.62], [0.68, 146, 128, 250, 0.34], [1, 168, 122, 244, 0]],
+        ray2: [[0, 204, 238, 255, 0], [0.08, 154, 218, 255, 0.96], [0.22, 82, 162, 250, 0.8], [0.52, 132, 126, 248, 0.48], [0.8, 172, 134, 250, 0.2], [1, 158, 118, 238, 0]],
+        rim: [214, 240, 255],
+        wash: [[104, 184, 248], [62, 114, 224], [134, 108, 226]],
+      },
+      // 8: Arc-en-ciel polaire
+      {
+        ray0: [[0, 94, 234, 212, 0], [0.09, 98, 242, 216, 0.9], [0.3, 66, 178, 248, 0.7], [0.56, 166, 122, 252, 0.48], [0.82, 252, 118, 162, 0.24], [1, 248, 102, 142, 0]],
+        ray1: [[0, 126, 252, 222, 0], [0.08, 94, 242, 206, 1], [0.24, 112, 188, 252, 0.86], [0.46, 176, 132, 252, 0.62], [0.7, 252, 118, 168, 0.36], [1, 255, 164, 112, 0]],
+        ray2: [[0, 255, 198, 138, 0], [0.08, 255, 178, 126, 0.94], [0.26, 252, 112, 164, 0.8], [0.52, 172, 118, 252, 0.5], [0.78, 72, 216, 238, 0.24], [1, 78, 232, 214, 0]],
+        rim: [198, 255, 240],
+        wash: [[88, 218, 212], [132, 118, 236], [224, 98, 152]],
+      },
+      // 9: Menthe glacée
+      {
+        ray0: [[0, 148, 248, 210, 0], [0.09, 168, 250, 216, 0.9], [0.3, 62, 224, 182, 0.68], [0.58, 92, 228, 246, 0.44], [0.82, 166, 236, 252, 0.22], [1, 156, 224, 246, 0]],
+        ray1: [[0, 196, 255, 228, 0], [0.07, 178, 252, 220, 1], [0.18, 72, 238, 182, 0.9], [0.42, 68, 216, 222, 0.62], [0.68, 134, 236, 252, 0.34], [1, 164, 242, 255, 0]],
+        ray2: [[0, 212, 255, 236, 0], [0.08, 166, 248, 218, 0.96], [0.22, 58, 226, 196, 0.8], [0.52, 108, 234, 248, 0.48], [0.8, 176, 242, 252, 0.2], [1, 158, 232, 248, 0]],
+        rim: [216, 255, 238],
+        wash: [[124, 240, 198], [64, 206, 216], [122, 198, 232]],
+      },
+    ];
+    const pal = palettes[this.auroraColor] ?? palettes[0];
+
+    const makeRay = (stops: readonly Stop[]): HTMLCanvasElement => {
+      const w = 24;
+      const h = 160;
+      const cv = document.createElement('canvas');
+      cv.width = w;
+      cv.height = h;
+      const ctx = cv.getContext('2d');
+      if (!ctx) return cv;
+      const img = ctx.createImageData(w, h);
+      const data = img.data;
+      for (let py = 0; py < h; py++) {
+        // v = 0 at bottom (100 km ionization base), v = 1 at top (300+ km fade)
+        const v = 1 - py / (h - 1);
+        let r = 0, g = 0, b = 0, a = 0;
+        for (let s = 0; s < stops.length - 1; s++) {
+          const s0 = stops[s];
+          const s1 = stops[s + 1];
+          if (v >= s0[0] && v <= s1[0]) {
+            const f = (v - s0[0]) / Math.max(1e-4, s1[0] - s0[0]);
+            const smooth = f * f * (3 - 2 * f);
+            r = s0[1] + (s1[1] - s0[1]) * smooth;
+            g = s0[2] + (s1[2] - s0[2]) * smooth;
+            b = s0[3] + (s1[3] - s0[3]) * smooth;
+            a = s0[4] + (s1[4] - s0[4]) * smooth;
+            break;
+          }
+        }
+        for (let px = 0; px < w; px++) {
+          const nx = (px / (w - 1)) * 2 - 1;
+          const hFalloff = Math.exp(-(nx * nx) * 4.2);
+          const idx = (py * w + px) * 4;
+          data[idx] = Math.round(r);
+          data[idx + 1] = Math.round(g);
+          data[idx + 2] = Math.round(b);
+          data[idx + 3] = Math.round(Math.max(0, Math.min(255, a * hFalloff * 255)));
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      return cv;
+    };
+
+    this.auroraRaySprites = [makeRay(pal.ray0), makeRay(pal.ray1), makeRay(pal.ray2)];
+
+    // Luminous lower ionization border sprite matching the active palette
+    const rim = document.createElement('canvas');
+    rim.width = 32;
+    rim.height = 18;
+    const rCtx = rim.getContext('2d');
+    if (rCtx) {
+      const [rr, rgC, rb] = pal.rim;
+      const [mR, mG, mB] = pal.wash[0];
+      const rg = rCtx.createRadialGradient(16, 9, 1, 16, 9, 16);
+      rg.addColorStop(0, `rgba(${rr}, ${rgC}, ${rb}, 0.92)`);
+      rg.addColorStop(0.35, `rgba(${mR}, ${mG}, ${mB}, 0.58)`);
+      rg.addColorStop(0.75, `rgba(${pal.wash[1][0]}, ${pal.wash[1][1]}, ${pal.wash[1][2]}, 0.16)`);
+      rg.addColorStop(1, `rgba(${pal.wash[1][0]}, ${pal.wash[1][1]}, ${pal.wash[1][2]}, 0)`);
+      rCtx.save();
+      rCtx.translate(16, 9);
+      rCtx.scale(1, 0.52);
+      rCtx.translate(-16, -9);
+      rCtx.fillStyle = rg;
+      rCtx.fillRect(0, 0, 32, 32);
+      rCtx.restore();
+    }
+    this.auroraRimSprite = rim;
+
+    // Ambient diffuse polar sky glow dome matching the active palette
+    const wash = document.createElement('canvas');
+    wash.width = 256;
+    wash.height = 128;
+    const wCtx = wash.getContext('2d');
+    if (wCtx) {
+      const [w0, w1, w2] = pal.wash;
+      const wg = wCtx.createRadialGradient(128, 86, 8, 128, 86, 128);
+      wg.addColorStop(0, `rgba(${w0[0]}, ${w0[1]}, ${w0[2]}, 0.30)`);
+      wg.addColorStop(0.42, `rgba(${w1[0]}, ${w1[1]}, ${w1[2]}, 0.18)`);
+      wg.addColorStop(0.76, `rgba(${w2[0]}, ${w2[1]}, ${w2[2]}, 0.08)`);
+      wg.addColorStop(1, `rgba(${w2[0]}, ${w2[1]}, ${w2[2]}, 0)`);
+      wCtx.fillStyle = wg;
+      wCtx.fillRect(0, 0, 256, 128);
+    }
+    this.auroraWashSprite = wash;
   }
 
   private drawBackground(c: CanvasRenderingContext2D) {
@@ -5204,10 +5632,15 @@ export class SnowEngine {
       return;
     }
 
-    const skyGrad = c.createLinearGradient(0, 0, 0, this.gradEnd);
-    skyGrad.addColorStop(0, rgbCss(this.skyTopC));
-    skyGrad.addColorStop(1, rgbCss(this.skyBotC));
-    c.fillStyle = skyGrad;
+    const skyKey = `${this.gradEnd},${this.skyTopC.r},${this.skyTopC.g},${this.skyTopC.b},${this.skyBotC.r},${this.skyBotC.g},${this.skyBotC.b}`;
+    if (!this.skyGradCached || this.skyGradKey !== skyKey) {
+      const sg = c.createLinearGradient(0, 0, 0, this.gradEnd);
+      sg.addColorStop(0, rgbCss(this.skyTopC));
+      sg.addColorStop(1, rgbCss(this.skyBotC));
+      this.skyGradCached = sg;
+      this.skyGradKey = skyKey;
+    }
+    c.fillStyle = this.skyGradCached;
     c.fillRect(0, 0, this.w, this.h);
 
     const active = this.cycleOn && this.sceneIdx >= 0;
@@ -5229,49 +5662,162 @@ export class SnowEngine {
       const mx = this.w * 0.76;
       const my = this.h * 0.14;
       const mr = 26 * this.d;
-      const mg = c.createRadialGradient(mx, my, 0, mx, my, mr * 3.2);
-      mg.addColorStop(0, 'rgba(255, 244, 214, 0.35)');
-      mg.addColorStop(1, 'rgba(255, 244, 214, 0)');
-      c.fillStyle = mg;
+      const mKey = `${this.w},${this.h},${Math.round(mr)}`;
+      if (!this.moonStandaloneGrad || this.moonStandaloneKey !== mKey) {
+        const mg = c.createRadialGradient(mx, my, mr * 0.5, mx, my, mr * 3.8);
+        mg.addColorStop(0, 'rgba(255, 244, 214, 0.42)');
+        mg.addColorStop(0.35, 'rgba(205, 224, 255, 0.16)');
+        mg.addColorStop(1, 'rgba(180, 210, 255, 0)');
+        this.moonStandaloneGrad = mg;
+        this.moonStandaloneKey = mKey;
+      }
+      c.fillStyle = this.moonStandaloneGrad;
       c.beginPath();
-      c.arc(mx, my, mr * 3.2, 0, Math.PI * 2);
+      c.arc(mx, my, mr * 3.8, 0, Math.PI * 2);
       c.fill();
       c.fillStyle = rgbCss(C_MOON);
       c.beginPath();
       c.arc(mx, my, mr, 0, Math.PI * 2);
       c.fill();
+      // Subtle lunar craters
+      c.fillStyle = 'rgba(148, 163, 184, 0.22)';
+      for (const [cx, cy, cr] of [[-0.28, -0.18, 0.22], [0.22, 0.16, 0.16], [-0.08, 0.34, 0.12], [0.26, -0.28, 0.1]]) {
+        c.beginPath();
+        c.arc(mx + cx * mr, my + cy * mr, cr * mr, 0, Math.PI * 2);
+        c.fill();
+      }
     }
 
-    if (this.sceneIdx === 6 && this.nightF > 0.08) {
-      c.save();
-      c.lineCap = 'round';
-      for (let band = 0; band <= 2; band++) {
-        const baseY = this.h * (0.18 + band * 0.055);
-        const drift = Math.sin(this.t * 0.42 + band * 1.3) * this.h * 0.035;
-        c.lineWidth = this.h * (0.025 + band * 0.008);
-        c.strokeStyle = `rgba(${45 + band * 15}, 225, ${160 + band * 25}, ${(this.nightF * 115) / 255})`;
-        c.beginPath();
-        c.moveTo(-this.w * 0.08, baseY + drift);
-        c.bezierCurveTo(
-          this.w * 0.2,
-          baseY - this.h * 0.07 + drift,
-          this.w * 0.36,
-          baseY + this.h * 0.06 - drift,
-          this.w * 0.55,
-          baseY + drift
-        );
-        c.bezierCurveTo(
-          this.w * 0.76,
-          baseY - this.h * 0.09 - drift,
-          this.w * 0.92,
-          baseY + this.h * 0.05 + drift,
-          this.w * 1.08,
-          baseY - drift
-        );
-        c.stroke();
+    // Photorealistic silky-smooth aurora borealis rendered with pre-baked Gaussian spectral sprites (0 allocs/frame)
+    if (this.auroraOn && this.nightF > 0.06) {
+      this.ensureAuroraSprites();
+      const aw = Math.max(240, Math.min(384, Math.round(this.w * 0.34)));
+      const ah = Math.max(128, Math.min(216, Math.round(this.h * 0.40)));
+      if (!this.auroraCanvas || this.auroraW !== aw || this.auroraH !== ah) {
+        this.auroraCanvas = document.createElement('canvas');
+        this.auroraCanvas.width = aw;
+        this.auroraCanvas.height = ah;
+        this.auroraCtx = this.auroraCanvas.getContext('2d');
+        this.auroraW = aw;
+        this.auroraH = ah;
       }
-      c.restore();
+      const ac = this.auroraCtx;
+      const sprites = this.auroraRaySprites;
+      const rimSprite = this.auroraRimSprite;
+      const washSprite = this.auroraWashSprite;
+      if (ac && sprites && rimSprite && washSprite) {
+        const t = this.t;
+        const nf = Math.min(1, this.nightF);
+        ac.globalCompositeOperation = 'source-over';
+        ac.clearRect(0, 0, aw, ah);
+        ac.globalCompositeOperation = 'lighter';
+
+        // Soft breathing polar sky dome illumination
+        const washDrift = 0.09 * Math.sin(t * 0.13);
+        const washBreath = 0.78 + 0.22 * Math.sin(t * 0.28 + 0.9);
+        ac.globalAlpha = nf * 0.62 * washBreath;
+        ac.drawImage(
+          washSprite,
+          aw * (-0.18 + washDrift),
+          ah * -0.06,
+          aw * 1.36,
+          ah * 1.18
+        );
+
+        // 4 depth-layered folded curtains converging subtly toward the magnetic zenith
+        // [spriteIdx, yBase, height, rays, speed, phase, alpha, swayAmp, rimAlpha]
+        const layers: readonly [number, number, number, number, number, number, number, number, number][] = [
+          [0, 0.54, 0.64, 38, 0.14, 1.8, 0.24, 0.11, 0.12],
+          [1, 0.69, 0.70, 56, 0.21, 0.0, 0.34, 0.13, 0.36],
+          [2, 0.78, 0.56, 48, 0.27, 2.7, 0.29, 0.10, 0.30],
+          [1, 0.87, 0.42, 42, 0.33, 4.9, 0.22, 0.075, 0.24],
+        ];
+        const zenithX = aw * 0.5;
+        for (let li = 0; li < layers.length; li++) {
+          const [spIdx, yBase, hFrac, nRays, speed, phase, lAlpha, swayAmp, rimAlpha] = layers[li];
+          const sp = sprites[spIdx];
+          const stepW = aw / nRays;
+          const rayW = stepW * 3.1;
+          for (let i = 0; i < nRays; i++) {
+            const u = (i + 0.5) / nRays;
+            const edgeS = Math.sin(u * Math.PI);
+            const edgeFade = 0.22 + 0.78 * edgeS * Math.sqrt(Math.max(0, edgeS));
+
+            // Organic multi-harmonic curtain ribbon path
+            const a1 = u * 4.2 + t * speed + phase;
+            const a2 = u * 9.3 - t * speed * 1.38 + phase * 1.4;
+            const a3 = u * 16.5 + t * speed * 2.1 + li * 1.7;
+            const wave = Math.sin(a1) * 0.62 + Math.sin(a2) * 0.28 + Math.sin(a3) * 0.10;
+
+            // Edge-on fold brightening: folds looking tangent to viewer intensify naturally
+            const slope = Math.cos(a1) * 0.55 + Math.cos(a2) * 0.32 + Math.cos(a3) * 0.13;
+            const foldBoost = 0.56 + 0.92 * Math.min(1, slope * slope * 1.5);
+
+            // Traveling substorm shimmer waves sweeping along the curtain
+            const sh1 = 0.5 + 0.5 * Math.sin(u * 18.0 - t * (0.78 + li * 0.22) + phase);
+            const sh2 = 0.5 + 0.5 * Math.sin(u * 35.0 + t * (1.28 + li * 0.19) + li * 2.5);
+            const shimmer = 0.38 + 0.62 * sh1 * sh1 * (0.68 + 0.32 * sh2);
+
+            const rayAlpha = nf * lAlpha * edgeFade * foldBoost * shimmer;
+            if (rayAlpha < 0.012) continue;
+
+            // Subtle longitudinal fold drift so curtains appear truly 3D as waves roll through
+            const xBot = u * aw + Math.cos(a1) * aw * 0.022 * (li === 0 ? 0.6 : 1);
+            const yBot = ah * (yBase + swayAmp * wave);
+            const curH = ah * hFrac * (0.66 + 0.44 * sh1 + 0.14 * sh2);
+
+            // Perspective skew leaning rays softly toward the magnetic zenith
+            const tiltSkew = ((xBot - zenithX) / aw) * 0.28;
+            const drawW = rayW * (0.85 + 0.35 * (1 - Math.abs(slope)));
+
+            ac.setTransform(1, 0, tiltSkew, 1, xBot, yBot);
+            ac.globalAlpha = Math.min(0.95, rayAlpha);
+            ac.drawImage(sp, -drawW * 0.5, -curH, drawW, curH);
+
+            // Crisp glowing emerald ionization arc along the bottom edge of the curtain
+            if (rimAlpha > 0 && rayAlpha > 0.025) {
+              ac.setTransform(1, 0, 0, 1, 0, 0);
+              const rA = Math.min(0.85, rayAlpha * (rimAlpha / lAlpha) * 1.15);
+              ac.globalAlpha = rA;
+              const rw = stepW * 3.4;
+              const rh = ah * (0.048 + 0.028 * sh1);
+              ac.drawImage(rimSprite, xBot - rw * 0.5, yBot - rh * 0.62, rw, rh);
+            }
+          }
+        }
+        ac.setTransform(1, 0, 0, 1, 0, 0);
+        ac.globalAlpha = 1;
+        ac.globalCompositeOperation = 'source-over';
+      }
+      if (this.auroraCanvas) {
+        c.save();
+        c.globalCompositeOperation = 'screen';
+        c.imageSmoothingEnabled = true;
+        c.drawImage(this.auroraCanvas, -this.w * 0.06, -this.h * 0.01, this.w * 1.12, this.h * 0.56);
+        c.restore();
+      }
     }
+
+    // Cached soft winter horizon mist adding atmospheric depth behind the foreground scene
+    const isNightMist = this.nightF > 0.45;
+    const mistBucket = isNightMist ? `N${Math.round(this.nightF * 20)}` : 'D';
+    const mgKey = `${this.h},${mistBucket}`;
+    if (!this.mistGradCached || this.mistGradKey !== mgKey) {
+      const mg = c.createLinearGradient(0, this.h * 0.42, 0, this.h * 0.78);
+      if (isNightMist) {
+        mg.addColorStop(0, 'rgba(140, 176, 224, 0)');
+        mg.addColorStop(0.55, `rgba(130, 165, 215, ${(0.08 + this.nightF * 0.05).toFixed(3)})`);
+        mg.addColorStop(1, 'rgba(130, 165, 215, 0)');
+      } else {
+        mg.addColorStop(0, 'rgba(255, 250, 242, 0)');
+        mg.addColorStop(0.55, 'rgba(232, 242, 255, 0.14)');
+        mg.addColorStop(1, 'rgba(232, 242, 255, 0)');
+      }
+      this.mistGradCached = mg;
+      this.mistGradKey = mgKey;
+    }
+    c.fillStyle = this.mistGradCached;
+    c.fillRect(0, this.h * 0.42, this.w, this.h * 0.36);
 
     if (this.builtScene) {
       const mulKey = `${this.mulSky.r},${this.mulSky.g},${this.mulSky.b},${this.builtSceneIdx},${this.w},${this.h}`;
@@ -5319,18 +5865,31 @@ export class SnowEngine {
       const fr = Math.max(0, Math.min(1, mh / 12.5));
       const mx = this.w * (0.1 + 0.8 * fr);
       const my = horizon - Math.sin(fr * Math.PI) * this.h * 0.3;
-      c.fillStyle = rgbCss(C_MOON, 34 / 255);
+      const mr = rr * 0.95;
+      const maKey = `${Math.round(mx)},${Math.round(my)},${Math.round(rr)}`;
+      if (!this.moonArcGrad || this.moonArcKey !== maKey) {
+        const mg = c.createRadialGradient(mx, my, mr * 0.5, mx, my, rr * 3.8);
+        mg.addColorStop(0, 'rgba(255, 246, 222, 0.38)');
+        mg.addColorStop(0.38, 'rgba(198, 220, 255, 0.14)');
+        mg.addColorStop(1, 'rgba(180, 210, 255, 0)');
+        this.moonArcGrad = mg;
+        this.moonArcKey = maKey;
+      }
+      c.fillStyle = this.moonArcGrad;
       c.beginPath();
-      c.arc(mx, my, rr * 3.2, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = rgbCss(C_MOON, 60 / 255);
-      c.beginPath();
-      c.arc(mx, my, rr * 2, 0, Math.PI * 2);
+      c.arc(mx, my, rr * 3.8, 0, Math.PI * 2);
       c.fill();
       c.fillStyle = rgbCss(C_MOON);
       c.beginPath();
-      c.arc(mx, my, rr * 0.95, 0, Math.PI * 2);
+      c.arc(mx, my, mr, 0, Math.PI * 2);
       c.fill();
+      // Subtle lunar craters
+      c.fillStyle = 'rgba(148, 163, 184, 0.22)';
+      for (const [cx, cy, cr] of [[-0.28, -0.18, 0.22], [0.22, 0.16, 0.16], [-0.08, 0.34, 0.12], [0.26, -0.28, 0.1]]) {
+        c.beginPath();
+        c.arc(mx + cx * mr, my + cy * mr, cr * mr, 0, Math.PI * 2);
+        c.fill();
+      }
     }
   }
 
@@ -5612,12 +6171,44 @@ export class SnowEngine {
       const prog = sh.life / sh.maxLife;
       const fade = Math.max(0, 1 - prog * prog);
       if (fade <= 0.02) continue;
+      if (sh.kind === 'plume') {
+        const rad = sh.size * (0.72 + prog * 1.42);
+        c.fillStyle = `rgba(244, 250, 255, ${(fade * 0.56).toFixed(3)})`;
+        c.beginPath();
+        c.arc(sh.x, sh.y, rad, 0, Math.PI * 2);
+        c.fill();
+        c.fillStyle = `rgba(186, 214, 240, ${(fade * 0.28).toFixed(3)})`;
+        c.beginPath();
+        c.arc(sh.x, sh.y + rad * 0.18, rad * 0.78, 0, Math.PI * 2);
+        c.fill();
+        continue;
+      }
       if (sh.mist) {
         const rad = sh.size * (0.7 + prog * 1.15);
         c.fillStyle = `rgba(220, 244, 255, ${(fade * 0.34).toFixed(3)})`;
         c.beginPath();
         c.arc(sh.x, sh.y, rad, 0, Math.PI * 2);
         c.fill();
+        continue;
+      }
+      if (sh.kind === 'clod') {
+        c.save();
+        c.translate(sh.x, sh.y);
+        c.rotate(sh.rot);
+        const s = sh.size;
+        const a = Math.min(1, fade * 0.96);
+        c.fillStyle = `rgba(248, 252, 255, ${a.toFixed(3)})`;
+        c.strokeStyle = `rgba(162, 194, 224, ${(a * 0.65).toFixed(3)})`;
+        c.lineWidth = Math.max(0.65, 0.85 * this.d);
+        c.beginPath();
+        c.moveTo(-s * 0.82, s * 0.08);
+        c.quadraticCurveTo(-s * 0.45, -s * 0.78, s * 0.22, -s * 0.62);
+        c.quadraticCurveTo(s * 0.88, -s * 0.42, s * 0.76, s * 0.28);
+        c.quadraticCurveTo(s * 0.2, s * 0.82, -s * 0.56, s * 0.54);
+        c.closePath();
+        c.fill();
+        c.stroke();
+        c.restore();
         continue;
       }
       c.save();
@@ -5644,6 +6235,104 @@ export class SnowEngine {
       c.lineTo(-s * 0.12, s * 0.15);
       c.closePath();
       c.fill();
+      c.restore();
+    }
+  }
+
+  private drawIcicleCraters(c: CanvasRenderingContext2D) {
+    if (this.icicleCraters.length === 0) return;
+    for (const cr of this.icicleCraters) {
+      const prog = cr.life / cr.maxLife;
+      const fade = prog < 0.7 ? 1 : Math.max(0, 1 - (prog - 0.7) / 0.3);
+      if (fade <= 0.02) continue;
+
+      const gy = this.h - 4 * this.d - this.pileAt(cr.x);
+      const ry = Math.max(4.5 * this.d, cr.depth * 0.62);
+
+      // Expanding compressed-snow shockwave ring during the initial impact
+      if (cr.life < 0.48) {
+        const sp = cr.life / 0.48;
+        const ease = 1 - Math.pow(1 - sp, 2.2);
+        const srx = cr.rx * (0.9 + ease * 1.9);
+        const sry = ry * (0.75 + ease * 1.35);
+        c.save();
+        c.strokeStyle = `rgba(235, 248, 255, ${((1 - sp) * 0.72).toFixed(3)})`;
+        c.lineWidth = Math.max(1.2, (3.4 - sp * 2.2) * this.d);
+        c.beginPath();
+        c.ellipse(cr.x, gy + 1.5 * this.d, srx, sry, 0, 0, Math.PI * 2);
+        c.stroke();
+        c.restore();
+      }
+
+      c.save();
+      c.globalAlpha = fade;
+
+      // Shadowed recessed snow rim underside
+      c.fillStyle = this.nightF > 0.45 ? 'rgba(98, 128, 174, 0.42)' : 'rgba(138, 168, 206, 0.42)';
+      c.beginPath();
+      c.ellipse(cr.x, gy + 1.8 * this.d, cr.rx * 1.28, ry * 1.25, 0, 0, Math.PI * 2);
+      c.fill();
+
+      // Raised pushed-up snow lip around the impact hole
+      c.fillStyle = this.nightF > 0.45 ? 'rgba(202, 224, 248, 0.72)' : 'rgba(255, 255, 255, 0.88)';
+      c.beginPath();
+      c.ellipse(cr.x, gy + 0.6 * this.d, cr.rx * 1.18, ry * 1.04, 0, 0, Math.PI * 2);
+      c.fill();
+
+      // Deep dark glacial puncture hole inside the crater
+      const hg = c.createRadialGradient(cr.x, gy + 2.2 * this.d, 1, cr.x, gy + 1.5 * this.d, cr.rx * 0.94);
+      if (this.nightF > 0.45) {
+        hg.addColorStop(0, 'rgba(18, 34, 62, 0.88)');
+        hg.addColorStop(0.55, 'rgba(48, 78, 122, 0.72)');
+        hg.addColorStop(1, 'rgba(116, 152, 198, 0.25)');
+      } else {
+        hg.addColorStop(0, 'rgba(54, 86, 128, 0.74)');
+        hg.addColorStop(0.55, 'rgba(108, 144, 186, 0.56)');
+        hg.addColorStop(1, 'rgba(186, 210, 236, 0.2)');
+      }
+      c.fillStyle = hg;
+      c.beginPath();
+      c.ellipse(cr.x, gy + 1.6 * this.d, cr.rx * 0.92, ry * 0.82, 0, 0, Math.PI * 2);
+      c.fill();
+
+      // Fine radial snow fracture lines fanning from the rim
+      c.strokeStyle = this.nightF > 0.45 ? 'rgba(72, 106, 154, 0.46)' : 'rgba(128, 162, 202, 0.52)';
+      c.lineWidth = Math.max(0.8, 1.05 * this.d);
+      c.beginPath();
+      for (let k = 0; k < 5; k++) {
+        const ang = cr.seed + k * 1.26;
+        const dx = Math.cos(ang);
+        const dy = Math.sin(ang) * 0.45;
+        const r0 = cr.rx * 0.75;
+        const r1 = cr.rx * (1.28 + 0.35 * ((k * 7) % 3) * 0.5);
+        c.moveTo(cr.x + dx * r0, gy + 1.4 * this.d + dy * r0);
+        c.lineTo(cr.x + dx * r1, gy + 1.4 * this.d + dy * r1);
+      }
+      c.stroke();
+
+      // Embedded broken translucent stalactite stub tilted inside the hole
+      const sink = prog > 0.45 ? (prog - 0.45) / 0.55 : 0;
+      const sLen = cr.stubLen * (1 - sink * 0.55);
+      if (sLen > 2.2 * this.d) {
+        c.save();
+        c.translate(cr.x, gy + 1.2 * this.d);
+        c.rotate(cr.stubTilt);
+        const sw = cr.stubW;
+        c.fillStyle = `rgba(176, 228, 255, ${(0.82 * (1 - sink * 0.5)).toFixed(3)})`;
+        c.strokeStyle = `rgba(255, 255, 255, ${(0.9 * (1 - sink * 0.5)).toFixed(3)})`;
+        c.lineWidth = Math.max(0.7, 0.9 * this.d);
+        c.beginPath();
+        c.moveTo(-sw * 0.58, 1.2 * this.d);
+        c.lineTo(-sw * 0.32, -sLen * 0.72);
+        c.lineTo(sw * 0.08, -sLen);
+        c.lineTo(sw * 0.38, -sLen * 0.52);
+        c.lineTo(sw * 0.58, 1.2 * this.d);
+        c.closePath();
+        c.fill();
+        c.stroke();
+        c.restore();
+      }
+
       c.restore();
     }
   }
@@ -7498,6 +8187,20 @@ export class SnowEngine {
     nGrad.addColorStop(0, `rgba(255, 70, 70, ${(turboBoost > 0 ? 0.95 : 0.65).toFixed(2)})`);
     nGrad.addColorStop(0.45, `rgba(255, 45, 55, ${(turboBoost > 0 ? 0.55 : 0.2).toFixed(2)})`);
     nGrad.addColorStop(1, 'rgba(255, 45, 55, 0)');
+    // Soft warm forward sleigh headlight glow piercing night air
+    if (this.nightF > 0.25) {
+      const lampX = noseX + this.santaDir * 10 * u;
+      const lampY = noseY + 4 * u;
+      const lRad = 54 * u;
+      const lGrad = c.createRadialGradient(lampX, lampY, 2 * u, lampX + this.santaDir * 24 * u, lampY + 4 * u, lRad);
+      lGrad.addColorStop(0, `rgba(255, 232, 168, ${(0.18 * this.nightF).toFixed(3)})`);
+      lGrad.addColorStop(0.5, `rgba(255, 214, 130, ${(0.07 * this.nightF).toFixed(3)})`);
+      lGrad.addColorStop(1, 'rgba(255, 214, 130, 0)');
+      c.fillStyle = lGrad;
+      c.beginPath();
+      c.arc(lampX + this.santaDir * 14 * u, lampY + 2 * u, lRad, 0, Math.PI * 2);
+      c.fill();
+    }
     c.fillStyle = nGrad;
     c.beginPath();
     c.arc(noseX, noseY, Math.max(2, glowR), 0, Math.PI * 2);
@@ -8480,252 +9183,6 @@ export class SnowEngine {
     c.restore();
   }
 
-  private getRopePointAt(yTarget: number, ropeLen: number, unrolling: boolean): { x: number; angle: number } {
-    if (ropeLen <= 1) return { x: this.yetiRopeX, angle: 0 };
-    const u = Math.max(0, Math.min(1, yTarget / ropeLen));
-    const swayAmp = Math.sin(this.yetiSwingAngle) * ropeLen * 0.35;
-    // Pendulum curve: stiff near top anchor, gently curved toward Yeti / tip
-    let x = this.yetiRopeX + swayAmp * Math.pow(u, 1.35);
-    let dxdu = swayAmp * 1.35 * Math.pow(Math.max(0.01, u), 0.35);
-    if (unrolling) {
-      // Unspooling helical waves concentrated toward the lower unrolling end
-      const waveFreq = 16;
-      const waveAmp = 9 * this.d * Math.pow(u, 0.85);
-      const phase = u * waveFreq - this.yetiTimer * 22;
-      x += Math.sin(phase) * waveAmp;
-      dxdu += Math.cos(phase) * waveFreq * waveAmp;
-    }
-    const angle = Math.atan2(dxdu, ropeLen);
-    return { x, angle };
-  }
-
-  private drawBraidedYetiRope(c: CanvasRenderingContext2D) {
-    const ropeLen = Math.max(0, this.yetiRopeLen);
-    if (ropeLen <= 2) return;
-    const unrolling = this.yetiState === 6 || this.yetiState === 7;
-    const steps = Math.max(12, Math.min(36, Math.ceil(ropeLen / (16 * this.d))));
-
-    const pts: Array<{ x: number; y: number }> = [];
-    for (let i = 0; i <= steps; i++) {
-      const y = (ropeLen * i) / steps;
-      const pt = this.getRopePointAt(y, ropeLen, unrolling);
-      pts.push({ x: pt.x, y });
-    }
-
-    c.save();
-    c.lineCap = 'round';
-    c.lineJoin = 'round';
-
-    const tracePath = () => {
-      c.beginPath();
-      c.moveTo(pts[0].x, pts[0].y);
-      for (let i = 1; i < pts.length; i++) {
-        c.lineTo(pts[i].x, pts[i].y);
-      }
-    };
-
-    // Soft rope shadow
-    c.strokeStyle = 'rgba(20, 14, 10, 0.28)';
-    c.lineWidth = 4.6 * this.d;
-    c.save();
-    c.translate(1.2 * this.d, 0);
-    tracePath();
-    c.stroke();
-    c.restore();
-
-    // Base thick hemp rope
-    c.strokeStyle = '#7E542D';
-    c.lineWidth = 3.4 * this.d;
-    tracePath();
-    c.stroke();
-
-    // Inner warm twisted strand
-    c.strokeStyle = '#BD8B54';
-    c.lineWidth = 2.0 * this.d;
-    tracePath();
-    c.stroke();
-
-    // Diagonal braided twist pattern
-    c.strokeStyle = '#5B3A1E';
-    c.lineWidth = 1.8 * this.d;
-    c.setLineDash([3.2 * this.d, 4.2 * this.d]);
-    tracePath();
-    c.stroke();
-    c.setLineDash([]);
-
-    // Climbing knots spaced along the rope
-    const knotSpacing = 54 * this.d;
-    for (let ky = knotSpacing; ky < ropeLen - 12 * this.d; ky += knotSpacing) {
-      const kPt = this.getRopePointAt(ky, ropeLen, unrolling);
-      c.fillStyle = '#6B4423';
-      c.beginPath();
-      c.ellipse(kPt.x, ky, 3.2 * this.d, 2.3 * this.d, kPt.angle, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = '#A87942';
-      c.beginPath();
-      c.ellipse(kPt.x - 0.6 * this.d, ky - 0.4 * this.d, 1.6 * this.d, 1.1 * this.d, kPt.angle, 0, Math.PI * 2);
-      c.fill();
-    }
-
-    // Bottom end: either unspooling coiled loop during unroll/reel, or heavy stopper knot resting on snow
-    const tip = pts[pts.length - 1];
-    if (this.yetiState === 6 || this.yetiState === 7) {
-      const targetGY = Math.max(1, this.h - this.pileAt(this.yetiRopeX) - 4 * this.d);
-      const remFrac = Math.max(0.15, 1 - ropeLen / targetGY);
-      const coilR = (4.5 + 8.5 * remFrac) * this.d;
-      c.strokeStyle = '#9D6F3D';
-      c.lineWidth = 2.6 * this.d;
-      c.beginPath();
-      c.ellipse(tip.x, tip.y, coilR, coilR * 0.68, this.yetiTimer * 6, 0, Math.PI * 2);
-      c.stroke();
-      c.strokeStyle = '#BD8B54';
-      c.lineWidth = 1.6 * this.d;
-      c.beginPath();
-      c.ellipse(tip.x + 1.5 * this.d, tip.y - 1 * this.d, coilR * 0.68, coilR * 0.46, -this.yetiTimer * 4, 0, Math.PI * 2);
-      c.stroke();
-    } else {
-      c.fillStyle = '#6B4423';
-      c.beginPath();
-      c.ellipse(tip.x, tip.y - 1 * this.d, 4.4 * this.d, 3.0 * this.d, 0, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = '#B8864E';
-      c.beginPath();
-      c.ellipse(tip.x - 0.8 * this.d, tip.y - 1.4 * this.d, 2.2 * this.d, 1.5 * this.d, 0, 0, Math.PI * 2);
-      c.fill();
-    }
-
-    c.restore();
-  }
-
-  private drawYetiOnRope(c: CanvasRenderingContext2D) {
-    const ys = this.yetiScale;
-    const gy = this.yetiRopeY;
-    const bodyScale = ys * this.d;
-    const handRopeY = Math.max(0, gy - 58 * bodyScale);
-    const pt = this.getRopePointAt(handRopeY, Math.max(1, this.yetiRopeLen), false);
-
-    c.save();
-    c.translate(pt.x, gy - 58 * bodyScale);
-    c.rotate(-pt.angle * 0.85);
-    c.scale(bodyScale, bodyScale);
-    c.translate(0, 58);
-    drawYetiRopeVector(c, this.yetiStyle, this.t, {
-      climbPhase: this.yetiClimbPhase,
-      climbingDown: this.yetiState === 1,
-      fur: {
-        dragX: this.yetiFurDragX,
-        dragY: this.yetiFurDragY,
-        flare: this.yetiFurFlare,
-        time: this.t,
-        roarShake: this.yetiRoarShake,
-      },
-    });
-    c.restore();
-  }
-
-  private drawYeti(c: CanvasRenderingContext2D) {
-    if (this.yetiState === 0) return;
-
-    // Always draw the braided rope while deployed (unrolling, climbing, hanging while on ground, reeling)
-    this.drawBraidedYetiRope(c);
-
-    if (this.yetiState === 6 || this.yetiState === 7) {
-      return;
-    }
-    if (this.yetiState === 1 || this.yetiState === 5) {
-      this.drawYetiOnRope(c);
-      return;
-    }
-
-    const ys = this.yetiScale;
-    const gy = this.h - 4 * this.d - this.pileAt(this.yetiX);
-    const running = this.yetiState === 2 || this.yetiState === 4;
-    const legPh = running ? this.t * 15.5 : 0;
-    const bob = running
-      ? Math.abs(Math.sin(legPh)) * 2.8
-      : this.yetiState === 3
-        ? Math.abs(Math.sin(this.t * 8)) * 1.4
-        : 0;
-
-    // Push animation kinematics during yetiState === 3
-    let pushLeanDeg = 0;
-    let pushLungeX = 0;
-    let pushExt = 0;
-    if (this.yetiState === 3) {
-      const k = this.yetiTimer;
-      if (k < 0.22) {
-        const w = k / 0.22;
-        pushLeanDeg = -14 * w;
-        pushLungeX = -6 * w;
-        pushExt = -0.25 * w;
-      } else if (k < 0.5) {
-        const p = (k - 0.22) / 0.28;
-        const ease = p * p * (3 - 2 * p);
-        pushLeanDeg = -14 + 33 * ease;
-        pushLungeX = -6 + 19 * ease;
-        pushExt = -0.25 + 1.25 * ease;
-      } else {
-        const r = Math.min(1, (k - 0.5) / 0.65);
-        pushLeanDeg = 19 * (1 - r);
-        pushLungeX = 13 * (1 - r);
-        pushExt = 1 - 0.7 * r;
-      }
-    }
-
-    let frontA = 25;
-    let backA = 25;
-    if (this.yetiState === 4 || this.yetiState === 2) {
-      frontA = 35 + 42 * Math.sin(legPh);
-      backA = 20 - 42 * Math.sin(legPh);
-    } else if (this.yetiState === 8) {
-      frontA = 44;
-      backA = -18;
-    }
-
-    const roar = this.yetiState === 2 || this.yetiState === 3 || this.yetiFurShakeTimer > 0 || this.yetiSlideTimer > 0;
-    c.save();
-    c.translate(this.yetiX, gy);
-    c.scale(ys * this.d * this.yetiDir, ys * this.d);
-    c.translate(pushLungeX, -bob);
-    if (this.yetiSlideTimer > 0) {
-      // Hilarious butt-slide pose: tilted backward with feet plowing snow forward!
-      c.translate(0, 8);
-      c.translate(0, -24);
-      c.rotate((-32 * Math.PI) / 180 + Math.sin(this.t * 18) * 0.06);
-      c.translate(0, 24);
-    } else if (running) {
-      c.translate(0, -44);
-      c.rotate(((5.5 + 4.2 * Math.sin(legPh)) * Math.PI) / 180);
-      c.translate(0, 44);
-    } else if (this.yetiState === 3) {
-      c.translate(0, -34);
-      c.rotate((pushLeanDeg * Math.PI) / 180);
-      c.translate(0, 34);
-    } else if (this.yetiState === 8) {
-      c.translate(0, -34);
-      c.rotate((this.yetiCrouch * 8 * Math.PI) / 180);
-      c.translate(0, 34);
-    }
-
-    drawStyledYetiVector(c, this.yetiStyle, {
-      running: running || this.yetiSlideTimer > 0,
-      legPh,
-      roar,
-      pushing: this.yetiState === 3,
-      pushExt,
-      frontA,
-      backA,
-      crouch: this.yetiCrouch,
-      fur: {
-        dragX: this.yetiFurDragX,
-        dragY: this.yetiFurDragY,
-        flare: this.yetiFurFlare,
-        time: this.t,
-        roarShake: this.yetiRoarShake,
-      },
-    });
-    c.restore();
-  }
 
   private drawFunPopups(c: CanvasRenderingContext2D) {
     if (this.funPopups.length === 0) return;
@@ -8741,8 +9198,6 @@ export class SnowEngine {
       c.rotate(fp.rot);
       c.globalAlpha = Math.max(0, Math.min(1, alpha));
       c.fillStyle = fp.color;
-      c.shadowColor = fp.color;
-      c.shadowBlur = 6 * this.d;
 
       if (fp.kind === 'heart') {
         c.beginPath();
@@ -8798,15 +9253,143 @@ export class SnowEngine {
           this.snowmanX = m.x;
           this.snowmanY = gy;
           this.snowmanJumpY = 0;
-          this.collapseP = 0;
-          this.wobbleA = 0;
+          this.wobbleA = m.lean;
           this.rollAngle = 0;
           this.standingUp = false;
-          this.collapsed = false;
           this.snowmanStyle = m.style === savedStyle ? this.pickElfSnowmanStyle() : m.style;
           this.snowmanScale = 1;
           this.snowmanSize = savedSize;
-          this.drawSnowman(c);
+
+          if (m.endMode === 1) {
+            // Hyper-realistic sunny melt: organic wet puddle, concentric ripples, dripping drops, soft slumping body & floating slush
+            const mp = m.endProg;
+            const meltEase = mp * mp * (3 - 2 * mp);
+            const sy = Math.max(0.06, 1 - Math.pow(mp, 0.88) * 0.94);
+            const sxm = 1 + meltEase * 0.42;
+            const bodyAlpha = mp > 0.62 ? Math.max(0, (1 - mp) / 0.38) : 1;
+            const puddleGrow = Math.min(1, mp * 1.45);
+            const puddleFade = mp > 0.78 ? Math.max(0, (1 - mp) / 0.22) : 1;
+            const pW = (18 + puddleGrow * 34) * this.d * savedSize;
+            const pH = (4.2 + puddleGrow * 4.5) * this.d * Math.max(0.85, savedSize * 0.95);
+            const px = m.x;
+            const py = gy + 2 * this.d;
+
+            // 1. Dark damp snow absorption rim around the puddle
+            c.save();
+            c.globalAlpha *= puddleGrow * puddleFade;
+            const rimGrad = c.createRadialGradient(px, py, pW * 0.25, px, py, pW * 1.18);
+            rimGrad.addColorStop(0, 'rgba(120, 165, 200, 0.45)');
+            rimGrad.addColorStop(0.68, 'rgba(148, 184, 214, 0.32)');
+            rimGrad.addColorStop(1, 'rgba(148, 184, 214, 0)');
+            c.fillStyle = rimGrad;
+            c.beginPath();
+            c.ellipse(px, py, pW * 1.18, pH * 1.45, 0, 0, Math.PI * 2);
+            c.fill();
+
+            // 2. Organic multi-lobed glossy water puddle with sky reflection gradient
+            const wGrad = c.createLinearGradient(px, py - pH, px, py + pH);
+            wGrad.addColorStop(0, 'rgba(165, 224, 255, 0.80)');
+            wGrad.addColorStop(0.45, 'rgba(108, 186, 232, 0.74)');
+            wGrad.addColorStop(1, 'rgba(72, 148, 202, 0.68)');
+            c.fillStyle = wGrad;
+            c.beginPath();
+            c.ellipse(px, py, pW, pH, 0, 0, Math.PI * 2);
+            c.ellipse(px - pW * 0.48, py + pH * 0.16, pW * 0.56, pH * 0.78, -0.06, 0, Math.PI * 2);
+            c.ellipse(px + pW * 0.52, py - pH * 0.12, pW * 0.50, pH * 0.72, 0.05, 0, Math.PI * 2);
+            c.fill();
+
+            // Specular glistening sun/sky reflection streaks on the water
+            c.fillStyle = 'rgba(255, 255, 255, 0.52)';
+            c.beginPath();
+            c.ellipse(px - pW * 0.22, py - pH * 0.32, pW * 0.34, Math.max(0.8, pH * 0.24), -0.04, 0, Math.PI * 2);
+            c.fill();
+            c.fillStyle = 'rgba(255, 255, 255, 0.36)';
+            c.beginPath();
+            c.ellipse(px + pW * 0.28, py + pH * 0.26, pW * 0.20, Math.max(0.6, pH * 0.16), 0.03, 0, Math.PI * 2);
+            c.fill();
+
+            // Concentric expanding ripples from melting drips
+            c.strokeStyle = 'rgba(235, 249, 255, 0.62)';
+            c.lineWidth = Math.max(0.7, 1.0 * this.d);
+            for (let ri = 0; ri < 3; ri++) {
+              const rPhase = (this.t * 1.15 + ri * 0.33 + m.x * 0.01) % 1;
+              const rx = px + (ri - 1) * pW * 0.38;
+              const ry = py + (ri === 1 ? -pH * 0.15 : pH * 0.12);
+              c.save();
+              c.globalAlpha *= (1 - rPhase) * 0.75 * (1 - mp * 0.4);
+              c.beginPath();
+              c.ellipse(rx, ry, (3 + rPhase * pW * 0.34), (0.8 + rPhase * pH * 0.52), 0, 0, Math.PI * 2);
+              c.stroke();
+              c.restore();
+            }
+            c.restore();
+
+            // 3. Softly slumping/unevenly leaning melting snowman body
+            if (bodyAlpha > 0.02) {
+              const slumpTilt = (Math.sin(m.x * 0.07) >= 0 ? 1 : -1) * meltEase * 0.16;
+              c.save();
+              c.globalAlpha *= bodyAlpha;
+              c.translate(px, gy + 1.5 * this.d);
+              c.transform(sxm, 0, slumpTilt, sy, 0, 0);
+              c.translate(-px, -gy);
+              this.collapseP = 0;
+              this.collapsed = false;
+              this.drawSnowman(c);
+              c.restore();
+
+              // 4. Shiny melting water drops streaming down the sides into the puddle
+              if (mp < 0.76) {
+                const topH = Math.max(10, 68 * this.d * savedSize * sy);
+                c.save();
+                c.globalAlpha *= Math.min(1, mp * 3) * (1 - mp / 0.85);
+                for (let di = 0; di < 5; di++) {
+                  const sideSgn = di % 2 === 0 ? -1 : 1;
+                  const dropPhase = (this.t * (1.75 + (di % 3) * 0.38) + di * 0.27) % 1;
+                  const dx = px + sideSgn * (11 + (di * 4.5) % 14) * this.d * savedSize * (1 + meltEase * 0.18);
+                  const dy = gy - topH * (0.68 - dropPhase * 0.68);
+                  const dr = (1.3 + (di % 2) * 0.55) * this.d;
+                  c.fillStyle = 'rgba(202, 238, 255, 0.86)';
+                  c.beginPath();
+                  c.ellipse(dx, dy, dr * 0.78, dr * 1.45, 0, 0, Math.PI * 2);
+                  c.fill();
+                  c.fillStyle = 'rgba(255, 255, 255, 0.9)';
+                  c.beginPath();
+                  c.arc(dx - dr * 0.22, dy - dr * 0.35, dr * 0.32, 0, Math.PI * 2);
+                  c.fill();
+                }
+                c.restore();
+              }
+            }
+
+            // 5. Floating slushy white snow remnants melting inside the puddle
+            if (mp > 0.22) {
+              const slushLife = mp > 0.72 ? Math.max(0, (1 - mp) / 0.28) : 1;
+              const slushShrink = Math.max(0.25, 1 - Math.max(0, mp - 0.38) * 1.15);
+              c.save();
+              c.globalAlpha *= Math.min(1, (mp - 0.22) * 3.0) * slushLife;
+              c.fillStyle = 'rgba(241, 248, 255, 0.84)';
+              c.beginPath();
+              c.ellipse(px - pW * 0.18, py - pH * 0.08, 10 * this.d * savedSize * slushShrink, 3.6 * this.d * slushShrink, -0.05, 0, Math.PI * 2);
+              c.ellipse(px + pW * 0.24, py + pH * 0.06, 8 * this.d * savedSize * slushShrink, 3.0 * this.d * slushShrink, 0.06, 0, Math.PI * 2);
+              c.ellipse(px + pW * 0.04, py - pH * 0.22, 6.5 * this.d * savedSize * slushShrink, 2.5 * this.d * slushShrink, 0, 0, Math.PI * 2);
+              c.fill();
+              c.restore();
+            }
+          } else if (m.endMode === 2) {
+            // Breaking apart gradually at night then fading into snow
+            const bp = m.endProg;
+            const alpha = bp > 0.68 ? Math.max(0, (1 - bp) / 0.32) : 1;
+            c.save();
+            c.globalAlpha *= alpha;
+            this.collapseP = Math.min(1, bp * 1.25);
+            this.collapsed = bp > 0;
+            this.drawSnowman(c);
+            c.restore();
+          } else {
+            this.collapseP = 0;
+            this.collapsed = false;
+            this.drawSnowman(c);
+          }
         }
       } finally {
         this.snowmanX = savedX;
@@ -9405,16 +9988,24 @@ export class SnowEngine {
     const hasLanternGlow = this.snowmanOn && !this.collapsed && this.nightF > 0.35 && this.snowmanScale >= 0.85;
     const lanX = this.snowmanX + 24 * this.d * this.snowmanSize;
     const lanY = this.snowmanY - this.snowmanJumpY - 38 * this.d * this.snowmanSize;
-    const lanR2 = Math.pow(95 * this.d, 2);
+    const lanR = 95 * this.d;
+    const lanR2 = lanR * lanR;
+    const landDist = 10 * this.d;
+
+    const layers: Flake[][] = [[], [], []];
+    for (let i = 0; i < this.flakes.length; i++) {
+      const f = this.flakes[i];
+      layers[f.depth < 0.34 ? 0 : f.depth < 0.78 ? 1 : 2].push(f);
+    }
 
     for (let layer = 0; layer < 3; layer++) {
-      for (const f of this.flakes) {
-        const fLayer = f.depth < 0.34 ? 0 : f.depth < 0.78 ? 1 : 2;
-        if (fLayer !== layer) continue;
+      const bucket = layers[layer];
+      for (let i = 0; i < bucket.length; i++) {
+        const f = bucket[i];
 
         const pileY = this.h - 4 * this.d - this.pileAt(f.x);
         const distSnow = Math.max(0, pileY - f.y);
-        const landFade = distSnow < 10 * this.d ? distSnow / (10 * this.d) : 1;
+        const landFade = distSnow < landDist ? distSnow / landDist : 1;
         if (landFade <= 0.02) continue;
 
         const depthAlpha =

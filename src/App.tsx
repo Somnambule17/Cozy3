@@ -22,10 +22,12 @@ function loadInitialSettings(): CozySettings {
     merged.bell_x = Math.max(0, Math.min(100, Number(merged.bell_x ?? DEFAULT_SETTINGS.bell_x) || 0));
     merged.bell_y = Math.max(0, Math.min(90, Number(merged.bell_y ?? DEFAULT_SETTINGS.bell_y) || 0));
     merged.bell_cord = Math.max(0, Math.min(100, Number(merged.bell_cord ?? DEFAULT_SETTINGS.bell_cord) || 0));
+    merged.aurora_on = Boolean(merged.aurora_on ?? DEFAULT_SETTINGS.aurora_on);
+    merged.aurora_color = Math.max(0, Math.min(9, Math.floor(Number(merged.aurora_color ?? DEFAULT_SETTINGS.aurora_color) || 0)));
     merged.snow_realistic = Boolean(merged.snow_realistic ?? DEFAULT_SETTINGS.snow_realistic);
     merged.snowman_front = Boolean(merged.snowman_front);
     merged.snowman_style = Math.max(0, Math.min(9, Math.floor(Number(merged.snowman_style) || 0)));
-    merged.yeti_style = Math.max(0, Math.min(9, Math.floor(Number(merged.yeti_style) || 0)));
+    merged.snowman_respawn = Math.max(0, Math.min(10, Math.floor(Number(merged.snowman_respawn ?? DEFAULT_SETTINGS.snowman_respawn) || 0)));
     merged.elf_style = Math.max(0, Math.min(9, Math.floor(Number(merged.elf_style) || 0)));
     merged.elf_random_style = Boolean(merged.elf_random_style ?? DEFAULT_SETTINGS.elf_random_style);
     merged.elf_mode = Math.max(0, Math.min(3, Math.floor(Number(merged.elf_mode ?? DEFAULT_SETTINGS.elf_mode) || 0)));
@@ -51,7 +53,6 @@ export default function App() {
   const [settings, setSettings] = useState<CozySettings>(loadInitialSettings);
   const [triggers, setTriggers] = useState<CozyTriggers>({
     call_plow: 0,
-    call_yeti: 0,
     call_santa: 0,
     call_elves: 0,
     call_shake: 0,
@@ -121,7 +122,7 @@ export default function App() {
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) return;
 
     const engine = new SnowEngine();
@@ -145,10 +146,24 @@ export default function App() {
 
     let rafId = 0;
     let lastTime = performance.now();
+    let smoothDt = 1 / 60;
+    const onVisChange = () => {
+      if (!document.hidden) {
+        lastTime = performance.now();
+        smoothDt = 1 / 60;
+      }
+    };
+    document.addEventListener('visibilitychange', onVisChange);
     const loop = (now: number) => {
-      const dt = (now - lastTime) / 1000;
+      const rawDt = (now - lastTime) / 1000;
       lastTime = now;
-      engine.step(dt);
+      if (rawDt > 0 && rawDt < 0.25) {
+        const clamped = Math.min(0.05, Math.max(0.001, rawDt));
+        smoothDt = smoothDt * 0.72 + clamped * 0.28;
+      } else if (rawDt >= 0.25) {
+        smoothDt = 1 / 60;
+      }
+      engine.step(smoothDt);
       engine.render(ctx);
       rafId = requestAnimationFrame(loop);
     };
@@ -156,6 +171,7 @@ export default function App() {
 
     return () => {
       cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', onVisChange);
       window.removeEventListener('resize', handleResize);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

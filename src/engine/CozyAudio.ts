@@ -342,63 +342,6 @@ export class CozyAudio {
     });
   }
 
-  public playYetiRoar() {
-    this.withRunningCtx(false, (ctx, dest) => {
-      const t0 = ctx.currentTime + 0.01;
-      // Deep chest growl / rumble
-      this.tone(ctx, dest, t0, 0, 132, 'sawtooth', 0.11, 0.42, 68);
-      this.tone(ctx, dest, t0, 0.02, 86, 'triangle', 0.18, 0.46, 52);
-
-      // Icy breath roar filtered noise
-      const src = ctx.createBufferSource();
-      src.buffer = this.getNoiseBuffer(ctx);
-      const bp = ctx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.Q.setValueAtTime(1.4, t0);
-      bp.frequency.setValueAtTime(420, t0);
-      bp.frequency.exponentialRampToValueAtTime(920, t0 + 0.14);
-      bp.frequency.exponentialRampToValueAtTime(220, t0 + 0.52);
-
-      const nGain = ctx.createGain();
-      nGain.gain.setValueAtTime(0.001, t0);
-      nGain.gain.exponentialRampToValueAtTime(0.22, t0 + 0.06);
-      nGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.55);
-
-      src.connect(bp);
-      bp.connect(nGain);
-      nGain.connect(dest);
-      src.start(t0);
-      src.stop(t0 + 0.58);
-    });
-  }
-
-  public playYetiSlide() {
-    this.withRunningCtx(false, (ctx, dest) => {
-      const t0 = ctx.currentTime + 0.01;
-      // Comic descending boop + snowy whoosh
-      this.tone(ctx, dest, t0, 0, 260, 'sine', 0.14, 0.34, 92);
-
-      const src = ctx.createBufferSource();
-      src.buffer = this.getNoiseBuffer(ctx);
-      const bp = ctx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.Q.setValueAtTime(0.9, t0);
-      bp.frequency.setValueAtTime(1250, t0);
-      bp.frequency.exponentialRampToValueAtTime(480, t0 + 0.65);
-
-      const nGain = ctx.createGain();
-      nGain.gain.setValueAtTime(0.001, t0);
-      nGain.gain.exponentialRampToValueAtTime(0.18, t0 + 0.05);
-      nGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.68);
-
-      src.connect(bp);
-      bp.connect(nGain);
-      nGain.connect(dest);
-      src.start(t0);
-      src.stop(t0 + 0.72);
-    });
-  }
-
   public playSantaHoHoHo() {
     this.withRunningCtx(false, (ctx, dest) => {
       const t0 = ctx.currentTime + 0.01;

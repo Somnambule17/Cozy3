@@ -7,6 +7,10 @@ export interface CozySettings {
   bgDataUrl: string | null;
   dim: number;
 
+  // Aurores boréales
+  aurora_on: boolean;
+  aurora_color: number;
+
   // Neige
   snow_on: boolean;
   snow_realistic: boolean;
@@ -58,13 +62,6 @@ export interface CozySettings {
   plow_loop: boolean;
   plowcolor: number;
 
-  // Yéti
-  yeti_on: boolean;
-  yeti_style: number;
-  yeti_freq: number;
-  yeti_pct: number;
-  yeti_speed: number;
-
   // Lutins de Noël
   elves_on: boolean;
   elf_style: number;
@@ -94,6 +91,7 @@ export interface CozySettings {
   snowman_front: boolean;
   snowman_style: number;
   size_snowman: number;
+  snowman_respawn: number;
   shake: number;
 
   // Sons de Noël & Vibrations
@@ -113,7 +111,6 @@ export interface CozySettings {
 
 export interface CozyTriggers {
   call_plow: number;
-  call_yeti: number;
   call_santa: number;
   call_elves: number;
   call_shake: number;
@@ -132,6 +129,27 @@ export const STAR_COLOR_OPTIONS: StarColorOption[] = [
   { label: 'Rose aurore', hex: '#FF7EB6', rgb: [255, 126, 182] },
   { label: 'Vert aurore', hex: '#6EE7B7', rgb: [110, 231, 183] },
   { label: 'Violet', hex: '#C084FC', rgb: [192, 132, 252] },
+];
+
+export interface AuroraColorOption {
+  label: string;
+  hexA: string;
+  hexB: string;
+  hexC: string;
+  crest: [number, number, number];
+}
+
+export const AURORA_COLOR_OPTIONS: AuroraColorOption[] = [
+  { label: 'Émeraude polaire', hexA: '#34F5B8', hexB: '#26D0CE', hexC: '#9E56F5', crest: [108, 248, 198] },
+  { label: 'Cyan boréal', hexA: '#38F2FF', hexB: '#2563EB', hexC: '#7C3AED', crest: [110, 232, 255] },
+  { label: 'Violet cosmique', hexA: '#C084FC', hexB: '#7C3AED', hexC: '#F43F5E', crest: [204, 152, 255] },
+  { label: 'Rose aurore', hexA: '#FF7EB6', hexB: '#EC4899', hexC: '#8B5CF6', crest: [255, 160, 206] },
+  { label: 'Rouge solaire', hexA: '#FF6B6B', hexB: '#DC2626', hexC: '#9333EA', crest: [255, 138, 138] },
+  { label: 'Or impérial', hexA: '#FFD166', hexB: '#F59E0B', hexC: '#EF4444', crest: [255, 222, 138] },
+  { label: 'Émeraude & rose', hexA: '#4ADE80', hexB: '#14B8A6', hexC: '#F472B6', crest: [134, 242, 188] },
+  { label: 'Bleu arctique', hexA: '#7DD3FC', hexB: '#3B82F6', hexC: '#A78BFA', crest: [152, 214, 255] },
+  { label: 'Arc-en-ciel polaire', hexA: '#5EEAD4', hexB: '#A78BFA', hexC: '#FB7185', crest: [176, 224, 242] },
+  { label: 'Menthe glacée', hexA: '#A7F3D0', hexB: '#34D399', hexC: '#67E8F9', crest: [178, 250, 222] },
 ];
 
 export const BELL_STYLE_OPTIONS: string[] = [
@@ -176,19 +194,6 @@ export const SNOWMAN_STYLE_OPTIONS: string[] = [
   'Viking nordique',
 ];
 
-export const YETI_STYLE_OPTIONS: string[] = [
-  'Polaire blanc',
-  'Montagnard brun',
-  'Cristal glacé',
-  'Yéti Père Noël',
-  'Forestier',
-  'Cosmique',
-  'Pirate',
-  'Roi couronné',
-  'Ninja des neiges',
-  'Barbe à papa',
-];
-
 export const ELF_STYLE_OPTIONS: string[] = [
   'Classique vert',
   'Rubis de Noël',
@@ -221,6 +226,24 @@ export const ELF_RESPAWN_LABELS: string[] = [
   '60 min',
 ];
 
+export const SNOWMAN_RESPAWN_SECONDS: number[] = [
+  0, 5, 10, 20, 30, 60, 120, 300, 600, 900, 1800,
+];
+
+export const SNOWMAN_RESPAWN_LABELS: string[] = [
+  'Immédiat',
+  '5 s',
+  '10 s',
+  '20 s',
+  '30 s',
+  '1 min',
+  '2 min',
+  '5 min',
+  '10 min',
+  '15 min',
+  '30 min',
+];
+
 export const STALACTITE_STYLE_OPTIONS: string[] = [
   '🧊 Variés (mix)',
   '💧 Lisses',
@@ -237,6 +260,9 @@ export const DEFAULT_SETTINGS: CozySettings = {
   hasbg: false,
   bgDataUrl: null,
   dim: 30,
+
+  aurora_on: true,
+  aurora_color: 0,
 
   snow_on: true,
   snow_realistic: true,
@@ -284,12 +310,6 @@ export const DEFAULT_SETTINGS: CozySettings = {
   plow_loop: false,
   plowcolor: 0,
 
-  yeti_on: true,
-  yeti_style: 0,
-  yeti_freq: 1,
-  yeti_pct: 50,
-  yeti_speed: 50,
-
   elves_on: true,
   elf_style: 0,
   elf_random_style: false,
@@ -316,6 +336,7 @@ export const DEFAULT_SETTINGS: CozySettings = {
   snowman_front: false,
   snowman_style: 0,
   size_snowman: 50,
+  snowman_respawn: 0,
   shake: 60,
 
   sounds_on: false,

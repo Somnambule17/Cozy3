@@ -209,6 +209,12 @@ class SplatParticle(
 
 class ElfSnowman(var x: Float, var size: Float, var style: Int = 0) {
     var life = 0f
+    var vx = 0f
+    var lean = 0f
+    var dustAcc = 0f
+    var endMode = 0 // 0 = standing, 1 = melting (sun), 2 = breaking apart (night)
+    var endProg = 0f
+    var debrisStep = 0
 }
 
 class GiftOpenBox(
@@ -302,7 +308,16 @@ class SnowDebris(
 class IceShard(
     var x: Float, var y: Float, var vx: Float, var vy: Float,
     var size: Float, var rot: Float, var vrot: Float,
-    var maxLife: Float, var bounced: Boolean, var mist: Boolean
+    var maxLife: Float, var bounced: Boolean, var mist: Boolean,
+    var kind: Int = 0 // 0=ice, 1=mist, 2=clod, 3=plume
+) {
+    var life: Float = 0f
+}
+
+class IcicleImpact(
+    var x: Float, var rx: Float, var depth: Float,
+    var maxLife: Float, var seed: Float,
+    var stubTilt: Float, var stubLen: Float, var stubW: Float
 ) {
     var life: Float = 0f
 }
@@ -550,54 +565,6 @@ private class CozySoundPlayer {
         }
     }
 
-    fun playYetiRoar() {
-        if (!enabled || !visible || released) return
-        exec.execute {
-            if (!enabled || !visible || released) return@execute
-            val sr = 22050
-            val durSec = 0.62f
-            val mix = FloatArray((sr * durSec).toInt())
-            // Deep chest growl / rumble
-            addTone(mix, sr, 0f, 132f, 0.24f, 0.44f, true, 66f)
-            addTone(mix, sr, 0.02f, 86f, 0.30f, 0.48f, false, 50f)
-            // Icy breath roar filtered noise
-            var bp0 = 0f
-            var prev = 0f
-            for (i in mix.indices) {
-                val tLoc = i.toFloat() / sr
-                val env = if (tLoc < 0.06f) tLoc / 0.06f else exp(-4.2f * (tLoc - 0.06f))
-                val n = Random.nextFloat() * 2f - 1f
-                bp0 = 0.58f * bp0 + 0.42f * (n - prev)
-                prev = n
-                mix[i] += bp0 * 0.26f * env
-            }
-            playMix(sr, mix, (durSec * 1000).toLong())
-        }
-    }
-
-    fun playYetiSlide() {
-        if (!enabled || !visible || released) return
-        exec.execute {
-            if (!enabled || !visible || released) return@execute
-            val sr = 22050
-            val durSec = 0.72f
-            val mix = FloatArray((sr * durSec).toInt())
-            // Comic descending boop + snowy whoosh
-            addTone(mix, sr, 0f, 260f, 0.24f, 0.34f, false, 92f)
-            var bp0 = 0f
-            var prev = 0f
-            for (i in mix.indices) {
-                val tLoc = i.toFloat() / sr
-                val env = if (tLoc < 0.05f) tLoc / 0.05f else exp(-3.4f * (tLoc - 0.05f))
-                val n = Random.nextFloat() * 2f - 1f
-                bp0 = 0.66f * bp0 + 0.34f * (n - prev)
-                prev = n
-                mix[i] += bp0 * 0.22f * env
-            }
-            playMix(sr, mix, (durSec * 1000).toLong())
-        }
-    }
-
     fun playSantaHoHoHo() {
         if (!enabled || !visible || released) return
         exec.execute {
@@ -670,6 +637,30 @@ class SnowWallpaperService : WallpaperService() {
         private var visible = false
         private var sky: LinearGradient? = null
         private var moonGlow: RadialGradient? = null
+        private var smoothDt = 0.0167f
+        private val screenXfer = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+        private var auroraOn = true
+        private var auroraColor = 0
+        private var auroraSpriteColor = -1
+        private var auroraBmp: Bitmap? = null
+        private var auroraCanvas: Canvas? = null
+        private var auroraW = 0
+        private var auroraH = 0
+        private var auroraRayBmps: Array<Bitmap>? = null
+        private var auroraRimBmp: Bitmap? = null
+        private var auroraWashBmp: Bitmap? = null
+        private val auroraPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        private val auroraSpritePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        private val auroraMatrix = Matrix()
+        private val auroraRect = RectF()
+        private var moonArcGrad: RadialGradient? = null
+        private var moonArcKey = ""
+        private var moonStandaloneGrad: RadialGradient? = null
+        private var moonStandaloneKey = ""
+        private var mistGradCached: LinearGradient? = null
+        private var mistGradKey = ""
+        private var snowGradCached: LinearGradient? = null
+        private var snowGradKey = ""
 
         // Reglages (modifiables depuis l'appli)
         private var densityF = 1f
@@ -922,8 +913,15 @@ class SnowWallpaperService : WallpaperService() {
                 xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
             }
             val cuts = arrayOf(
-                floatArrayOf(133f,93f, 158.5f,93f, 158.5f,97.5f, 164f,97.5f, 166f,95f, 191f,95f, 191f,97.5f, 242f,97.5f, 242f,138f, 133f,138f),
-                floatArrayOf(255f,107.5f, 276f,108.5f, 295f,109.5f, 334f,109.5f, 334f,138f, 255f,138f)
+                floatArrayOf(
+                    133f,94.5f, 150f,95f, 156f,96.5f, 163f,96.5f, 166f,95.5f,
+                    184f,96f, 190f,98.5f, 200f,101.0f, 208f,101.2f, 216f,100.2f,
+                    231f,98.5f, 242f,97.5f, 242f,138f, 133f,138f
+                ),
+                floatArrayOf(
+                    255f,108.5f, 266f,109f, 278f,110.2f, 290f,110.6f, 299f,111.5f,
+                    306f,111.0f, 318f,111.2f, 330f,110.5f, 334f,110f, 334f,138f, 255f,138f
+                )
             )
             val p = Path()
             for (poly in cuts) {
@@ -936,14 +934,14 @@ class SnowWallpaperService : WallpaperService() {
             }
 
             val legSpecs = arrayOf(
-                Pair(floatArrayOf(149f, 90.0f, 0f, 0.0f, 35.5f), floatArrayOf(132f,85f, 159f,85f, 159f,117f, 132f,117f)),
-                Pair(floatArrayOf(176f, 92.0f, 0f, 0.72f, 32.1f), floatArrayOf(162f,85f, 192f,85f, 192f,123f, 162f,123f)),
-                Pair(floatArrayOf(209f, 94.5f, 0f, 3.15f, 35.5f), floatArrayOf(190f,89f, 217f,89f, 217f,104f, 219f,112f, 215f,120f, 190f,120f)),
-                Pair(floatArrayOf(220f, 94.5f, 0f, 3.92f, 34.4f), floatArrayOf(212f,89f, 229f,89f, 241f,131f, 218f,131f, 217f,112f, 214f,104f)),
-                Pair(floatArrayOf(266f, 104.5f, 1f, 0.0f, 35.5f), floatArrayOf(254f,98f, 278f,98f, 279f,136f, 254f,136f)),
-                Pair(floatArrayOf(282f, 105.5f, 1f, 0.72f, 32.1f), floatArrayOf(273f,99f, 293f,99f, 301f,137f, 279f,137f, 274f,118f)),
-                Pair(floatArrayOf(309f, 106.5f, 1f, 3.15f, 35.5f), floatArrayOf(292f,101f, 317f,101f, 313f,123f, 309f,133f, 292f,133f, 293f,120f)),
-                Pair(floatArrayOf(321f, 106.5f, 1f, 3.92f, 34.4f), floatArrayOf(312f,101f, 333f,101f, 333f,131f, 309f,131f, 312f,122f))
+                Pair(floatArrayOf(149.5f, 93.0f, 0f, 0.0f, 35.5f), floatArrayOf(141f,89f, 159f,89f, 158f,99f, 153f,108f, 148f,115.5f, 136.5f,115.5f, 136f,105f, 139.5f,97f)),
+                Pair(floatArrayOf(174.5f, 94.0f, 0f, 0.72f, 32.1f), floatArrayOf(164f,89f, 186f,89f, 184f,98f, 186f,108f, 188.5f,122f, 174f,122f, 172f,110f, 164f,99f)),
+                Pair(floatArrayOf(207.5f, 97.0f, 0f, 3.15f, 35.5f), floatArrayOf(197f,94f, 216f,94f, 216f,107f, 217f,112.5f, 213f,118f, 194f,118f, 194f,108f, 200f,104f, 198f,99f)),
+                Pair(floatArrayOf(221.0f, 97.5f, 0f, 3.92f, 34.4f), floatArrayOf(216f,94f, 233f,94f, 231f,101f, 236f,111f, 241f,129.5f, 220f,129.5f, 218f,115f, 217f,111.5f, 216f,105f)),
+                Pair(floatArrayOf(266.0f, 106.5f, 1f, 0.0f, 35.5f), floatArrayOf(257f,103f, 274f,103f, 272.5f,113f, 274f,122f, 278f,128f, 278f,135.5f, 268f,135.5f, 263f,124f, 257f,113f)),
+                Pair(floatArrayOf(281.0f, 107.0f, 1f, 0.72f, 32.1f), floatArrayOf(273f,103f, 289f,103f, 288f,113f, 291f,122f, 292.5f,126f, 292.5f,136.5f, 279.5f,136.5f, 278.5f,126f, 274f,118f)),
+                Pair(floatArrayOf(306.5f, 108.0f, 1f, 3.15f, 35.5f), floatArrayOf(299f,104f, 312.5f,104f, 312.5f,113f, 312.5f,120f, 309.5f,124f, 307.5f,134f, 292.8f,134f, 292.8f,124f, 298f,120f, 300f,114f)),
+                Pair(floatArrayOf(319.5f, 108.5f, 1f, 3.92f, 34.4f), floatArrayOf(312.5f,104f, 331f,104f, 331f,118f, 326f,125f, 319f,131f, 307.5f,131f, 309.5f,124f, 312.5f,120f, 312.5f,113f))
             )
             val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.FILL }
             val srcInPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
@@ -1045,10 +1043,23 @@ class SnowWallpaperService : WallpaperService() {
         private val fireworkFlashes = ArrayList<FireworkFlash>()
         private val addXfer = PorterDuffXfermode(PorterDuff.Mode.ADD)
         private val fireworkColors = intArrayOf(
-            Color.parseColor("#FF3B5C"), Color.parseColor("#FFD166"),
-            Color.parseColor("#38BDF8"), Color.parseColor("#4ADE80"),
-            Color.parseColor("#C084FC"), Color.parseColor("#FB923C"),
-            Color.parseColor("#F472B6"), Color.parseColor("#FFF2B2")
+            Color.parseColor("#FF2A55"), Color.parseColor("#FFD966"),
+            Color.parseColor("#00D4FF"), Color.parseColor("#10E88A"),
+            Color.parseColor("#B44CFF"), Color.parseColor("#FF6B35"),
+            Color.parseColor("#FF5EC4"), Color.parseColor("#FFF4C2"),
+            Color.parseColor("#00F5D4"), Color.parseColor("#FFE66D"),
+            Color.parseColor("#60A5FA"), Color.parseColor("#F43F5E"),
+            Color.parseColor("#A3E635"), Color.parseColor("#E879F9")
+        )
+        private val fireworkPalettes = arrayOf(
+            intArrayOf(Color.parseColor("#FF2A55"), Color.parseColor("#FFD966")),
+            intArrayOf(Color.parseColor("#00D4FF"), Color.parseColor("#E0F7FF")),
+            intArrayOf(Color.parseColor("#10E88A"), Color.parseColor("#FFE066")),
+            intArrayOf(Color.parseColor("#B44CFF"), Color.parseColor("#FF5EC4")),
+            intArrayOf(Color.parseColor("#FF6B35"), Color.parseColor("#FFE66D")),
+            intArrayOf(Color.parseColor("#00F5D4"), Color.parseColor("#F15BB5")),
+            intArrayOf(Color.parseColor("#FFFFFF"), Color.parseColor("#FFB3C6")),
+            intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#FDE047"))
         )
 
         // Neige sur les icones des applications (OFF par defaut au demarrage)
@@ -1071,10 +1082,7 @@ class SnowWallpaperService : WallpaperService() {
         private val ledgeDisabled = HashSet<Int>()
         private val chunks = ArrayList<Chunk>()
         private val pos = FloatArray(2)
-        private var yetiOn = true
-        private var yetiInterval = 480f
         private var seenPlowCall = -1L
-        private var seenYetiCall = -1L
         private var seenElvesCall = -1L
         private var seenShakeCall = -1L
 
@@ -1131,6 +1139,8 @@ class SnowWallpaperService : WallpaperService() {
         // Bonhomme de neige + interactions + audio
         private var snowmanStyle = 0
         private var snowmanScale = 0f
+        private var snowmanRespawnDelay = 0f
+        private var snowmanRespawnTimer = 0f
         private var snowmanY = 0f
         private var snowmanInit = false
         private var snowmanJumpY = 0f
@@ -1188,41 +1198,10 @@ class SnowWallpaperService : WallpaperService() {
         private var beaconPhase = 0f
         private val smokePuffs = ArrayList<Puff>()
 
-        // Yeti
-        private var yetiStyle = 0
-        private var yetiScale = 1.3f
-        private var yetiSpeed = 330f
         private val snowmanPhoto: Bitmap? by lazy {
             try { BitmapFactory.decodeResource(this@SnowWallpaperService.resources, R.drawable.snowman) } catch (e: Throwable) { null }
         }
-        private var yetiState = 0
-        private var yetiX = 0f
-        private var yetiDir = 1f
-        private var yetiTimer = 0f
-        private var yetiHit = false
-        private var lastYetiEnd = 0f
-        private var yetiRopeY = 0f
-        private var yetiRopeX = 0f
-        private var yetiRopeLen = 0f
-        private var yetiRopeVel = 0f
-        private var yetiSwingAngle = 0f
-        private var yetiSwingVel = 0f
-        private var yetiClimbPhase = 0f
-        private var yetiCrouch = 0f
-        private var yetiStepDist = 0f
-        private var yetiBreathTimer = 0f
-        // Secondary-motion spring physics for Yeti's long animated fur
-        private var yetiFurDragX = 0f
-        private var yetiFurDragY = 0f
-        private var yetiFurVelX = 0f
-        private var yetiFurVelY = 0f
-        private var yetiFurFlare = 0f
-        private var yetiFurFlareVel = 0f
-        private var yetiRoarShake = 0f
-        private val yetiTapTimes = ArrayList<Long>()
-        private var yetiFurShakeTimer = 0f
-        private var yetiSlideTimer = 0f
-        private var yetiSlideDir = 1f
+        private var screenShake = 0f
         private var tapPlowOn = true
         private var elvesOn = true
         private var elfStyle = 0
@@ -1240,6 +1219,12 @@ class SnowWallpaperService : WallpaperService() {
         private val splatParticles = ArrayList<SplatParticle>()
         private var snowSplatSize = 1f
         private var draggingElf: ElfActor? = null
+        private var draggingElfSnowman: ElfSnowman? = null
+        private var elfSmDragOffsetX = 0f
+        private var elfSmDragLastX = 0f
+        private var elfSmDragLastTimeMs = 0L
+        private var elfSmDragTiltTarget = 0f
+        private var elfSmDragTrailAcc = 0f
         private var elfDragMoved = 0f
         private var elfDragLastX = 0f
         private var elfDragLastY = 0f
@@ -1256,6 +1241,7 @@ class SnowWallpaperService : WallpaperService() {
         private var stalactiteRegenDelay = 30f
         private val icicles = ArrayList<Icicle>()
         private val iceShards = ArrayList<IceShard>()
+        private val icicleCraters = ArrayList<IcicleImpact>()
 
 
         // Secousses / chocs sur le telephone
@@ -1375,6 +1361,15 @@ class SnowWallpaperService : WallpaperService() {
             soundPlayer.release()
             choreographer.removeFrameCallback(frameCb)
             sm.unregisterListener(sensorListener)
+            auroraBmp?.recycle()
+            auroraBmp = null
+            auroraCanvas = null
+            auroraRayBmps?.forEach { it.recycle() }
+            auroraRayBmps = null
+            auroraRimBmp?.recycle()
+            auroraRimBmp = null
+            auroraWashBmp?.recycle()
+            auroraWashBmp = null
         }
 
         override fun onTouchEvent(event: MotionEvent) {
@@ -1427,6 +1422,29 @@ class SnowWallpaperService : WallpaperService() {
                             elfDragLastY = event.y
                             emitSnowBurstAt(e.x, egy - 12f * d * e.size, 6, 65f * d)
                             return
+                        }
+                    }
+                    // Grabbing an elf-built snowman to slide & lean it
+                    if (snowmanOn) {
+                        for (i in elfSnowmen.indices.reversed()) {
+                            val m = elfSnowmen[i]
+                            if (m.endMode != 0) continue
+                            val mgy = h - 4f * d - pileAt(m.x)
+                            if (
+                                abs(event.x - m.x) < 38f * d * snowmanSize &&
+                                event.y <= mgy + 14f * d &&
+                                event.y >= mgy - 84f * d * snowmanSize
+                            ) {
+                                draggingElfSnowman = m
+                                elfSmDragOffsetX = m.x - event.x
+                                elfSmDragLastX = event.x
+                                elfSmDragLastTimeMs = System.currentTimeMillis()
+                                elfSmDragTiltTarget = 0f
+                                elfSmDragTrailAcc = 0f
+                                m.vx = 0f
+                                burst(event.x, event.y)
+                                return
+                            }
                         }
                     }
                     handleTap(event.x, event.y)
@@ -1483,10 +1501,36 @@ class SnowWallpaperService : WallpaperService() {
                         dragLastTimeMs = now
                         return
                     }
+                    val heldElfSm = draggingElfSnowman
+                    if (heldElfSm != null) {
+                        val now = System.currentTimeMillis()
+                        val dtMove = max(0.008f, (now - elfSmDragLastTimeMs) / 1000f)
+                        val dx = event.x - elfSmDragLastX
+                        val lim = 28f * d * snowmanSize
+                        heldElfSm.x = (event.x + elfSmDragOffsetX).coerceIn(lim, max(lim + 1f, w - lim))
+                        heldElfSm.vx = 0f
+                        val pullVx = dx / dtMove
+                        elfSmDragTiltTarget = (pullVx / (32f * d)).coerceIn(-14f, 14f)
+                        heldElfSm.lean += (elfSmDragTiltTarget - heldElfSm.lean) * 0.45f
+                        elfSmDragTrailAcc += abs(dx)
+                        if (elfSmDragTrailAcc >= 7f * d) {
+                            elfSmDragTrailAcc = 0f
+                            val mgy = h - 4f * d - pileAt(heldElfSm.x)
+                            emitSnowBurstAt(heldElfSm.x - (if (dx >= 0f) 1f else -1f) * 8f * d, mgy - 4f * d, 2, 48f * d)
+                        }
+                        elfSmDragLastX = event.x
+                        elfSmDragLastTimeMs = now
+                        return
+                    }
                     tapStalactite(event.x, event.y)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     touchActive = false
+                    if (draggingElfSnowman != null) {
+                        draggingElfSnowman = null
+                        elfSmDragTiltTarget = 0f
+                        return
+                    }
                     val heldElf = draggingElf
                     if (heldElf != null) {
                         draggingElf = null
@@ -1556,6 +1600,8 @@ class SnowWallpaperService : WallpaperService() {
         private fun loadSettings() {
             if (w == 0 || h == 0) return
             val sp = getSharedPreferences("cozy", MODE_PRIVATE)
+            auroraOn = sp.getBoolean("aurora_on", true)
+            auroraColor = sp.getInt("aurora_color", 0).coerceIn(0, 9)
             snowOn = sp.getBoolean("snow_on", true)
             snowRealistic = sp.getBoolean("snow_realistic", true)
             snowmanOn = sp.getBoolean("snowman_on", true)
@@ -1630,12 +1676,14 @@ class SnowWallpaperService : WallpaperService() {
             plowBounceAmp = (sp.getInt("plow_bounce", 20).coerceIn(0, 100) / 100f) * 5.5f * d
             snowmanStyle = sp.getInt("snowman_style", 0).coerceIn(0, 9)
             snowmanSize = (50 + sp.getInt("size_snowman", 50)) / 100f
+            val smRespSec = floatArrayOf(0f, 5f, 10f, 20f, 30f, 60f, 120f, 300f, 600f, 900f, 1800f)
+            val smRespIdx = sp.getInt("snowman_respawn", 0).coerceIn(0, smRespSec.lastIndex)
+            snowmanRespawnDelay = smRespSec[smRespIdx]
+            snowmanRespawnTimer = min(snowmanRespawnTimer, snowmanRespawnDelay)
             for (m in elfSnowmen) {
                 if (m.style == snowmanStyle) m.style = pickElfSnowmanStyle()
                 m.size = snowmanSize
             }
-            yetiScale = sp.getInt("yeti_pct", 50) / 100f
-            yetiSpeed = 120f + 440f * sp.getInt("yeti_speed", 50) / 100f
             sceneIdx = sp.getInt("scene", 0).coerceIn(0, 7)
             cycleOn = sp.getBoolean("cycle_on", true)
             simHour = sp.getInt("sim_hour", 0)
@@ -1710,8 +1758,6 @@ class SnowWallpaperService : WallpaperService() {
             cBody = bodyColors[pc]
             cBodyDark = bodyDarks[pc]
             cBodyLight = bodyLights[pc]
-            yetiOn = sp.getBoolean("yeti_on", true)
-            yetiStyle = sp.getInt("yeti_style", 0).coerceIn(0, 9)
             elvesOn = sp.getBoolean("elves_on", true)
             elfStyle = sp.getInt("elf_style", 0).coerceIn(0, 9)
             elfRandomStyle = sp.getBoolean("elf_random_style", false)
@@ -1726,12 +1772,6 @@ class SnowWallpaperService : WallpaperService() {
             }
             elfSpeed = 0.3f + 1.4f * sp.getInt("elf_speed", 50) / 100f
             elfScale = 0.25f + 1.25f * sp.getInt("elf_size", 50) / 100f
-            yetiInterval = when (sp.getInt("yeti_freq", 1)) {
-                0 -> 900f
-                1 -> 480f
-                2 -> 240f
-                else -> 90f
-            }
             // appels manuels depuis l'appli (boutons de test)
             val cp = sp.getLong("call_plow", 0L)
             if (seenPlowCall == -1L) {
@@ -1739,13 +1779,6 @@ class SnowWallpaperService : WallpaperService() {
             } else if (cp != seenPlowCall) {
                 seenPlowCall = cp
                 if (!plowing) startPlow()
-            }
-            val cy = sp.getLong("call_yeti", 0L)
-            if (seenYetiCall == -1L) {
-                seenYetiCall = cy
-            } else if (cy != seenYetiCall) {
-                seenYetiCall = cy
-                startYeti()
             }
             val ce = sp.getLong("call_elves", 0L)
             if (seenElvesCall == -1L) {
@@ -1993,15 +2026,16 @@ class SnowWallpaperService : WallpaperService() {
                 )
             }
 
-            val shellCount = if (Random.nextFloat() < 0.32f) 2 else 1
+            val shellCount = if (Random.nextFloat() < 0.48f) 2 else 1
             for (s in 0 until shellCount) {
-                val fwStyle = Random.nextInt(5) // 0=chrysanthemum, 1=willow, 2=crackle, 3=ring, 4=crossette
+                val fwStyle = Random.nextInt(14) // 0=chrysanthemum, 1=willow, 2=crackle, 3=saturn, 4=crossette, 5=palm, 6=strobe, 7=rainbow, 8=heart, 9=star, 10=spiral, 11=kamuro, 12=butterfly, 13=snowflake
+                val pal = fireworkPalettes[Random.nextInt(fireworkPalettes.size)]
                 val primaryColor = when {
                     s == 0 && fwStyle == 1 -> Color.parseColor("#FFD670")
-                    s == 0 && Random.nextFloat() < 0.55f -> g.body
-                    else -> fireworkColors[Random.nextInt(fireworkColors.size)]
+                    s == 0 && Random.nextFloat() < 0.35f -> g.body
+                    else -> pal[0]
                 }
-                val secondaryColor = if (s == 0) g.ribbon else fireworkColors[Random.nextInt(fireworkColors.size)]
+                val secondaryColor = if (s == 0 && Random.nextFloat() < 0.35f) g.ribbon else pal[1]
 
                 val startY = g.y - g.size * 0.85f
                 val minTargetY = 48f * d
@@ -2031,8 +2065,8 @@ class SnowWallpaperService : WallpaperService() {
 
             fireworkFlashes.add(
                 FireworkFlash(
-                    cx, cy, (if (fwStyle == 1) 105f else 92f) * d,
-                    0f, 0.44f, 132f * d, primaryColor, true
+                    cx, cy, (if (fwStyle == 1 || fwStyle == 7) 128f else 108f) * d,
+                    0f, 0.48f, 152f * d, primaryColor, true
                 )
             )
 
@@ -2057,7 +2091,7 @@ class SnowWallpaperService : WallpaperService() {
                 drag: Float, grav: Float, kind: Int, emberAcc: Float = -1f,
                 splitTime: Float = -1f, strobeFreq: Float = -1f
             ) {
-                if (fireworkSparks.size >= 900) return
+                if (fireworkSparks.size >= 1300) return
                 val sp = FireworkSpark(
                     cx, cy, vx, vy, r, col, 0f, maxLife,
                     Random.nextFloat() * 12f, drag, grav, kind, emberAcc, false, splitTime, strobeFreq
@@ -2118,13 +2152,167 @@ class SnowWallpaperService : WallpaperService() {
                         val spd = (65f + Random.nextFloat() * 48f) * d
                         addSpark(cos(a) * spd, sin(a) * spd, (1.5f + Random.nextFloat()) * d, secondaryColor, 0.8f + Random.nextFloat() * 0.25f, 2.1f, 118f * d, 0)
                     }
+                    // Second perpendicular Saturn inner ring
+                    val roll2 = roll + PI.toFloat() * 0.5f
+                    val cosR2 = cos(roll2)
+                    val sinR2 = sin(roll2)
+                    val baseSpd2 = 132f * d
+                    for (i in 0 until 26) {
+                        val a = (i / 26f) * 6.283185f
+                        val rx = cos(a) * baseSpd2
+                        val ry = sin(a) * baseSpd2 * 0.48f
+                        addSpark(rx * cosR2 - ry * sinR2, rx * sinR2 + ry * cosR2, (1.7f + Random.nextFloat() * 0.8f) * d, secondaryColor, 0.92f + Random.nextFloat() * 0.25f, 1.98f, 122f * d, 0, 0f)
+                    }
                 }
-                else -> { // crossette
+                4 -> { // crossette
                     val count = 12
                     for (i in 0 until count) {
                         val ang = (i.toFloat() / count) * 6.283185f + (Random.nextFloat() - 0.5f) * 0.16f
                         val spd = (170f + Random.nextFloat() * 45f) * d
                         addSpark(cos(ang) * spd, sin(ang) * spd, (2.6f + Random.nextFloat() * 0.9f) * d, primaryColor, 0.95f + Random.nextFloat() * 0.18f, 1.55f, 135f * d, 3, 0f, 0.36f + Random.nextFloat() * 0.1f)
+                    }
+                }
+                5 -> { // palm fronds
+                    val fronds = 10
+                    for (f in 0 until fronds) {
+                        val ang = (f.toFloat() / fronds) * 6.283185f + (Random.nextFloat() - 0.5f) * 0.2f
+                        for (k in 0 until 5) {
+                            val spd = (120f + k * 28f + Random.nextFloat() * 18f) * d
+                            val col = if (k >= 3) secondaryColor else primaryColor
+                            addSpark(cos(ang) * spd, sin(ang) * spd - 28f * d, (2.8f - k * 0.28f) * d, col, 1.42f + k * 0.08f + Random.nextFloat() * 0.2f, 1.32f, 175f * d, 1, 0f)
+                        }
+                    }
+                }
+                6 -> { // multi-color strobe bouquet
+                    val count = 64
+                    for (i in 0 until count) {
+                        val ang = Random.nextFloat() * 6.283185f
+                        val spd = (75f + Random.nextFloat() * 195f) * d
+                        val col = when (i % 3) {
+                            0 -> primaryColor
+                            1 -> secondaryColor
+                            else -> fireworkColors[i % fireworkColors.size]
+                        }
+                        addSpark(cos(ang) * spd, sin(ang) * spd, (2.0f + Random.nextFloat() * 1.4f) * d, col, 1.15f + Random.nextFloat() * 0.55f, 2.15f, 112f * d, 2, -1f, -1f, 26f + Random.nextFloat() * 28f)
+                    }
+                }
+                7 -> { // full-spectrum rainbow peony with white-hot core
+                    val outerCount = 68
+                    for (i in 0 until outerCount) {
+                        val ang = (i.toFloat() / outerCount) * 6.283185f + (Random.nextFloat() - 0.5f) * 0.08f
+                        val spd = (165f + Random.nextFloat() * 88f) * d
+                        val col = fireworkColors[i % fireworkColors.size]
+                        addSpark(cos(ang) * spd, sin(ang) * spd, (2.1f + Random.nextFloat() * 1.2f) * d, col, 1.18f + Random.nextFloat() * 0.42f, 1.98f, 132f * d, 0, 0f)
+                    }
+                    for (i in 0 until 22) {
+                        val ang = (i / 22f) * 6.283185f
+                        val spd = (72f + Random.nextFloat() * 34f) * d
+                        addSpark(cos(ang) * spd, sin(ang) * spd, (1.7f + Random.nextFloat() * 0.9f) * d, Color.WHITE, 0.72f + Random.nextFloat() * 0.25f, 2.25f, 115f * d, 0)
+                    }
+                }
+                8 -> { // heart
+                    val count = 58
+                    val scale = 12.2f * d
+                    val heartCol = if (Random.nextFloat() < 0.5f) Color.parseColor("#FF2A6D") else primaryColor
+                    for (i in 0 until count) {
+                        val th = (i.toFloat() / count) * 6.283185f
+                        val sn = sin(th)
+                        val hx = 16f * sn * sn * sn
+                        val hy = -(13f * cos(th) - 5f * cos(2f * th) - 2f * cos(3f * th) - cos(4f * th))
+                        addSpark(hx * scale, hy * scale, (2.3f + Random.nextFloat() * 0.9f) * d, heartCol, 1.25f + Random.nextFloat() * 0.35f, 2.05f, 88f * d, 0, 0f)
+                    }
+                    val softWhite = Color.parseColor("#FFE8F0")
+                    for (i in 0 until 18) {
+                        val a = Random.nextFloat() * 6.283185f
+                        val spd = (35f + Random.nextFloat() * 55f) * d
+                        addSpark(cos(a) * spd, sin(a) * spd, (1.5f + Random.nextFloat() * 0.8f) * d, softWhite, 0.9f + Random.nextFloat() * 0.28f, 2.2f, 82f * d, 0)
+                    }
+                }
+                9 -> { // 5-pointed star
+                    val points = 5
+                    val total = 60
+                    val rot0 = -PI.toFloat() * 0.5f + (Random.nextFloat() - 0.5f) * 0.35f
+                    val rOuter = 215f * d
+                    val rInner = 88f * d
+                    for (i in 0 until total) {
+                        val seg = (i.toFloat() / total) * points
+                        val segIdx = seg.toInt()
+                        val segT = seg - segIdx
+                        val a0 = rot0 + (segIdx.toFloat() / points) * 6.283185f
+                        val aMid = rot0 + ((segIdx + 0.5f) / points) * 6.283185f
+                        val a1 = rot0 + ((segIdx + 1f) / points) * 6.283185f
+                        val ax = if (segT < 0.5f) cos(a0) * rOuter else cos(aMid) * rInner
+                        val ay = if (segT < 0.5f) sin(a0) * rOuter else sin(aMid) * rInner
+                        val bx = if (segT < 0.5f) cos(aMid) * rInner else cos(a1) * rOuter
+                        val by = if (segT < 0.5f) sin(aMid) * rInner else sin(a1) * rOuter
+                        val u = if (segT < 0.5f) segT * 2f else (segT - 0.5f) * 2f
+                        val tipSpark = segT < 0.08f || segT > 0.92f
+                        addSpark(
+                            ax + (bx - ax) * u, ay + (by - ay) * u,
+                            (if (tipSpark) 2.9f else 2.0f) * d,
+                            if (tipSpark) Color.WHITE else primaryColor,
+                            1.2f + Random.nextFloat() * 0.3f, 2.02f, 96f * d, 0, 0f
+                        )
+                    }
+                }
+                10 -> { // triple-arm spiral galaxy
+                    val arms = 3
+                    val perArm = 22
+                    for (arm in 0 until arms) {
+                        val baseA = (arm.toFloat() / arms) * 6.283185f
+                        for (k in 0 until perArm) {
+                            val frac = k.toFloat() / (perArm - 1)
+                            val ang = baseA + frac * 6.7544f
+                            val spd = (48f + frac * 198f) * d
+                            val col = fireworkColors[(k + arm * 4) % fireworkColors.size]
+                            addSpark(cos(ang) * spd, sin(ang) * spd, (1.6f + frac * 1.4f) * d, col, 1.05f + frac * 0.55f, 1.85f, 108f * d, 0, 0f)
+                        }
+                    }
+                }
+                11 -> { // kamuro golden brocade canopy
+                    val kamuroCols = intArrayOf(
+                        Color.parseColor("#FFF1B8"), Color.parseColor("#FFD670"),
+                        Color.parseColor("#F59E0B"), Color.parseColor("#FDE68A")
+                    )
+                    val count = 78
+                    for (i in 0 until count) {
+                        val ang = (i.toFloat() / count) * 6.283185f + (Random.nextFloat() - 0.5f) * 0.12f
+                        val spd = (95f + Random.nextFloat() * 155f) * d
+                        val col = kamuroCols[i % kamuroCols.size]
+                        addSpark(cos(ang) * spd, sin(ang) * spd - 22f * d, (2.0f + Random.nextFloat() * 1.3f) * d, col, 1.75f + Random.nextFloat() * 0.65f, 1.35f, 158f * d, 1, 0f)
+                    }
+                }
+                12 -> { // symmetrical butterfly
+                    val count = 64
+                    val scale = 68f * d
+                    for (i in 0 until count) {
+                        val th = (i.toFloat() / count) * 6.283185f
+                        val s12 = sin(th / 12f)
+                        val r = exp(cos(th)) - 2f * cos(4f * th) - s12 * s12 * s12 * s12 * s12
+                        val vx = sin(th) * r * scale
+                        val vy = -cos(th) * r * scale
+                        val col = if (abs(sin(th)) > 0.65f) secondaryColor else primaryColor
+                        addSpark(vx, vy, (2.1f + Random.nextFloat() * 0.9f) * d, col, 1.25f + Random.nextFloat() * 0.35f, 2.04f, 90f * d, 0, 0f)
+                    }
+                }
+                else -> { // 6-branch winter snowflake
+                    val iceCols = intArrayOf(Color.WHITE, Color.parseColor("#BAE6FD"), Color.parseColor("#38BDF8"))
+                    val iceSoft = Color.parseColor("#E0F7FF")
+                    for (b in 0 until 6) {
+                        val ang = (b.toFloat() / 6f) * 6.283185f - PI.toFloat() * 0.5f
+                        val cosA = cos(ang)
+                        val sinA = sin(ang)
+                        for (k in 1..7) {
+                            val dist = k * 31f * d
+                            addSpark(cosA * dist, sinA * dist, (if (k == 7) 2.8f else 1.9f) * d, iceCols[k % iceCols.size], 1.28f + Random.nextFloat() * 0.28f, 2.02f, 78f * d, 0, 0f)
+                            if (k == 3 || k == 5) {
+                                val barbLen = (if (k == 3) 42f else 34f) * d
+                                for (sgn in intArrayOf(-1, 1)) {
+                                    val ba = ang + sgn * 0.95f
+                                    addSpark(cosA * dist + cos(ba) * barbLen, sinA * dist + sin(ba) * barbLen, 1.7f * d, iceSoft, 1.18f + Random.nextFloat() * 0.25f, 2.05f, 78f * d, 0)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -2306,9 +2494,6 @@ class SnowWallpaperService : WallpaperService() {
                     }
                 }
             }
-            // Interaction Yéti (avant l'anti-rebond pour capter le triple-tap de glissade !)
-            if (hitTestAndInteractYeti(x, y)) return
-
             val nowTap = System.currentTimeMillis()
             if (nowTap - lastTapMs < 220L) {
                 burst(x, y)
@@ -2416,92 +2601,6 @@ class SnowWallpaperService : WallpaperService() {
             }
         }
 
-        private fun hitTestAndInteractYeti(x: Float, y: Float): Boolean {
-            if (yetiState == 0 || yetiState == 6 || yetiState == 7) return false
-            val ys = yetiScale
-            val bodyScale = ys * d
-
-            if (yetiState == 1 || yetiState == 5) {
-                val handRopeY = max(0f, yetiRopeY - 58f * bodyScale)
-                val pt = getRopePointAt(handRopeY, max(1f, yetiRopeLen), false)
-                val cy = yetiRopeY - 38f * bodyScale
-                if (abs(x - pt.first) <= 50f * bodyScale && abs(y - cy) <= 62f * bodyScale) {
-                    val pushDir = if (x <= pt.first) 1f else -1f
-                    yetiSwingVel += pushDir * 2.85f
-                    val maxRopeY = h - pileAt(yetiRopeX) - 10f * d
-                    yetiRopeY = min(maxRopeY, yetiRopeY + (if (yetiState == 1) 18f else 14f) * d)
-                    yetiFurShakeTimer = 0.65f
-                    yetiFurFlareVel += 11f
-                    emitSnowBurstAt(pt.first, cy, 14, 125f * d)
-                    emitFunPopups(pt.first, cy - 28f * bodyScale, 5, true)
-                    soundPlayer.playYetiRoar()
-                    vibratePattern(longArrayOf(0L, 70L, 28L, 55L))
-                    burst(pt.first, cy)
-                    return true
-                }
-                return false
-            }
-
-            val gy = h - 4f * d - pileAt(yetiX)
-            if (abs(x - yetiX) > 54f * bodyScale || y < gy - 104f * bodyScale || y > gy + 16f * d) return false
-
-            val now = System.currentTimeMillis()
-            yetiTapTimes.add(now)
-            yetiTapTimes.removeAll { now - it > 1100L }
-
-            // Triple-tap rapide : glissade comique sur les fesses !
-            if (yetiTapTimes.size >= 3 && yetiSlideTimer <= 0f) {
-                yetiTapTimes.clear()
-                yetiSlideTimer = 0.98f
-                yetiSlideDir = if (x <= yetiX) 1f else -1f
-                yetiDir = yetiSlideDir
-                yetiCrouch = 0.9f
-                yetiFurShakeTimer = 0.85f
-                yetiFurFlareVel += 15f
-                yetiFurVelX -= 45f
-                yetiFurVelY -= 28f
-                emitSnowBurstAt(yetiX, gy - 26f * bodyScale, 18, 155f * d)
-                emitFunPopups(yetiX, gy - 60f * bodyScale, 8, true)
-                soundPlayer.playYetiSlide()
-                vibratePattern(longArrayOf(0L, 90L, 40L, 130L))
-                burst(yetiX, gy - 32f * bodyScale)
-                return true
-            }
-
-            // Simple tap : secousse des poils + rugissement givré + sauvetage du bonhomme
-            yetiFurShakeTimer = 0.72f
-            yetiFurFlareVel += 12f
-            yetiFurVelY -= 26f
-            yetiFurVelX += (if (x <= yetiX) -1f else 1f) * 32f
-            emitSnowBurstAt(yetiX, gy - 44f * bodyScale, 14, 130f * d)
-            val mouthX = yetiX + yetiDir * 14f * bodyScale
-            val mouthY = gy - 58f * bodyScale
-            for (k in 0 until 6) {
-                if (puffs.size >= 340) break
-                puffs.add(
-                    Puff(
-                        mouthX + yetiDir * k * 2.5f * d,
-                        mouthY + (Random.nextFloat() - 0.5f) * 4f * d,
-                        yetiDir * (38f + Random.nextFloat() * 44f) * d,
-                        -(12f + Random.nextFloat() * 22f) * d,
-                        0.48f + Random.nextFloat() * 0.28f,
-                        (2.4f + Random.nextFloat() * 2.6f) * d * max(0.7f, ys),
-                        true
-                    )
-                )
-            }
-            soundPlayer.playYetiRoar()
-            vibratePattern(longArrayOf(0L, 80L, 30L, 100L))
-            burst(yetiX, gy - 40f * bodyScale)
-            if (yetiState == 2) {
-                yetiState = 4
-                yetiTimer = 0f
-                emitFunPopups(yetiX, gy - 70f * bodyScale, 6, true)
-            } else {
-                emitFunPopups(yetiX, gy - 68f * bodyScale, 4, true)
-            }
-            return true
-        }
         // Onde de choc : les flocons autour du doigt sont repousses dans toutes les directions
         private fun burst(x: Float, y: Float) {
             val rb = 110f * d
@@ -3347,62 +3446,103 @@ class SnowWallpaperService : WallpaperService() {
                 }
                 if (sp.life >= sp.maxLife || sp.y > h + 20f * d) splatParticles.removeAt(i)
             }
+            val elfLim = 28f * d * snowmanSize
             for (i in elfSnowmen.indices.reversed()) {
-                elfSnowmen[i].life += dt
-                if (elfSnowmen[i].life > 180f) elfSnowmen.removeAt(i)
-            }
-        }
-        private fun startYeti() {
-            if (w == 0 || yetiState != 0 || !isSnowmanStanding()) return
-            val minMargin = 45f * d
-            val minDistFromSnowman = min(w * 0.28f, 105f * d)
-            var candidate = minMargin + Random.nextFloat() * max(10f, w - 2f * minMargin)
-            for (tries in 0 until 12) {
-                if (abs(candidate - snowmanX) >= minDistFromSnowman) break
-                candidate = minMargin + Random.nextFloat() * max(10f, w - 2f * minMargin)
-            }
-            if (abs(candidate - snowmanX) < minDistFromSnowman) {
-                val spaceRight = w - minMargin - snowmanX
-                val spaceLeft = snowmanX - minMargin
-                candidate = if (spaceRight >= spaceLeft) {
-                    min(w - minMargin, snowmanX + minDistFromSnowman)
-                } else {
-                    max(minMargin, snowmanX - minDistFromSnowman)
+                val m = elfSnowmen[i]
+                m.life += dt
+                when (m.endMode) {
+                    0 -> {
+                        if (m === draggingElfSnowman) {
+                            if (System.currentTimeMillis() - elfSmDragLastTimeMs > 45L) {
+                                elfSmDragTiltTarget *= max(0f, 1f - 12f * dt)
+                            }
+                            m.lean += (elfSmDragTiltTarget - m.lean) * min(1f, 14f * dt)
+                        } else if (tiltManOn && abs(tilt) > tiltThr) {
+                            m.vx += tilt * 1050f * d * dt
+                            m.vx *= max(0f, 1f - 1.15f * dt)
+                            m.x += m.vx * dt
+                            if (m.x < elfLim) {
+                                m.x = elfLim
+                                m.vx = abs(m.vx) * 0.25f
+                            }
+                            if (m.x > w - elfLim) {
+                                m.x = w - elfLim
+                                m.vx = -abs(m.vx) * 0.25f
+                            }
+                            val leanTarget = (m.vx / (24f * d)).coerceIn(-14f, 14f)
+                            m.lean += (leanTarget - m.lean) * min(1f, 10f * dt)
+                            m.dustAcc += abs(m.vx) * dt
+                            if (m.dustAcc >= 9f * d && abs(m.vx) > 14f * d) {
+                                m.dustAcc = 0f
+                                val mgy = h - 4f * d - pileAt(m.x)
+                                emitSnowBurstAt(m.x - (if (m.vx >= 0f) 1f else -1f) * 9f * d, mgy - 4f * d, 2, 46f * d)
+                            }
+                        } else if (abs(m.vx) > 4f * d) {
+                            m.x += m.vx * dt
+                            m.vx *= max(0f, 1f - 3.4f * dt)
+                            if (m.x < elfLim) {
+                                m.x = elfLim
+                                m.vx = abs(m.vx) * 0.25f
+                            }
+                            if (m.x > w - elfLim) {
+                                m.x = w - elfLim
+                                m.vx = -abs(m.vx) * 0.25f
+                            }
+                            val leanTarget = (m.vx / (24f * d)).coerceIn(-14f, 14f)
+                            m.lean += (leanTarget - m.lean) * min(1f, 10f * dt)
+                            m.dustAcc += abs(m.vx) * dt
+                            if (m.dustAcc >= 10f * d && abs(m.vx) > 14f * d) {
+                                m.dustAcc = 0f
+                                val mgy = h - 4f * d - pileAt(m.x)
+                                emitSnowBurstAt(m.x - (if (m.vx >= 0f) 1f else -1f) * 9f * d, mgy - 4f * d, 1, 38f * d)
+                            }
+                        } else {
+                            m.vx = 0f
+                            m.lean += (0f - m.lean) * min(1f, 8f * dt)
+                            if (abs(m.lean) < 0.2f) m.lean = 0f
+                        }
+                        if (m.life >= 30f) {
+                            if (draggingElfSnowman === m) draggingElfSnowman = null
+                            m.endMode = if (nightF > 0.45f) 2 else 1
+                            m.endProg = 0f
+                            m.debrisStep = 0
+                        }
+                    }
+                    1 -> {
+                        m.endProg = min(1f, m.endProg + dt / 5.5f)
+                        m.lean *= max(0f, 1f - 4f * dt)
+                        val dripProb = dt * 4.5f
+                        if (Random.nextFloat() < dripProb) {
+                            val mgy = h - 4f * d - pileAt(m.x)
+                            emitSnowBurstAt(m.x + (Random.nextFloat() - 0.5f) * 18f * d, mgy - 3f * d, 1, 20f * d)
+                        }
+                        if (m.endProg >= 1f) elfSnowmen.removeAt(i)
+                    }
+                    else -> {
+                        m.endProg = min(1f, m.endProg + dt / 5.0f)
+                        val step = (m.endProg * 5f).toInt()
+                        if (step > m.debrisStep) {
+                            m.debrisStep = step
+                            val mgy = h - 4f * d - pileAt(m.x)
+                            emitSnowBurstAt(m.x, mgy - (26f - step * 4f) * d * snowmanSize, 6, 85f * d)
+                        }
+                        if (m.endProg >= 1f) elfSnowmen.removeAt(i)
+                    }
                 }
             }
-            yetiRopeX = candidate
-            yetiX = yetiRopeX
-            yetiDir = if (snowmanX >= yetiX) 1f else -1f
-            yetiRopeY = 0f
-            yetiRopeLen = 12f * d
-            yetiRopeVel = 180f * d
-            yetiSwingAngle = (if (Random.nextBoolean()) 1f else -1f) * 0.035f
-            yetiSwingVel = 0f
-            yetiClimbPhase = 0f
-            yetiCrouch = 0f
-            yetiStepDist = 0f
-            yetiBreathTimer = 0.2f
-            yetiFurDragX = 0f
-            yetiFurDragY = -3f
-            yetiFurVelX = 0f
-            yetiFurVelY = 0f
-            yetiFurFlare = 0f
-            yetiFurFlareVel = 0f
-            yetiRoarShake = 0f
-            yetiTapTimes.clear()
-            yetiFurShakeTimer = 0f
-            yetiSlideTimer = 0f
-            yetiSlideDir = 1f
-            yetiState = 6 // Unroll braided rope from the top
-            yetiTimer = 0f
-            yetiHit = false
         }
 
         private fun step(nowNanos: Long) {
             if (w == 0 || h == 0) return
-            val dt = if (lastT == 0L) 0.0167f else min(0.05f, (nowNanos - lastT) / 1e9f)
+            val rawDt = if (lastT == 0L) 0.0167f else (nowNanos - lastT) / 1e9f
             lastT = nowNanos
-            update(dt)
+            if (rawDt > 0f && rawDt < 0.25f) {
+                val clamped = min(0.05f, max(0.001f, rawDt))
+                smoothDt = smoothDt * 0.72f + clamped * 0.28f
+            } else if (rawDt >= 0.25f) {
+                smoothDt = 0.0167f
+            }
+            update(smoothDt)
             draw()
         }
 
@@ -3413,8 +3553,28 @@ class SnowWallpaperService : WallpaperService() {
             beaconPhase += dt
             updatePlowEffects(dt)
             updateFireworks(dt)
+            if (elvesOn && elves.isNotEmpty() && puffs.size < 320 && nightF > 0.25f) {
+                val breathProb = dt * 0.72f
+                for (e in elves) {
+                    if (Random.nextFloat() < breathProb) {
+                        val eDir = if (e.dir >= 0f) 1f else -1f
+                        puffs.add(
+                            Puff(
+                                e.x + eDir * 8f * d * e.size,
+                                h - 4f * d - pileAt(e.x) - e.jumpY - 29f * d * e.size,
+                                (eDir * 12f + snowGust * 0.35f) * d,
+                                -(10f + Random.nextFloat() * 10f) * d,
+                                0.42f + Random.nextFloat() * 0.2f,
+                                (1.2f + Random.nextFloat() * 1.0f) * d * max(0.7f, e.size),
+                                false
+                            )
+                        )
+                    }
+                }
+            }
             if (bellOn) {
-                val targetIdle = (sin(t * 1.25f) * 0.038f + sin(t * 2.15f + 0.7f) * 0.015f) + tilt * 0.14f
+                val gustSway = (snowGust / max(1f, 140f * d)).coerceIn(-0.22f, 0.22f)
+                val targetIdle = (sin(t * 1.25f) * 0.038f + sin(t * 2.15f + 0.7f) * 0.015f) + tilt * 0.14f + gustSway
                 val bellAccel = -46f * (bellAngle - targetIdle) - 1.75f * bellAngVel
                 bellAngVel += bellAccel * dt
                 bellAngle += bellAngVel * dt
@@ -3557,39 +3717,46 @@ class SnowWallpaperService : WallpaperService() {
                 rollAngle = 0f
             } else if (tiltManOn && snowmanScale >= 0.9f && abs(tilt) > tiltThr) {
                 snowmanVx += tilt * 1100f * d * dt
-                snowmanVx *= (1f - 0.6f * dt).coerceAtLeast(0f)
+                snowmanVx *= (1f - 1.15f * dt).coerceAtLeast(0f)
                 snowmanX += snowmanVx * dt
                 if (snowmanX < lim) {
                     snowmanX = lim
-                    snowmanVx = abs(snowmanVx) * 0.3f
+                    snowmanVx = abs(snowmanVx) * 0.25f
                 }
                 if (snowmanX > w - lim) {
                     snowmanX = w - lim
-                    snowmanVx = -abs(snowmanVx) * 0.3f
+                    snowmanVx = -abs(snowmanVx) * 0.25f
                 }
-                rollAngle += snowmanVx * dt / (36f * d * snowmanSize) * 57.2958f
+                rollAngle = 0f
+                val leanTarget = (snowmanVx / (24f * d)).coerceIn(-14f, 14f)
+                wobbleA += (leanTarget - wobbleA) * min(1f, 10f * dt)
+                wobbleV = 0f
+                val dustProb = min(0.95f, abs(snowmanVx) / (155f * d))
+                if (abs(snowmanVx) > 12f * d && Random.nextFloat() < dustProb) {
+                    emitSnowmanPowder(1, if (snowmanVx >= 0f) 1f else -1f)
+                }
             } else if (abs(snowmanVx) > 4f * d) {
-                val prevX = snowmanX
                 snowmanX += snowmanVx * dt
-                snowmanVx *= max(0f, 1f - 3.2f * dt)
+                snowmanVx *= max(0f, 1f - 3.4f * dt)
                 if (snowmanX < lim) {
                     snowmanX = lim
-                    snowmanVx = abs(snowmanVx) * 0.35f
+                    snowmanVx = abs(snowmanVx) * 0.25f
                 }
                 if (snowmanX > w - lim) {
                     snowmanX = w - lim
-                    snowmanVx = -abs(snowmanVx) * 0.35f
+                    snowmanVx = -abs(snowmanVx) * 0.25f
                 }
-                val dxF = snowmanX - prevX
-                rollAngle += (dxF / (38f * d * snowmanSize)) * 57.2958f * 0.55f
-                if (Random.nextFloat() < min(0.85f, abs(snowmanVx) / (190f * d))) {
+                rollAngle = 0f
+                val leanTarget = (snowmanVx / (24f * d)).coerceIn(-14f, 14f)
+                wobbleA += (leanTarget - wobbleA) * min(1f, 10f * dt)
+                wobbleV = 0f
+                val dustProb = min(0.85f, abs(snowmanVx) / (175f * d))
+                if (Random.nextFloat() < dustProb) {
                     emitSnowmanPowder(1, if (snowmanVx >= 0f) 1f else -1f)
                 }
             } else {
                 snowmanVx = 0f
-                val tgtA = Math.round(rollAngle / 360f) * 360f
-                rollAngle += (tgtA - rollAngle) * min(1f, 4f * dt)
-                if (abs(rollAngle - tgtA) < 0.5f) rollAngle = 0f
+                rollAngle = 0f
             }
 
             if (!draggingSnowman && (snowmanJumpY > 0f || snowmanJumpVy != 0f)) {
@@ -3621,7 +3788,8 @@ class SnowWallpaperService : WallpaperService() {
             } else {
                 snowmanY += (target - snowmanY) * min(1f, 6f * dt)
             }
-            if (!collapsed && !standingUp && pileAt(sx) >= 6f * d && snowmanScale < 1f) {
+            if (snowmanRespawnTimer > 0f) snowmanRespawnTimer = max(0f, snowmanRespawnTimer - dt)
+            if (!collapsed && !standingUp && snowmanRespawnTimer <= 0f && pileAt(sx) >= 6f * d && snowmanScale < 1f) {
                 snowmanScale = min(1f, snowmanScale + dt / 3f)
             }
             if (collapsed || standingUp) {
@@ -4051,318 +4219,7 @@ class SnowWallpaperService : WallpaperService() {
                 if (fp.life >= fp.maxLife) funPopups.removeAt(i)
             }
 
-            // Le Yeti descend le long d'une corde tressee uniquement si le bonhomme est debout
-            yetiFurShakeTimer = max(0f, yetiFurShakeTimer - dt)
-            if (yetiState == 0) {
-                if (yetiOn && yetiInterval > 0f && isSnowmanStanding() &&
-                    t - lastYetiEnd > yetiInterval
-                ) startYeti()
-            } else {
-                yetiTimer += dt
-                val climbSpeed = max(90f, yetiSpeed) * d
-                val targetGY = h - pileAt(yetiRopeX) - 4f * d
-
-                val isClimbing = yetiState == 1 || yetiState == 5
-                val climbTorque = if (isClimbing) -sin(yetiClimbPhase) * 0.55f else 0f
-                val breezeTorque = sin(t * 1.9f + yetiRopeX * 0.02f) * 0.08f + tilt * 2.2f
-                yetiSwingVel += (-9.5f * yetiSwingAngle - 2.4f * yetiSwingVel + climbTorque + breezeTorque) * dt
-                yetiSwingAngle += yetiSwingVel * dt
-
-                fun emitYetiFootPowder(amount: Int, xPos: Float) {
-                    for (k in 0 until amount) {
-                        if (puffs.size >= 340) break
-                        puffs.add(
-                            Puff(
-                                xPos + (Random.nextFloat() - 0.5f) * 18f * d * yetiScale,
-                                h - pileAt(xPos) - (2f + Random.nextFloat() * 4f) * d,
-                                -yetiDir * (14f + Random.nextFloat() * 42f) * d + (Random.nextFloat() - 0.5f) * 28f * d,
-                                -(18f + Random.nextFloat() * 42f) * d,
-                                0.35f + Random.nextFloat() * 0.25f,
-                                (1.2f + Random.nextFloat() * 1.8f) * d * max(0.7f, yetiScale),
-                                k % 3 == 0
-                            )
-                        )
-                    }
-                }
-
-                fun emitYetiBreath(customX: Float? = null, customY: Float? = null) {
-                    val mouthX = customX ?: (yetiX + yetiDir * 14f * d * yetiScale)
-                    val mouthY = customY ?: (h - pileAt(yetiX) - 4f * d - 56f * d * yetiScale * (1f - yetiCrouch * 0.14f))
-                    for (k in 0 until 4) {
-                        if (puffs.size >= 340) break
-                        puffs.add(
-                            Puff(
-                                mouthX + yetiDir * k * 2.5f * d,
-                                mouthY + (Random.nextFloat() - 0.5f) * 3f * d,
-                                yetiDir * (26f + Random.nextFloat() * 34f) * d,
-                                -(8f + Random.nextFloat() * 18f) * d,
-                                0.45f + Random.nextFloat() * 0.28f,
-                                (2.2f + Random.nextFloat() * 2.4f) * d * max(0.7f, yetiScale),
-                                true
-                            )
-                        )
-                    }
-                }
-
-                if (yetiSlideTimer > 0f) {
-                    yetiRopeLen = targetGY
-                    yetiSlideTimer = max(0f, yetiSlideTimer - dt)
-                    val slideFrac = yetiSlideTimer / 0.98f
-                    val slideSpd = (260f + 180f * slideFrac) * d
-                    val lim = 34f * d * max(0.6f, yetiScale)
-                    val nextX = yetiX + yetiSlideDir * slideSpd * dt
-                    if (nextX <= lim || nextX >= w - lim) {
-                        yetiSlideDir = -yetiSlideDir
-                        yetiDir = yetiSlideDir
-                        yetiX = nextX.coerceIn(lim, max(lim + 1f, w - lim))
-                        emitSnowBurstAt(yetiX, h - pileAt(yetiX) - 10f * d, 8, 110f * d)
-                    } else {
-                        yetiX = nextX
-                    }
-                    if (puffs.size < 340) {
-                        puffs.add(
-                            Puff(
-                                yetiX - yetiSlideDir * 14f * d * yetiScale,
-                                h - pileAt(yetiX) - (4f + Random.nextFloat() * 8f) * d,
-                                -yetiSlideDir * (55f + Random.nextFloat() * 90f) * d,
-                                -(48f + Random.nextFloat() * 72f) * d,
-                                0.45f + Random.nextFloat() * 0.28f,
-                                (2.0f + Random.nextFloat() * 2.4f) * d * max(0.7f, yetiScale),
-                                Random.nextFloat() < 0.45f
-                            )
-                        )
-                    }
-                    if (yetiSlideTimer <= 0f) {
-                        yetiCrouch = 0f
-                        yetiState = 4
-                        yetiTimer = 0f
-                    }
-                } else when (yetiState) {
-                    6 -> {
-                        if (!isSnowmanStanding()) {
-                            yetiState = 7
-                            yetiTimer = 0f
-                        } else {
-                            yetiRopeVel = min(1350f * d, yetiRopeVel + 1600f * d * dt)
-                            yetiRopeLen += yetiRopeVel * dt
-                            if (yetiRopeLen >= targetGY) {
-                                yetiRopeLen = targetGY
-                                yetiSwingVel += (if (Random.nextBoolean()) 1f else -1f) * 0.45f
-                                emitYetiFootPowder(4, yetiRopeX)
-                                yetiState = 1
-                                yetiTimer = 0f
-                                yetiRopeY = 0f
-                            }
-                        }
-                    }
-                    1 -> {
-                        yetiRopeLen = targetGY
-                        if (!isSnowmanStanding()) {
-                            yetiState = 5
-                            yetiTimer = 0f
-                        } else {
-                            val cadence = 6.2f + climbSpeed / max(1f, 52f * d)
-                            yetiClimbPhase += cadence * dt
-                            val handPullFactor = 0.58f + 0.68f * abs(sin(yetiClimbPhase))
-                            yetiRopeY += climbSpeed * handPullFactor * dt
-                            yetiBreathTimer -= dt
-                            if (yetiBreathTimer <= 0f) {
-                                yetiBreathTimer = 0.40f + Random.nextFloat() * 0.22f
-                                val ropeMouthPt = getRopePointAt(max(0f, yetiRopeY - 58f * yetiScale * d), max(1f, yetiRopeLen), false)
-                                emitYetiBreath(ropeMouthPt.first, yetiRopeY - 57f * yetiScale * d)
-                            }
-                            if (yetiRopeY >= targetGY) {
-                                yetiRopeY = targetGY
-                                yetiX = yetiRopeX + sin(yetiSwingAngle) * targetGY * 0.35f
-                                yetiState = 8
-                                yetiTimer = 0f
-                                yetiCrouch = 1f
-                                yetiFurVelY -= 48f
-                                yetiFurFlareVel += 8.5f
-                                emitYetiFootPowder(13, yetiX)
-                                emitYetiBreath()
-                            }
-                        }
-                    }
-                    8 -> {
-                        yetiRopeLen = targetGY
-                        val p0 = min(1f, yetiTimer / 0.34f)
-                        yetiCrouch = max(0f, 1f - p0 * p0)
-                        yetiDir = if (snowmanX >= yetiX) 1f else -1f
-                        if (yetiTimer >= 0.34f) {
-                            yetiCrouch = 0f
-                            yetiState = 2
-                            yetiTimer = 0f
-                        }
-                    }
-                    2 -> {
-                        yetiRopeLen = targetGY
-                        val dir = if (snowmanX >= yetiX) 1f else -1f
-                        yetiDir = dir
-                        val stepDx = dir * climbSpeed * dt
-                        yetiX += stepDx
-                        yetiStepDist += abs(stepDx)
-                        if (yetiStepDist >= 26f * d * max(0.7f, yetiScale)) {
-                            yetiStepDist = 0f
-                            emitYetiFootPowder(3, yetiX)
-                        }
-                        yetiBreathTimer -= dt
-                        if (yetiBreathTimer <= 0f) {
-                            yetiBreathTimer = 0.28f + Random.nextFloat() * 0.16f
-                            emitYetiBreath()
-                        }
-                        if (abs(snowmanX - yetiX) < 38f * d) {
-                            yetiX = snowmanX - dir * 30f * d
-                            yetiState = 3
-                            yetiTimer = 0f
-                        }
-                    }
-                    3 -> {
-                        yetiRopeLen = targetGY
-                        yetiCrouch = when {
-                            yetiTimer < 0.24f -> (yetiTimer / 0.24f) * 0.65f
-                            yetiTimer < 0.48f -> 0.65f * (1f - (yetiTimer - 0.24f) / 0.24f)
-                            else -> 0f
-                        }
-                        if (!yetiHit && yetiTimer >= 0.42f) {
-                            yetiHit = true
-                            yetiFurVelX += 78f
-                            yetiFurVelY -= 26f
-                            yetiFurFlareVel += 10.5f
-                            emitYetiFootPowder(7, yetiX)
-                            emitYetiBreath()
-                            if (isSnowmanStanding()) {
-                                collapseSnowman(480f * d, yetiDir)
-                            }
-                            for (k in 0 until 14) {
-                                puffs.add(
-                                    Puff(
-                                        snowmanX + (Random.nextFloat() - 0.5f) * 18f * d,
-                                        snowmanY - (18f + Random.nextFloat() * 24f) * d,
-                                        yetiDir * (75f + Random.nextFloat() * 145f) * d,
-                                        -(60f + Random.nextFloat() * 140f) * d,
-                                        0.55f + Random.nextFloat() * 0.45f,
-                                        (1.8f + Random.nextFloat() * 2.5f) * d,
-                                        k % 4 == 0
-                                    )
-                                )
-                            }
-                            burst(sx, snowmanY - 25f * d)
-                        }
-                        if (yetiTimer >= 1.15f) {
-                            yetiCrouch = 0f
-                            yetiState = 4
-                            yetiTimer = 0f
-                        }
-                    }
-                    4 -> {
-                        yetiRopeLen = targetGY
-                        val ropeGrabX = yetiRopeX + sin(yetiSwingAngle) * targetGY * 0.35f
-                        val dir = if (ropeGrabX >= yetiX) 1f else -1f
-                        yetiDir = dir
-                        val stepDx = dir * climbSpeed * dt
-                        yetiX += stepDx
-                        yetiStepDist += abs(stepDx)
-                        if (yetiStepDist >= 26f * d * max(0.7f, yetiScale)) {
-                            yetiStepDist = 0f
-                            emitYetiFootPowder(3, yetiX)
-                        }
-                        yetiBreathTimer -= dt
-                        if (yetiBreathTimer <= 0f) {
-                            yetiBreathTimer = 0.34f + Random.nextFloat() * 0.18f
-                            emitYetiBreath()
-                        }
-                        if (abs(ropeGrabX - yetiX) < 24f * d) {
-                            yetiX = yetiRopeX
-                            yetiRopeY = targetGY
-                            yetiSwingVel += dir * 0.55f
-                            emitYetiFootPowder(4, yetiRopeX)
-                            yetiState = 5
-                            yetiTimer = 0f
-                        }
-                    }
-                    5 -> {
-                        val cadence = 6.6f + climbSpeed / max(1f, 50f * d)
-                        yetiClimbPhase -= cadence * dt
-                        val handPullFactor = 0.6f + 0.65f * abs(sin(yetiClimbPhase))
-                        yetiRopeY -= climbSpeed * handPullFactor * dt
-                        yetiRopeLen = max(yetiRopeY + 40f * d, min(targetGY, yetiRopeLen))
-                        if (yetiRopeY <= 18f * d) {
-                            yetiRopeY = 0f
-                            yetiState = 7
-                            yetiTimer = 0f
-                            yetiRopeVel = 450f * d
-                        }
-                    }
-                    7 -> {
-                        yetiRopeVel = min(1450f * d, yetiRopeVel + 1500f * d * dt)
-                        yetiRopeLen -= yetiRopeVel * dt
-                        if (yetiRopeLen <= 0f) {
-                            yetiRopeLen = 0f
-                            yetiState = 0
-                            lastYetiEnd = t
-                        }
-                    }
-                }
-
-                // Spring-damper physics driving Yeti's long animated fur based on current action
-                val breezeX = (sin(t * 0.45f) * 1.9f + tilt * 4.5f + sin(t * 2.2f) * 1.4f) * (if (isClimbing) 1f else yetiDir)
-                var targetDragX = breezeX
-                var targetDragY = 0f
-                var targetFlare = 0.05f
-                var targetShake = 0f
-                when (yetiState) {
-                    1 -> {
-                        targetDragX = -yetiSwingVel * 12f + breezeX
-                        targetDragY = -8.5f - 3.5f * abs(sin(yetiClimbPhase))
-                        targetFlare = 0.25f + 0.14f * abs(sin(yetiClimbPhase))
-                    }
-                    5 -> {
-                        targetDragX = -yetiSwingVel * 12f + breezeX
-                        targetDragY = 6.2f + 2.6f * abs(sin(yetiClimbPhase))
-                        targetFlare = 0.14f
-                    }
-                    8 -> {
-                        targetDragX = breezeX
-                        targetDragY = -4.2f * yetiCrouch
-                        targetFlare = 0.72f * yetiCrouch
-                    }
-                    2, 4 -> {
-                        val speedNorm = min(1.6f, climbSpeed / max(1f, 220f * d))
-                        targetDragX = -9.2f * speedNorm + breezeX * 0.45f
-                        targetDragY = -1.6f + cos(t * 15.5f) * 3.2f
-                        targetFlare = 0.22f
-                        targetShake = 0.12f
-                    }
-                    3 -> {
-                        if (yetiTimer < 0.24f) {
-                            targetDragX = 4.5f; targetDragY = -2.2f; targetFlare = 0.35f
-                        } else if (yetiTimer < 0.56f) {
-                            targetDragX = -7.5f; targetDragY = -3.8f; targetFlare = 0.9f; targetShake = 0.95f
-                        } else {
-                            targetDragX = 1.8f + breezeX * 0.4f; targetDragY = -1.2f; targetFlare = 0.55f; targetShake = 0.65f
-                        }
-                    }
-                }
-                if (yetiSlideTimer > 0f) {
-                    targetDragX = -13f
-                    targetDragY = -4.2f
-                    targetFlare = 0.95f
-                    targetShake = 0.45f
-                } else if (yetiFurShakeTimer > 0f) {
-                    val shakeEnv = min(1f, yetiFurShakeTimer / 0.45f)
-                    targetDragX += sin(t * 44f) * 9.5f * shakeEnv
-                    targetFlare = max(targetFlare, 0.92f * shakeEnv)
-                    targetShake = max(targetShake, 0.95f * shakeEnv)
-                }
-                yetiFurVelX += (42f * (targetDragX - yetiFurDragX) - 6.8f * yetiFurVelX) * dt
-                yetiFurVelY += (42f * (targetDragY - yetiFurDragY) - 6.8f * yetiFurVelY) * dt
-                yetiFurDragX += yetiFurVelX * dt
-                yetiFurDragY += yetiFurVelY * dt
-                yetiFurFlareVel += (38f * (targetFlare - yetiFurFlare) - 6.2f * yetiFurFlareVel) * dt
-                yetiFurFlare = (yetiFurFlare + yetiFurFlareVel * dt).coerceIn(0f, 1.25f)
-                yetiRoarShake += (targetShake - yetiRoarShake) * min(1f, dt * 10f)
-            }
+            screenShake = max(0f, screenShake - dt * 2.8f)
             // Chasse-neige (avec tour complet des 4 bords de l'ecran en option)
             if (!plowing && plowInterval > 0f && avgPile() > 2f * d && t - lastPlowEnd > plowInterval) {
                 startPlow()
@@ -4448,6 +4305,7 @@ class SnowWallpaperService : WallpaperService() {
                                 collapseP = 0f
                                 collapseWait = 0f
                                 snowmanScale = 0f
+                                snowmanRespawnTimer = snowmanRespawnDelay
                                 for (k in 0 until 16) {
                                     puffs.add(
                                         Puff(
@@ -5048,12 +4906,27 @@ class SnowWallpaperService : WallpaperService() {
                 val fr = (mh / 12.5f).coerceIn(0f, 1f)
                 val mx = w * (0.1f + 0.8f * fr)
                 val my = horizon - sin(fr * 3.14159f) * h * 0.30f
-                paint.color = withAlpha(cMoon, 34)
-                c.drawCircle(mx, my, rr * 3.2f, paint)
-                paint.color = withAlpha(cMoon, 60)
-                c.drawCircle(mx, my, rr * 2f, paint)
+                val mr = rr * 0.95f
+                val maKey = "${mx.toInt()},${my.toInt()},${rr.toInt()}"
+                if (moonArcGrad == null || moonArcKey != maKey) {
+                    moonArcGrad = RadialGradient(
+                        mx, my, rr * 3.8f,
+                        intArrayOf(Color.argb(98, 255, 246, 222), Color.argb(36, 198, 220, 255), Color.argb(0, 180, 210, 255)),
+                        floatArrayOf(0f, 0.38f, 1f), Shader.TileMode.CLAMP
+                    )
+                    moonArcKey = maKey
+                }
+                paint.shader = moonArcGrad
+                c.drawCircle(mx, my, rr * 3.8f, paint)
+                paint.shader = null
                 paint.color = cMoon
-                c.drawCircle(mx, my, rr * 0.95f, paint)
+                c.drawCircle(mx, my, mr, paint)
+                // Cratères lunaires discrets
+                paint.color = Color.argb(56, 148, 163, 184)
+                c.drawCircle(mx - 0.28f * mr, my - 0.18f * mr, 0.22f * mr, paint)
+                c.drawCircle(mx + 0.22f * mr, my + 0.16f * mr, 0.16f * mr, paint)
+                c.drawCircle(mx - 0.08f * mr, my + 0.34f * mr, 0.12f * mr, paint)
+                c.drawCircle(mx + 0.26f * mr, my - 0.28f * mr, 0.10f * mr, paint)
             }
         }
 
@@ -5106,13 +4979,184 @@ class SnowWallpaperService : WallpaperService() {
                     val ph = (t * 0.22f + q * 0.2f + s * 0.07f) % 1f
                     paint.color = Color.argb(((1f - ph) * 85f).toInt(), 214, 221, 232)
                     c.drawCircle(
-                        smokePts[s] + ph * 16f * d + sin(ph * 6f + q) * 3f * d,
+                        smokePts[s] + ph * (16f * d + snowGust * 1.1f) + sin(ph * 6f + q) * 3f * d,
                         smokePts[s + 1] - ph * 42f * d,
                         (2f + ph * 6f) * d, paint
                     )
                 }
                 s += 2
             }
+        }
+
+        private fun auroraCrestRgb(idx: Int): Int = when (idx) {
+            1 -> Color.rgb(110, 232, 255)
+            2 -> Color.rgb(204, 152, 255)
+            3 -> Color.rgb(255, 160, 206)
+            4 -> Color.rgb(255, 138, 138)
+            5 -> Color.rgb(255, 222, 138)
+            6 -> Color.rgb(134, 242, 188)
+            7 -> Color.rgb(152, 214, 255)
+            8 -> Color.rgb(176, 224, 242)
+            9 -> Color.rgb(178, 250, 222)
+            else -> Color.rgb(108, 248, 198)
+        }
+
+        private fun ensureAuroraSprites() {
+            if (auroraSpriteColor == auroraColor && auroraRayBmps != null && auroraRimBmp != null && auroraWashBmp != null) return
+            auroraSpriteColor = auroraColor
+            auroraRayBmps?.forEach { it.recycle() }
+            auroraRimBmp?.recycle()
+            auroraWashBmp?.recycle()
+
+            fun makeRay(stops: Array<FloatArray>): Bitmap {
+                val rw = 24
+                val rh = 160
+                val bmp = Bitmap.createBitmap(rw, rh, Bitmap.Config.ARGB_8888)
+                val px = IntArray(rw * rh)
+                for (py in 0 until rh) {
+                    val v = 1f - py.toFloat() / (rh - 1)
+                    var r = 0f
+                    var g = 0f
+                    var b = 0f
+                    var a = 0f
+                    for (s in 0 until stops.size - 1) {
+                        val s0 = stops[s]
+                        val s1 = stops[s + 1]
+                        if (v >= s0[0] && v <= s1[0]) {
+                            val f = (v - s0[0]) / max(0.0001f, s1[0] - s0[0])
+                            val sm = f * f * (3f - 2f * f)
+                            r = s0[1] + (s1[1] - s0[1]) * sm
+                            g = s0[2] + (s1[2] - s0[2]) * sm
+                            b = s0[3] + (s1[3] - s0[3]) * sm
+                            a = s0[4] + (s1[4] - s0[4]) * sm
+                            break
+                        }
+                    }
+                    val ri = r.toInt().coerceIn(0, 255)
+                    val gi = g.toInt().coerceIn(0, 255)
+                    val bi = b.toInt().coerceIn(0, 255)
+                    for (pxX in 0 until rw) {
+                        val nx = (pxX.toFloat() / (rw - 1)) * 2f - 1f
+                        val hFalloff = exp(-(nx * nx) * 4.2f)
+                        val ai = (a * hFalloff * 255f).toInt().coerceIn(0, 255)
+                        px[py * rw + pxX] = Color.argb(ai, ri, gi, bi)
+                    }
+                }
+                bmp.setPixels(px, 0, rw, 0, 0, rw, rh)
+                return bmp
+            }
+
+            fun st(vararg vals: Float): FloatArray = vals
+
+            val ray0: Array<FloatArray>
+            val ray1: Array<FloatArray>
+            val ray2: Array<FloatArray>
+            val rimRgb: IntArray
+            val wash0: IntArray
+            val wash1: IntArray
+            val wash2: IntArray
+
+            when (auroraColor) {
+                1 -> { // Cyan boréal
+                    ray0 = arrayOf(st(0f, 56f, 228f, 255f, 0f), st(0.09f, 68f, 238f, 255f, 0.9f), st(0.3f, 36f, 146f, 248f, 0.68f), st(0.58f, 72f, 92f, 238f, 0.44f), st(0.82f, 124f, 66f, 224f, 0.22f), st(1f, 124f, 58f, 205f, 0f))
+                    ray1 = arrayOf(st(0f, 118f, 252f, 255f, 0f), st(0.07f, 112f, 248f, 255f, 1f), st(0.18f, 42f, 216f, 252f, 0.9f), st(0.4f, 38f, 132f, 245f, 0.62f), st(0.68f, 96f, 78f, 236f, 0.34f), st(1f, 124f, 58f, 210f, 0f))
+                    ray2 = arrayOf(st(0f, 164f, 255f, 255f, 0f), st(0.08f, 108f, 244f, 255f, 0.96f), st(0.22f, 34f, 196f, 248f, 0.8f), st(0.5f, 56f, 118f, 242f, 0.48f), st(0.8f, 132f, 72f, 232f, 0.2f), st(1f, 132f, 62f, 215f, 0f))
+                    rimRgb = intArrayOf(176, 250, 255); wash0 = intArrayOf(44, 212, 246); wash1 = intArrayOf(34, 112, 220); wash2 = intArrayOf(82, 54, 185)
+                }
+                2 -> { // Violet cosmique
+                    ray0 = arrayOf(st(0f, 168f, 98f, 255f, 0f), st(0.09f, 186f, 112f, 255f, 0.9f), st(0.3f, 126f, 58f, 238f, 0.68f), st(0.58f, 212f, 58f, 178f, 0.44f), st(0.82f, 244f, 72f, 132f, 0.22f), st(1f, 212f, 48f, 112f, 0f))
+                    ray1 = arrayOf(st(0f, 212f, 152f, 255f, 0f), st(0.07f, 206f, 136f, 255f, 1f), st(0.18f, 152f, 82f, 248f, 0.9f), st(0.42f, 118f, 52f, 235f, 0.62f), st(0.68f, 224f, 62f, 164f, 0.34f), st(1f, 240f, 62f, 118f, 0f))
+                    ray2 = arrayOf(st(0f, 232f, 178f, 255f, 0f), st(0.08f, 196f, 126f, 255f, 0.96f), st(0.22f, 148f, 72f, 244f, 0.8f), st(0.5f, 228f, 68f, 172f, 0.48f), st(0.8f, 244f, 78f, 122f, 0.2f), st(1f, 210f, 52f, 108f, 0f))
+                    rimRgb = intArrayOf(232, 192, 255); wash0 = intArrayOf(154, 86, 242); wash1 = intArrayOf(136, 52, 206); wash2 = intArrayOf(214, 58, 136)
+                }
+                3 -> { // Rose aurore
+                    ray0 = arrayOf(st(0f, 255f, 118f, 186f, 0f), st(0.09f, 255f, 136f, 198f, 0.9f), st(0.3f, 236f, 72f, 156f, 0.68f), st(0.58f, 168f, 68f, 238f, 0.44f), st(0.82f, 128f, 62f, 228f, 0.22f), st(1f, 112f, 52f, 204f, 0f))
+                    ray1 = arrayOf(st(0f, 255f, 176f, 216f, 0f), st(0.07f, 255f, 154f, 204f, 1f), st(0.18f, 248f, 92f, 172f, 0.9f), st(0.42f, 212f, 68f, 188f, 0.62f), st(0.68f, 148f, 76f, 242f, 0.34f), st(1f, 124f, 62f, 220f, 0f))
+                    ray2 = arrayOf(st(0f, 255f, 192f, 226f, 0f), st(0.08f, 255f, 136f, 194f, 0.96f), st(0.22f, 238f, 82f, 168f, 0.8f), st(0.52f, 176f, 78f, 238f, 0.48f), st(0.8f, 132f, 68f, 228f, 0.2f), st(1f, 118f, 56f, 206f, 0f))
+                    rimRgb = intArrayOf(255, 204, 232); wash0 = intArrayOf(244, 108, 178); wash1 = intArrayOf(206, 66, 156); wash2 = intArrayOf(128, 66, 208)
+                }
+                4 -> { // Rouge solaire
+                    ray0 = arrayOf(st(0f, 255f, 116f, 98f, 0f), st(0.09f, 255f, 108f, 96f, 0.9f), st(0.3f, 224f, 48f, 58f, 0.7f), st(0.58f, 168f, 42f, 148f, 0.46f), st(0.82f, 128f, 38f, 192f, 0.22f), st(1f, 108f, 32f, 164f, 0f))
+                    ray1 = arrayOf(st(0f, 255f, 162f, 132f, 0f), st(0.07f, 255f, 134f, 112f, 1f), st(0.18f, 244f, 72f, 74f, 0.92f), st(0.42f, 198f, 38f, 88f, 0.64f), st(0.68f, 152f, 46f, 178f, 0.34f), st(1f, 124f, 36f, 168f, 0f))
+                    ray2 = arrayOf(st(0f, 255f, 178f, 144f, 0f), st(0.08f, 255f, 124f, 104f, 0.96f), st(0.22f, 232f, 58f, 66f, 0.82f), st(0.52f, 184f, 46f, 142f, 0.48f), st(0.8f, 138f, 42f, 188f, 0.2f), st(1f, 112f, 34f, 164f, 0f))
+                    rimRgb = intArrayOf(255, 188, 164); wash0 = intArrayOf(232, 74, 72); wash1 = intArrayOf(186, 42, 82); wash2 = intArrayOf(116, 38, 156)
+                }
+                5 -> { // Or impérial
+                    ray0 = arrayOf(st(0f, 255f, 220f, 112f, 0f), st(0.09f, 255f, 214f, 102f, 0.9f), st(0.3f, 244f, 154f, 38f, 0.68f), st(0.58f, 234f, 82f, 62f, 0.42f), st(0.82f, 186f, 56f, 108f, 0.2f), st(1f, 154f, 42f, 92f, 0f))
+                    ray1 = arrayOf(st(0f, 255f, 240f, 162f, 0f), st(0.07f, 255f, 226f, 124f, 1f), st(0.18f, 252f, 184f, 58f, 0.9f), st(0.42f, 242f, 124f, 36f, 0.62f), st(0.68f, 222f, 68f, 72f, 0.32f), st(1f, 182f, 48f, 86f, 0f))
+                    ray2 = arrayOf(st(0f, 255f, 246f, 184f, 0f), st(0.08f, 255f, 218f, 112f, 0.96f), st(0.22f, 248f, 168f, 48f, 0.8f), st(0.52f, 232f, 96f, 54f, 0.46f), st(0.8f, 194f, 58f, 92f, 0.2f), st(1f, 158f, 42f, 78f, 0f))
+                    rimRgb = intArrayOf(255, 244, 188); wash0 = intArrayOf(246, 182, 58); wash1 = intArrayOf(218, 114, 38); wash2 = intArrayOf(156, 52, 72)
+                }
+                6 -> { // Émeraude & rose
+                    ray0 = arrayOf(st(0f, 68f, 236f, 146f, 0f), st(0.09f, 76f, 244f, 154f, 0.9f), st(0.28f, 36f, 198f, 178f, 0.7f), st(0.54f, 244f, 108f, 182f, 0.48f), st(0.8f, 248f, 118f, 196f, 0.24f), st(1f, 226f, 86f, 172f, 0f))
+                    ray1 = arrayOf(st(0f, 132f, 255f, 168f, 0f), st(0.07f, 118f, 255f, 164f, 1f), st(0.18f, 46f, 232f, 156f, 0.9f), st(0.38f, 34f, 196f, 188f, 0.66f), st(0.62f, 244f, 104f, 178f, 0.4f), st(0.84f, 248f, 128f, 202f, 0.2f), st(1f, 228f, 92f, 178f, 0f))
+                    ray2 = arrayOf(st(0f, 152f, 255f, 186f, 0f), st(0.08f, 106f, 248f, 172f, 0.96f), st(0.24f, 42f, 212f, 182f, 0.8f), st(0.52f, 238f, 98f, 178f, 0.52f), st(0.8f, 246f, 118f, 194f, 0.22f), st(1f, 224f, 86f, 172f, 0f))
+                    rimRgb = intArrayOf(176, 255, 206); wash0 = intArrayOf(48, 218, 158); wash1 = intArrayOf(52, 154, 178); wash2 = intArrayOf(218, 86, 162)
+                }
+                7 -> { // Bleu arctique
+                    ray0 = arrayOf(st(0f, 126f, 212f, 255f, 0f), st(0.09f, 138f, 218f, 255f, 0.9f), st(0.3f, 76f, 154f, 252f, 0.68f), st(0.58f, 128f, 122f, 250f, 0.44f), st(0.82f, 172f, 132f, 252f, 0.22f), st(1f, 162f, 116f, 238f, 0f))
+                    ray1 = arrayOf(st(0f, 186f, 232f, 255f, 0f), st(0.07f, 168f, 224f, 255f, 1f), st(0.18f, 92f, 178f, 255f, 0.9f), st(0.42f, 62f, 126f, 246f, 0.62f), st(0.68f, 146f, 128f, 250f, 0.34f), st(1f, 168f, 122f, 244f, 0f))
+                    ray2 = arrayOf(st(0f, 204f, 238f, 255f, 0f), st(0.08f, 154f, 218f, 255f, 0.96f), st(0.22f, 82f, 162f, 250f, 0.8f), st(0.52f, 132f, 126f, 248f, 0.48f), st(0.8f, 172f, 134f, 250f, 0.2f), st(1f, 158f, 118f, 238f, 0f))
+                    rimRgb = intArrayOf(214, 240, 255); wash0 = intArrayOf(104, 184, 248); wash1 = intArrayOf(62, 114, 224); wash2 = intArrayOf(134, 108, 226)
+                }
+                8 -> { // Arc-en-ciel polaire
+                    ray0 = arrayOf(st(0f, 94f, 234f, 212f, 0f), st(0.09f, 98f, 242f, 216f, 0.9f), st(0.3f, 66f, 178f, 248f, 0.7f), st(0.56f, 166f, 122f, 252f, 0.48f), st(0.82f, 252f, 118f, 162f, 0.24f), st(1f, 248f, 102f, 142f, 0f))
+                    ray1 = arrayOf(st(0f, 126f, 252f, 222f, 0f), st(0.08f, 94f, 242f, 206f, 1f), st(0.24f, 112f, 188f, 252f, 0.86f), st(0.46f, 176f, 132f, 252f, 0.62f), st(0.7f, 252f, 118f, 168f, 0.36f), st(1f, 255f, 164f, 112f, 0f))
+                    ray2 = arrayOf(st(0f, 255f, 198f, 138f, 0f), st(0.08f, 255f, 178f, 126f, 0.94f), st(0.26f, 252f, 112f, 164f, 0.8f), st(0.52f, 172f, 118f, 252f, 0.5f), st(0.78f, 72f, 216f, 238f, 0.24f), st(1f, 78f, 232f, 214f, 0f))
+                    rimRgb = intArrayOf(198, 255, 240); wash0 = intArrayOf(88, 218, 212); wash1 = intArrayOf(132, 118, 236); wash2 = intArrayOf(224, 98, 152)
+                }
+                9 -> { // Menthe glacée
+                    ray0 = arrayOf(st(0f, 148f, 248f, 210f, 0f), st(0.09f, 168f, 250f, 216f, 0.9f), st(0.3f, 62f, 224f, 182f, 0.68f), st(0.58f, 92f, 228f, 246f, 0.44f), st(0.82f, 166f, 236f, 252f, 0.22f), st(1f, 156f, 224f, 246f, 0f))
+                    ray1 = arrayOf(st(0f, 196f, 255f, 228f, 0f), st(0.07f, 178f, 252f, 220f, 1f), st(0.18f, 72f, 238f, 182f, 0.9f), st(0.42f, 68f, 216f, 222f, 0.62f), st(0.68f, 134f, 236f, 252f, 0.34f), st(1f, 164f, 242f, 255f, 0f))
+                    ray2 = arrayOf(st(0f, 212f, 255f, 236f, 0f), st(0.08f, 166f, 248f, 218f, 0.96f), st(0.22f, 58f, 226f, 196f, 0.8f), st(0.52f, 108f, 234f, 248f, 0.48f), st(0.8f, 176f, 242f, 252f, 0.2f), st(1f, 158f, 232f, 248f, 0f))
+                    rimRgb = intArrayOf(216, 255, 238); wash0 = intArrayOf(124, 240, 198); wash1 = intArrayOf(64, 206, 216); wash2 = intArrayOf(122, 198, 232)
+                }
+                else -> { // Émeraude polaire
+                    ray0 = arrayOf(st(0f, 48f, 226f, 178f, 0f), st(0.09f, 52f, 232f, 184f, 0.88f), st(0.28f, 42f, 178f, 214f, 0.68f), st(0.54f, 118f, 92f, 238f, 0.44f), st(0.78f, 212f, 74f, 198f, 0.24f), st(1f, 195f, 58f, 165f, 0f))
+                    ray1 = arrayOf(st(0f, 96f, 255f, 186f, 0f), st(0.07f, 112f, 255f, 190f, 1f), st(0.16f, 48f, 246f, 172f, 0.9f), st(0.36f, 36f, 206f, 188f, 0.64f), st(0.6f, 88f, 128f, 236f, 0.36f), st(0.82f, 182f, 78f, 226f, 0.16f), st(1f, 196f, 68f, 185f, 0f))
+                    ray2 = arrayOf(st(0f, 140f, 255f, 198f, 0f), st(0.08f, 126f, 255f, 204f, 0.98f), st(0.2f, 46f, 238f, 198f, 0.84f), st(0.44f, 48f, 178f, 228f, 0.54f), st(0.72f, 152f, 92f, 242f, 0.26f), st(1f, 214f, 82f, 192f, 0f))
+                    rimRgb = intArrayOf(182, 255, 222); wash0 = intArrayOf(34, 218, 168); wash1 = intArrayOf(36, 152, 192); wash2 = intArrayOf(84, 68, 164)
+                }
+            }
+
+            auroraRayBmps = arrayOf(makeRay(ray0), makeRay(ray1), makeRay(ray2))
+
+            // Bordure d'ionisation inférieure assortie à la palette
+            val rim = Bitmap.createBitmap(32, 18, Bitmap.Config.ARGB_8888)
+            val rCv = Canvas(rim)
+            val rPt = Paint(Paint.ANTI_ALIAS_FLAG)
+            rPt.shader = RadialGradient(
+                16f, 9f, 16f,
+                intArrayOf(
+                    Color.argb(235, rimRgb[0], rimRgb[1], rimRgb[2]),
+                    Color.argb(148, wash0[0], wash0[1], wash0[2]),
+                    Color.argb(41, wash1[0], wash1[1], wash1[2]),
+                    Color.argb(0, wash1[0], wash1[1], wash1[2])
+                ),
+                floatArrayOf(0f, 0.35f, 0.75f, 1f), Shader.TileMode.CLAMP
+            )
+            rCv.save()
+            rCv.scale(1f, 0.52f, 16f, 9f)
+            rCv.drawRect(0f, 0f, 32f, 32f, rPt)
+            rCv.restore()
+            auroraRimBmp = rim
+
+            // Dôme de lueur polaire diffuse assorti à la palette
+            val wash = Bitmap.createBitmap(256, 128, Bitmap.Config.ARGB_8888)
+            val wCv = Canvas(wash)
+            val wPt = Paint(Paint.ANTI_ALIAS_FLAG)
+            wPt.shader = RadialGradient(
+                128f, 86f, 128f,
+                intArrayOf(
+                    Color.argb(77, wash0[0], wash0[1], wash0[2]),
+                    Color.argb(46, wash1[0], wash1[1], wash1[2]),
+                    Color.argb(20, wash2[0], wash2[1], wash2[2]),
+                    Color.argb(0, wash2[0], wash2[1], wash2[2])
+                ),
+                floatArrayOf(0f, 0.42f, 0.76f, 1f), Shader.TileMode.CLAMP
+            )
+            wCv.drawRect(0f, 0f, 256f, 128f, wPt)
+            auroraWashBmp = wash
         }
 
         private fun drawBackground(c: Canvas) {
@@ -5159,29 +5203,171 @@ class SnowWallpaperService : WallpaperService() {
                 val mx = w * 0.76f
                 val my = h * 0.14f
                 val mr = 26f * d
-                paint.shader = moonGlow
-                c.drawCircle(mx, my, mr * 3.2f, paint)
+                val mKey = "$w,$h,${mr.toInt()}"
+                if (moonStandaloneGrad == null || moonStandaloneKey != mKey) {
+                    moonStandaloneGrad = RadialGradient(
+                        mx, my, mr * 3.8f,
+                        intArrayOf(Color.argb(108, 255, 244, 214), Color.argb(40, 205, 224, 255), Color.argb(0, 180, 210, 255)),
+                        floatArrayOf(0f, 0.35f, 1f), Shader.TileMode.CLAMP
+                    )
+                    moonStandaloneKey = mKey
+                }
+                paint.shader = moonStandaloneGrad
+                c.drawCircle(mx, my, mr * 3.8f, paint)
                 paint.shader = null
                 paint.color = cMoon
                 c.drawCircle(mx, my, mr, paint)
+                paint.color = Color.argb(56, 148, 163, 184)
+                c.drawCircle(mx - 0.28f * mr, my - 0.18f * mr, 0.22f * mr, paint)
+                c.drawCircle(mx + 0.22f * mr, my + 0.16f * mr, 0.16f * mr, paint)
+                c.drawCircle(mx - 0.08f * mr, my + 0.34f * mr, 0.12f * mr, paint)
+                c.drawCircle(mx + 0.26f * mr, my - 0.28f * mr, 0.10f * mr, paint)
             }
-            if (cycleOn && sceneIdx == 6 && nightF > 0.15f) {
-                paint.style = Paint.Style.STROKE
-                paint.strokeCap = Paint.Cap.ROUND
-                for (band in 0..2) {
-                    val baseY = h * (0.18f + band * 0.055f)
-                    val drift = sin(t * 0.42f + band * 1.3f) * h * 0.035f
-                    paint.strokeWidth = h * (0.025f + band * 0.008f)
-                    paint.color = Color.argb((nightF * 115f).toInt().coerceIn(0, 255), 45 + band * 15, 225, 160 + band * 25)
-                    path.reset()
-                    path.moveTo(-w * 0.08f, baseY + drift)
-                    path.cubicTo(w * 0.20f, baseY - h * 0.07f + drift, w * 0.36f, baseY + h * 0.06f - drift, w * 0.55f, baseY + drift)
-                    path.cubicTo(w * 0.76f, baseY - h * 0.09f - drift, w * 0.92f, baseY + h * 0.05f + drift, w * 1.08f, baseY - drift)
-                    c.drawPath(path, paint)
+            // Aurores boréales photoréalistes par sprites gaussiens spectraux pré-calculés (0 allocation/image, 60/120Hz)
+            if (auroraOn && nightF > 0.06f) {
+                ensureAuroraSprites()
+                val aw = (w * 0.34f).toInt().coerceIn(240, 384)
+                val ah = (h * 0.40f).toInt().coerceIn(128, 216)
+                if (auroraBmp == null || auroraW != aw || auroraH != ah) {
+                    auroraBmp?.recycle()
+                    auroraBmp = Bitmap.createBitmap(aw, ah, Bitmap.Config.ARGB_8888)
+                    auroraCanvas = Canvas(auroraBmp!!)
+                    auroraW = aw
+                    auroraH = ah
                 }
-                paint.style = Paint.Style.FILL
-                paint.strokeCap = Paint.Cap.BUTT
+                val ac = auroraCanvas
+                val ab = auroraBmp
+                val sprites = auroraRayBmps
+                val rimBmp = auroraRimBmp
+                val washBmp = auroraWashBmp
+                if (ac != null && ab != null && sprites != null && rimBmp != null && washBmp != null) {
+                    val nf = min(1f, nightF)
+                    ab.eraseColor(Color.TRANSPARENT)
+
+                    auroraSpritePaint.xfermode = addXfer
+                    // Lueur polaire diffuse respirante
+                    val washDrift = 0.09f * sin(t * 0.13f)
+                    val washBreath = 0.78f + 0.22f * sin(t * 0.28f + 0.9f)
+                    auroraSpritePaint.alpha = (nf * 158f * washBreath).toInt().coerceIn(0, 255)
+                    auroraRect.set(
+                        aw * (-0.18f + washDrift), ah * -0.06f,
+                        aw * (1.18f + washDrift), ah * 1.12f
+                    )
+                    ac.drawBitmap(washBmp, null, auroraRect, auroraSpritePaint)
+
+                    // 4 rideaux plissés en profondeur convergeant vers le zénith magnétique
+                    val spriteIdxs = intArrayOf(0, 1, 2, 1)
+                    val yBases = floatArrayOf(0.54f, 0.69f, 0.78f, 0.87f)
+                    val heights = floatArrayOf(0.64f, 0.70f, 0.56f, 0.42f)
+                    val rayCounts = intArrayOf(36, 52, 46, 40)
+                    val speeds = floatArrayOf(0.14f, 0.21f, 0.27f, 0.33f)
+                    val phases = floatArrayOf(1.8f, 0f, 2.7f, 4.9f)
+                    val baseAlphas = floatArrayOf(0.24f, 0.34f, 0.29f, 0.22f)
+                    val swayAmps = floatArrayOf(0.11f, 0.13f, 0.10f, 0.075f)
+                    val rimAlphas = floatArrayOf(0.12f, 0.36f, 0.30f, 0.24f)
+                    val zenithX = aw * 0.5f
+
+                    for (li in 0..3) {
+                        val sp = sprites[spriteIdxs[li]]
+                        val spW = sp.width.toFloat()
+                        val spH = sp.height.toFloat()
+                        val nRays = rayCounts[li]
+                        val stepW = aw.toFloat() / nRays
+                        val rayW = stepW * 3.1f
+                        val ybBase = yBases[li]
+                        val hFrac = heights[li]
+                        val speed = speeds[li]
+                        val phase = phases[li]
+                        val lAlpha = baseAlphas[li]
+                        val swayAmp = swayAmps[li]
+                        val rimAlpha = rimAlphas[li]
+
+                        for (i in 0 until nRays) {
+                            val u = (i + 0.5f) / nRays
+                            val edgeS = sin(u * 3.1415927f).coerceAtLeast(0f)
+                            val edgeFade = 0.22f + 0.78f * edgeS * sqrt(edgeS)
+
+                            val a1 = u * 4.2f + t * speed + phase
+                            val a2 = u * 9.3f - t * speed * 1.38f + phase * 1.4f
+                            val a3 = u * 16.5f + t * speed * 2.1f + li * 1.7f
+                            val wave = sin(a1) * 0.62f + sin(a2) * 0.28f + sin(a3) * 0.10f
+
+                            val slope = cos(a1) * 0.55f + cos(a2) * 0.32f + cos(a3) * 0.13f
+                            val s2 = min(1f, slope * slope * 1.5f)
+                            val foldBoost = 0.56f + 0.92f * s2
+
+                            val sh1 = 0.5f + 0.5f * sin(u * 18.0f - t * (0.78f + li * 0.22f) + phase)
+                            val sh2 = 0.5f + 0.5f * sin(u * 35.0f + t * (1.28f + li * 0.19f) + li * 2.5f)
+                            val shimmer = 0.38f + 0.62f * sh1 * sh1 * (0.68f + 0.32f * sh2)
+
+                            val rayAlpha = nf * lAlpha * edgeFade * foldBoost * shimmer
+                            if (rayAlpha < 0.012f) continue
+
+                            val xBot = u * aw + cos(a1) * aw * 0.022f * (if (li == 0) 0.6f else 1f)
+                            val yBot = ah * (ybBase + swayAmp * wave)
+                            val curH = ah * hFrac * (0.66f + 0.44f * sh1 + 0.14f * sh2)
+                            val tiltSkew = ((xBot - zenithX) / aw) * 0.28f
+                            val drawW = rayW * (0.85f + 0.35f * (1f - abs(slope)))
+
+                            auroraMatrix.reset()
+                            auroraMatrix.setTranslate(-spW * 0.5f, -spH)
+                            auroraMatrix.postScale(drawW / spW, curH / spH)
+                            auroraMatrix.postSkew(tiltSkew, 0f)
+                            auroraMatrix.postTranslate(xBot, yBot)
+                            auroraSpritePaint.alpha = (rayAlpha.coerceAtMost(0.95f) * 255f).toInt()
+                            ac.drawBitmap(sp, auroraMatrix, auroraSpritePaint)
+
+                            // Bordure d'ionisation inférieure émeraude lumineuse (557.7 nm)
+                            if (rimAlpha > 0f && rayAlpha > 0.025f) {
+                                val rA = (rayAlpha * (rimAlpha / lAlpha) * 1.15f).coerceAtMost(0.85f)
+                                auroraSpritePaint.alpha = (rA * 255f).toInt()
+                                val rw = stepW * 3.4f
+                                val rh = ah * (0.048f + 0.028f * sh1)
+                                auroraRect.set(xBot - rw * 0.5f, yBot - rh * 0.62f, xBot + rw * 0.5f, yBot + rh * 0.38f)
+                                ac.drawBitmap(rimBmp, null, auroraRect, auroraSpritePaint)
+                            }
+                        }
+                    }
+                    auroraSpritePaint.xfermode = null
+                    auroraSpritePaint.alpha = 255
+
+                    auroraPaint.xfermode = screenXfer
+                    auroraPaint.alpha = 255
+                    auroraRect.set(-w * 0.06f, -h * 0.01f, w * 1.06f, h * 0.55f)
+                    c.drawBitmap(ab, null, auroraRect, auroraPaint)
+                    auroraPaint.xfermode = null
+                }
             }
+            // Voile de brume hivernale douce à l'horizon (dégradé mis en cache)
+            val isNightMist = nightF > 0.45f
+            val mgKey = if (isNightMist) "$h,N${(nightF * 20f).toInt()}" else "$h,D"
+            if (mistGradCached == null || mistGradKey != mgKey) {
+                mistGradCached = if (isNightMist) {
+                    LinearGradient(
+                        0f, h * 0.42f, 0f, h * 0.78f,
+                        intArrayOf(
+                            Color.argb(0, 140, 176, 224),
+                            Color.argb(((0.08f + nightF * 0.05f) * 255f).toInt().coerceIn(0, 255), 130, 165, 215),
+                            Color.argb(0, 130, 165, 215)
+                        ),
+                        floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+                    )
+                } else {
+                    LinearGradient(
+                        0f, h * 0.42f, 0f, h * 0.78f,
+                        intArrayOf(
+                            Color.argb(0, 255, 250, 242),
+                            Color.argb(36, 232, 242, 255),
+                            Color.argb(0, 232, 242, 255)
+                        ),
+                        floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+                    )
+                }
+                mistGradKey = mgKey
+            }
+            paint.shader = mistGradCached
+            c.drawRect(0f, h * 0.42f, w.toFloat(), h * 0.78f, paint)
+            paint.shader = null
             val sb = sceneBmp
             if (sb != null) {
                 bgPaint.colorFilter = landFilter
@@ -5205,6 +5391,17 @@ class SnowWallpaperService : WallpaperService() {
             bgPaint.xfermode = null
             bgPaint.alpha = 255
 
+            val shaking = screenShake > 0.01f
+            if (shaking) {
+                val mag = screenShake * screenShake * 6.5f * d
+                val ox = (sin(t * 78f) + cos(t * 113f)) * 0.5f * mag
+                val oy = (cos(t * 91f) + sin(t * 67f)) * 0.5f * mag
+                c.save()
+                c.translate(w * 0.5f + ox, h * 0.5f + oy)
+                c.scale(1.018f, 1.018f)
+                c.translate(-w * 0.5f, -h * 0.5f)
+            }
+
             drawBackground(c)
             drawStalactites(c)
             drawShoots(c)
@@ -5222,6 +5419,11 @@ class SnowWallpaperService : WallpaperService() {
                 drawLedges(c)
             }
 
+            var minPileY = h - 14f * d
+            for (i in pile.indices) {
+                val py = h - 4f * d - pile[i]
+                if (py < minPileY) minPileY = py
+            }
             path.reset()
             path.moveTo(0f, h.toFloat())
             for (i in pile.indices) {
@@ -5230,10 +5432,59 @@ class SnowWallpaperService : WallpaperService() {
             path.lineTo(w + colW, h.toFloat())
             path.close()
             paint.style = Paint.Style.FILL
-            paint.color = cSnow
+            val auroraPulse = 0.78f + 0.22f * sin(t * 0.65f)
+            val auroraActive = auroraOn && bgBmp == null && nightF > 0.14f
+            val auroraGlow = if (auroraActive) min(1f, (nightF - 0.14f) / 0.55f) * auroraPulse * (if (sceneIdx == 6) 1f else 0.78f) else 0f
+            val rawCrest = lerpColor(cSnow, Color.WHITE, 0.35f)
+            val crestSnow = if (auroraGlow > 0f) lerpColor(rawCrest, auroraCrestRgb(auroraColor), 0.30f * auroraGlow) else rawCrest
+            val deepSnow = lerpColor(cSnow, Color.rgb(162, 192, 226), 0.38f)
+            val minYBucket = ((minPileY / 3f).toInt()) * 3
+            val sgKey = "$minYBucket,$h,$crestSnow,$cSnow,$deepSnow"
+            if (snowGradCached == null || snowGradKey != sgKey) {
+                snowGradCached = LinearGradient(
+                    0f, minYBucket.toFloat(), 0f, h.toFloat(),
+                    intArrayOf(crestSnow, cSnow, deepSnow),
+                    floatArrayOf(0f, 0.42f, 1f), Shader.TileMode.CLAMP
+                )
+                snowGradKey = sgKey
+            }
+            paint.shader = snowGradCached
+            c.drawPath(path, paint)
+            paint.shader = null
+
+            // Liseré lumineux sur la crête de la neige
+            path.reset()
+            for (i in pile.indices) {
+                val px = i * colW
+                val py = h - 4f * d - pile[i]
+                if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+            }
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = max(1.2f, 2.0f * d)
+            paint.color = if (nightF > 0.5f) Color.argb(140, 205, 228, 255) else Color.argb(200, 255, 255, 255)
             c.drawPath(path, paint)
 
+            // Micro-scintillements discrets sur le tapis de neige
+            val glintBoost = if (nightF > 0.45f) 0.68f else 0.92f
+            paint.strokeWidth = max(0.7f, 0.95f * d)
+            for (g in 0 until 16) {
+                val gx = ((g * 0.6180339f + 0.07f) % 1f) * w
+                val pDepth = pileAt(gx)
+                if (pDepth < 2f * d) continue
+                val gy = h - 3f * d - pDepth * (0.28f + ((g * 37) % 10) * 0.058f)
+                val sv = max(0f, sin(t * (1.8f + (g % 5) * 0.35f) + g * 2.4f))
+                val tw = sv * sv * sv * sv * sv * sv
+                if (tw < 0.08f) continue
+                val ga = (tw * glintBoost * 255f).toInt().coerceIn(0, 255)
+                val arm = (1.6f + tw * 2.2f) * d
+                paint.color = Color.argb(ga, 255, 255, 255)
+                c.drawLine(gx - arm, gy, gx + arm, gy, paint)
+                c.drawLine(gx, gy - arm, gx, gy + arm, paint)
+            }
+            paint.style = Paint.Style.FILL
+
             drawSnowmanLanternGroundGlow(c)
+            drawIcicleCraters(c)
 
             if (snowmanFront) {
                 drawSnowman(c)
@@ -5247,7 +5498,6 @@ class SnowWallpaperService : WallpaperService() {
             drawSanta(c)
             drawPlow(c)
             drawPlowClods(c)
-            drawYeti(c)
             drawElves(c)
             drawFunPopups(c)
             drawSnowSplats(c)
@@ -5256,6 +5506,9 @@ class SnowWallpaperService : WallpaperService() {
             drawFireworks(c)
             drawIceShards(c)
             drawBell(c)
+            if (shaking) {
+                c.restore()
+            }
         }
 
         private fun drawHat(c: Canvas, cx: Float, cy: Float, rot: Float) {
@@ -7013,6 +7266,22 @@ class SnowWallpaperService : WallpaperService() {
             }
             val glowR = max(2f, (if (turboBoost > 0f) 22f else 9f) * u * nosePulse)
             paint.style = Paint.Style.FILL
+            if (nightF > 0.25f) {
+                val lampX = noseX + santaDir * 10f * u
+                val lampY = noseY + 4f * u
+                val lRad = 54f * u
+                paint.shader = RadialGradient(
+                    lampX + santaDir * 14f * u, lampY + 2f * u, lRad,
+                    intArrayOf(
+                        Color.argb((0.18f * nightF * 255f).toInt().coerceIn(0, 255), 255, 232, 168),
+                        Color.argb((0.07f * nightF * 255f).toInt().coerceIn(0, 255), 255, 214, 130),
+                        Color.argb(0, 255, 214, 130)
+                    ),
+                    floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
+                )
+                c.drawCircle(lampX + santaDir * 14f * u, lampY + 2f * u, lRad, paint)
+                paint.shader = null
+            }
             paint.shader = RadialGradient(
                 noseX, noseY, glowR,
                 intArrayOf(
@@ -7670,7 +7939,7 @@ class SnowWallpaperService : WallpaperService() {
                 rk.sparkAcc += dt * 42f
                 while (rk.sparkAcc >= 1f) {
                     rk.sparkAcc -= 1f
-                    if (fireworkSparks.size < 900) {
+                    if (fireworkSparks.size < 1300) {
                         val sp = FireworkSpark(
                             rk.x + (Random.nextFloat() - 0.5f) * 2.5f * d,
                             rk.y + (Random.nextFloat() - 0.5f) * 2.5f * d,
@@ -7742,7 +8011,7 @@ class SnowWallpaperService : WallpaperService() {
                     if (sp.trail.size > maxPts) { sp.trail.removeAt(0); sp.trail.removeAt(0) }
                 }
 
-                if ((sp.kind == 1 || sp.kind == 0) && sp.emberAcc >= 0f && sp.life < sp.maxLife * 0.85f && fireworkSparks.size < 900) {
+                if ((sp.kind == 1 || sp.kind == 0) && sp.emberAcc >= 0f && sp.life < sp.maxLife * 0.85f && fireworkSparks.size < 1300) {
                     sp.emberAcc += dt * (if (sp.kind == 1) 18f else 7f)
                     while (sp.emberAcc >= 1f) {
                         sp.emberAcc -= 1f
@@ -8076,42 +8345,113 @@ class SnowWallpaperService : WallpaperService() {
             if (stalactitesOn) icicles.filter { it.state == 0 }.shuffled().take(amount).forEach { it.state = 1; it.y = 0f; it.vy = 0f }
         }
 
-        private fun shatterIcicle(x: Float, groundY: Float, scale: Float, widthFactor: Float) {
-            val count = 14 + Random.nextInt(5)
-            val sc = max(0.75f, scale * 0.85f)
+        private fun carveSnowCrater(x: Float, radiusPx: Float, depthPx: Float) {
+            if (pile.isEmpty() || colW <= 0f) return
+            val center = x / colW
+            val rCols = radiusPx / colW
+            val iMin = max(0, (center - rCols * 1.9f).toInt())
+            val iMax = min(pile.size - 1, ceil(center + rCols * 1.9f).toInt())
+            for (i in iMin..iMax) {
+                val dist = abs(i - center) / max(0.5f, rCols)
+                if (dist <= 1f) {
+                    val k = 1f - dist * dist
+                    pile[i] = max(0f, pile[i] - depthPx * k)
+                } else if (dist <= 1.85f) {
+                    val u = (dist - 1f) / 0.85f
+                    val rim = sin(u * 3.1415927f)
+                    pile[i] = min(maxPileH, pile[i] + depthPx * 0.42f * rim)
+                }
+            }
+        }
+
+        private fun shatterIcicle(
+            x: Float, groundY: Float, scale: Float, widthFactor: Float,
+            isGround: Boolean = false, lenPx: Float = 40f
+        ) {
+            val sc = max(0.75f, scale * 0.9f)
+            val wF = widthFactor.coerceIn(0.55f, 1.5f)
+            if (isGround) {
+                val sClamp = scale.coerceIn(0.72f, 1.38f)
+                val rx = (13f + 12f * wF) * d * sClamp
+                val pileHere = pileAt(x)
+                val depth = min(max(pileHere * 0.82f, 4f * d), (8f + 0.22f * lenPx) * scale.coerceIn(0.72f, 1.35f))
+                carveSnowCrater(x, rx, depth)
+                if (icicleCraters.size >= 16) icicleCraters.removeAt(0)
+                icicleCraters.add(
+                    IcicleImpact(
+                        x, rx, depth, 13f + Random.nextFloat() * 6f,
+                        Random.nextFloat() * 100f,
+                        (Random.nextFloat() - 0.5f) * 0.42f,
+                        (8f + Random.nextFloat() * 9f) * d * scale.coerceIn(0.75f, 1.35f),
+                        (3.2f + 2.6f * wF) * d * scale.coerceIn(0.72f, 1.25f)
+                    )
+                )
+                screenShake = max(screenShake, min(0.24f, 0.11f + 0.06f * scale))
+            }
+
+            val count = 16 + Random.nextInt(6)
             for (k in 0 until count) {
-                if (iceShards.size >= 260) iceShards.removeAt(0)
-                val spread = (Random.nextFloat() - 0.5f) * 2.0f
-                val spd = (55f + Random.nextFloat() * 145f) * d * sc
+                if (iceShards.size >= 340) iceShards.removeAt(0)
+                val spread = (Random.nextFloat() - 0.5f) * 2.1f
+                val spd = (65f + Random.nextFloat() * 155f) * d * sc
                 iceShards.add(
                     IceShard(
-                        x + (Random.nextFloat() - 0.5f) * 6f * d * widthFactor,
+                        x + (Random.nextFloat() - 0.5f) * 7f * d * wF,
                         groundY - (1f + Random.nextFloat() * 4f) * d,
                         spread * spd,
-                        -(85f + Random.nextFloat() * 175f) * d * sc,
-                        (2.2f + Random.nextFloat() * 4.4f) * d * sc,
+                        -(95f + Random.nextFloat() * 185f) * d * sc,
+                        (2.2f + Random.nextFloat() * 4.5f) * d * sc,
                         Random.nextFloat() * 6.283f,
-                        (Random.nextFloat() - 0.5f) * 14f,
-                        0.72f + Random.nextFloat() * 0.55f,
+                        (Random.nextFloat() - 0.5f) * 15f,
+                        0.78f + Random.nextFloat() * 0.55f,
                         false,
-                        false
+                        false,
+                        0
                     )
                 )
             }
-            for (m in 0 until 7) {
-                if (iceShards.size >= 260) iceShards.removeAt(0)
+
+            val clodCount = if (isGround) 12 + Random.nextInt(5) else 4
+            for (cl in 0 until clodCount) {
+                if (iceShards.size >= 340) iceShards.removeAt(0)
+                val side = if (cl % 2 == 0) -1f else 1f
+                val fan = side * (0.28f + Random.nextFloat() * 0.95f)
+                val spd = (80f + Random.nextFloat() * 150f) * d * sc
                 iceShards.add(
                     IceShard(
-                        x + (Random.nextFloat() - 0.5f) * 10f * d,
-                        groundY - 2f * d,
-                        (Random.nextFloat() - 0.5f) * 85f * d,
-                        -(24f + Random.nextFloat() * 55f) * d,
-                        (4.5f + Random.nextFloat() * 5.5f) * d * sc,
+                        x + side * (2f + Random.nextFloat() * 8f) * d * wF,
+                        groundY - (1f + Random.nextFloat() * 3f) * d,
+                        fan * spd,
+                        -(110f + Random.nextFloat() * 205f) * d * sc,
+                        (2.6f + Random.nextFloat() * 4.2f) * d * sc,
+                        Random.nextFloat() * 6.283f,
+                        (Random.nextFloat() - 0.5f) * 10f,
+                        0.65f + Random.nextFloat() * 0.45f,
+                        false,
+                        false,
+                        2
+                    )
+                )
+            }
+
+            val plumeCount = if (isGround) 13 + Random.nextInt(4) else 7
+            for (m in 0 until plumeCount) {
+                if (iceShards.size >= 340) iceShards.removeAt(0)
+                val isSideSplash = m >= plumeCount - 5
+                val side = if (m % 2 == 0) -1f else 1f
+                iceShards.add(
+                    IceShard(
+                        x + (if (isSideSplash) side * (6f + Random.nextFloat() * 10f) * d * wF else (Random.nextFloat() - 0.5f) * 10f * d),
+                        groundY - (2f + Random.nextFloat() * 3f) * d,
+                        if (isSideSplash) side * (75f + Random.nextFloat() * 85f) * d * sc else (Random.nextFloat() - 0.5f) * 95f * d * sc,
+                        if (isSideSplash) -(18f + Random.nextFloat() * 38f) * d * sc else -(48f + Random.nextFloat() * 105f) * d * sc,
+                        (5.2f + Random.nextFloat() * 6.8f) * d * sc,
                         0f,
                         0f,
-                        0.55f + Random.nextFloat() * 0.4f,
+                        0.58f + Random.nextFloat() * 0.45f,
                         true,
-                        true
+                        true,
+                        if (isGround) 3 else 1
                     )
                 )
             }
@@ -8130,11 +8470,11 @@ class SnowWallpaperService : WallpaperService() {
                     ) {
                         collapseSnowman()
                         burst(snowmanX, snowmanY - 24f * d)
-                        shatterIcicle(x, snowmanY - 42f * d * snowmanSize, stalactiteScale, ice.width)
+                        shatterIcicle(x, snowmanY - 42f * d * snowmanSize, stalactiteScale, ice.width, false, len)
                         ice.state = 2
                         ice.timer = 0f
                     } else if (ice.y + len >= groundY) {
-                        shatterIcicle(x, groundY, stalactiteScale, ice.width)
+                        shatterIcicle(x, groundY, stalactiteScale, ice.width, true, len)
                         ice.state = 2
                         ice.timer = 0f
                     }
@@ -8153,16 +8493,28 @@ class SnowWallpaperService : WallpaperService() {
                 }
             }
 
+            for (i in icicleCraters.indices.reversed()) {
+                val cr = icicleCraters[i]
+                cr.life += dt
+                if (cr.life >= cr.maxLife) icicleCraters.removeAt(i)
+            }
+
             for (i in iceShards.indices.reversed()) {
                 val sh = iceShards[i]
                 sh.life += dt
-                if (sh.mist) {
+                if (sh.kind == 3) {
+                    sh.vx *= max(0f, 1f - 2.3f * dt)
+                    sh.vy += 120f * d * dt
+                    sh.vy *= max(0f, 1f - 1.7f * dt)
+                    sh.x += sh.vx * dt
+                    sh.y += sh.vy * dt
+                } else if (sh.mist) {
                     sh.vx *= max(0f, 1f - 2.6f * dt)
                     sh.vy *= max(0f, 1f - 2.0f * dt)
                     sh.x += sh.vx * dt
                     sh.y += sh.vy * dt
                 } else {
-                    sh.vy += 820f * d * dt
+                    sh.vy += (if (sh.kind == 2) 920f else 820f) * d * dt
                     sh.vx *= max(0f, 1f - 0.55f * dt)
                     sh.x += sh.vx * dt
                     sh.y += sh.vy * dt
@@ -8172,8 +8524,8 @@ class SnowWallpaperService : WallpaperService() {
                         sh.y = gy
                         if (!sh.bounced && sh.vy > 45f * d) {
                             sh.bounced = true
-                            sh.vy = -sh.vy * 0.36f
-                            sh.vx *= 0.72f
+                            sh.vy = -sh.vy * (if (sh.kind == 2) 0.24f else 0.36f)
+                            sh.vx *= if (sh.kind == 2) 0.56f else 0.72f
                             sh.vrot *= 0.65f
                         } else {
                             sh.vy = 0f
@@ -8369,11 +8721,42 @@ class SnowWallpaperService : WallpaperService() {
                 val prog = sh.life / sh.maxLife
                 val fade = max(0f, 1f - prog * prog)
                 if (fade <= 0.02f) continue
+                if (sh.kind == 3) {
+                    val rad = sh.size * (0.72f + prog * 1.42f)
+                    paint.style = Paint.Style.FILL
+                    paint.color = Color.argb((fade * 142f).toInt().coerceIn(0, 255), 244, 250, 255)
+                    c.drawCircle(sh.x, sh.y, rad, paint)
+                    paint.color = Color.argb((fade * 72f).toInt().coerceIn(0, 255), 186, 214, 240)
+                    c.drawCircle(sh.x, sh.y + rad * 0.18f, rad * 0.78f, paint)
+                    continue
+                }
                 if (sh.mist) {
                     val rad = sh.size * (0.7f + prog * 1.15f)
                     paint.style = Paint.Style.FILL
                     paint.color = Color.argb((255f * fade * 0.34f).toInt().coerceIn(0, 255), 220, 244, 255)
                     c.drawCircle(sh.x, sh.y, rad, paint)
+                    continue
+                }
+                if (sh.kind == 2) {
+                    c.save()
+                    c.translate(sh.x, sh.y)
+                    c.rotate(sh.rot * 57.29578f)
+                    val s = sh.size
+                    val a = min(1f, fade * 0.96f)
+                    path.reset()
+                    path.moveTo(-s * 0.82f, s * 0.08f)
+                    path.quadTo(-s * 0.45f, -s * 0.78f, s * 0.22f, -s * 0.62f)
+                    path.quadTo(s * 0.88f, -s * 0.42f, s * 0.76f, s * 0.28f)
+                    path.quadTo(s * 0.2f, s * 0.82f, -s * 0.56f, s * 0.54f)
+                    path.close()
+                    paint.style = Paint.Style.FILL
+                    paint.color = Color.argb((255f * a).toInt().coerceIn(0, 255), 248, 252, 255)
+                    c.drawPath(path, paint)
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = max(0.65f, 0.85f * d)
+                    paint.color = Color.argb((255f * a * 0.65f).toInt().coerceIn(0, 255), 162, 194, 224)
+                    c.drawPath(path, paint)
+                    c.restore()
                     continue
                 }
                 c.save()
@@ -8404,6 +8787,95 @@ class SnowWallpaperService : WallpaperService() {
                 paint.color = Color.argb((255f * a * 0.55f).toInt().coerceIn(0, 255), 255, 255, 255)
                 c.drawPath(path, paint)
                 c.restore()
+            }
+            paint.style = Paint.Style.FILL
+            paint.alpha = 255
+        }
+
+        private fun drawIcicleCraters(c: Canvas) {
+            if (icicleCraters.isEmpty()) return
+            for (cr in icicleCraters) {
+                val prog = cr.life / cr.maxLife
+                val fade = if (prog < 0.7f) 1f else max(0f, 1f - (prog - 0.7f) / 0.3f)
+                if (fade <= 0.02f) continue
+
+                val gy = h - 4f * d - pileAt(cr.x)
+                val ry = max(4.5f * d, cr.depth * 0.62f)
+
+                if (cr.life < 0.48f) {
+                    val sp = cr.life / 0.48f
+                    val ease = 1f - (1f - sp).toDouble().pow(2.2).toFloat()
+                    val srx = cr.rx * (0.9f + ease * 1.9f)
+                    val sry = ry * (0.75f + ease * 1.35f)
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = max(1.2f, (3.4f - sp * 2.2f) * d)
+                    paint.color = Color.argb(((1f - sp) * 184f).toInt().coerceIn(0, 255), 235, 248, 255)
+                    rect.set(cr.x - srx, gy + 1.5f * d - sry, cr.x + srx, gy + 1.5f * d + sry)
+                    c.drawOval(rect, paint)
+                }
+
+                val fa = (fade * 255f).toInt().coerceIn(0, 255)
+                paint.style = Paint.Style.FILL
+                paint.color = if (nightF > 0.45f) Color.argb((fa * 0.42f).toInt(), 98, 128, 174) else Color.argb((fa * 0.42f).toInt(), 138, 168, 206)
+                rect.set(cr.x - cr.rx * 1.28f, gy + 1.8f * d - ry * 1.25f, cr.x + cr.rx * 1.28f, gy + 1.8f * d + ry * 1.25f)
+                c.drawOval(rect, paint)
+
+                paint.color = if (nightF > 0.45f) Color.argb((fa * 0.72f).toInt(), 202, 224, 248) else Color.argb((fa * 0.88f).toInt(), 255, 255, 255)
+                rect.set(cr.x - cr.rx * 1.18f, gy + 0.6f * d - ry * 1.04f, cr.x + cr.rx * 1.18f, gy + 0.6f * d + ry * 1.04f)
+                c.drawOval(rect, paint)
+
+                paint.shader = RadialGradient(
+                    cr.x, gy + 2.0f * d, cr.rx * 0.94f,
+                    if (nightF > 0.45f) intArrayOf(
+                        Color.argb((fa * 0.88f).toInt(), 18, 34, 62),
+                        Color.argb((fa * 0.72f).toInt(), 48, 78, 122),
+                        Color.argb((fa * 0.25f).toInt(), 116, 152, 198)
+                    ) else intArrayOf(
+                        Color.argb((fa * 0.74f).toInt(), 54, 86, 128),
+                        Color.argb((fa * 0.56f).toInt(), 108, 144, 186),
+                        Color.argb((fa * 0.20f).toInt(), 186, 210, 236)
+                    ),
+                    floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+                )
+                rect.set(cr.x - cr.rx * 0.92f, gy + 1.6f * d - ry * 0.82f, cr.x + cr.rx * 0.92f, gy + 1.6f * d + ry * 0.82f)
+                c.drawOval(rect, paint)
+                paint.shader = null
+
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = max(0.8f, 1.05f * d)
+                paint.color = if (nightF > 0.45f) Color.argb((fa * 0.46f).toInt(), 72, 106, 154) else Color.argb((fa * 0.52f).toInt(), 128, 162, 202)
+                for (k in 0..4) {
+                    val ang = cr.seed + k * 1.26f
+                    val dx = cos(ang)
+                    val dy = sin(ang) * 0.45f
+                    val r0 = cr.rx * 0.75f
+                    val r1 = cr.rx * (1.28f + 0.35f * ((k * 7) % 3) * 0.5f)
+                    c.drawLine(cr.x + dx * r0, gy + 1.4f * d + dy * r0, cr.x + dx * r1, gy + 1.4f * d + dy * r1, paint)
+                }
+
+                val sink = if (prog > 0.45f) (prog - 0.45f) / 0.55f else 0f
+                val sLen = cr.stubLen * (1f - sink * 0.55f)
+                if (sLen > 2.2f * d) {
+                    c.save()
+                    c.translate(cr.x, gy + 1.2f * d)
+                    c.rotate(cr.stubTilt * 57.29578f)
+                    val sw = cr.stubW
+                    path.reset()
+                    path.moveTo(-sw * 0.58f, 1.2f * d)
+                    path.lineTo(-sw * 0.32f, -sLen * 0.72f)
+                    path.lineTo(sw * 0.08f, -sLen)
+                    path.lineTo(sw * 0.38f, -sLen * 0.52f)
+                    path.lineTo(sw * 0.58f, 1.2f * d)
+                    path.close()
+                    paint.style = Paint.Style.FILL
+                    paint.color = Color.argb((fa * 0.82f * (1f - sink * 0.5f)).toInt().coerceIn(0, 255), 176, 228, 255)
+                    c.drawPath(path, paint)
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = max(0.7f, 0.9f * d)
+                    paint.color = Color.argb((fa * 0.90f * (1f - sink * 0.5f)).toInt().coerceIn(0, 255), 255, 255, 255)
+                    c.drawPath(path, paint)
+                    c.restore()
+                }
             }
             paint.style = Paint.Style.FILL
             paint.alpha = 255
@@ -8482,59 +8954,6 @@ class SnowWallpaperService : WallpaperService() {
             }
         }
 
-        private fun drawYetiArm(c: Canvas, sx: Float, sy: Float, angDeg: Float, color: Int, shade: Int, light: Int = lerpColor(color, Color.WHITE, 0.35f), faceCol: Int = lerpColor(color, Color.WHITE, 0.15f)) {
-            val a = angDeg * 0.0174533f
-            val elbowX = sx + sin(a) * 14f
-            val elbowY = sy + cos(a) * 14f
-            val foreA = a + 0.38f
-            val ex = elbowX + sin(foreA) * 13f
-            val ey = elbowY + cos(foreA) * 13f
-            val deepShade = lerpColor(shade, pc("#0F172A"), 0.25f)
-
-            paint.style = Paint.Style.STROKE
-            paint.strokeCap = Paint.Cap.ROUND
-            paint.strokeJoin = Paint.Join.ROUND
-            paint.strokeWidth = 12.6f
-            paint.color = deepShade
-            path.reset()
-            path.moveTo(sx, sy); path.lineTo(elbowX, elbowY); path.lineTo(ex, ey)
-            c.drawPath(path, paint)
-
-            paint.strokeWidth = 9.8f
-            paint.color = color
-            c.drawPath(path, paint)
-
-            paint.strokeWidth = 4.2f
-            paint.color = light
-            path.reset()
-            path.moveTo(sx + 1f, sy - 1.5f); path.lineTo(elbowX + 1.2f, elbowY - 1.2f); path.lineTo(ex + 0.8f, ey - 1f)
-            c.drawPath(path, paint)
-
-            paint.style = Paint.Style.FILL
-            paint.color = shade
-            c.drawCircle(elbowX - cos(a) * 3.8f, elbowY + sin(a) * 2.5f, 3.4f, paint)
-            drawYetiFurLock(c, elbowX - cos(a) * 2.6f, elbowY + sin(a) * 1.5f, 8.8f, 3.4f, -cos(a) * 0.6f, 0.95f, color, shade, light, 1.3f)
-            drawYetiFurLock(c, (sx + elbowX) * 0.5f - cos(a) * 2.2f, (sy + elbowY) * 0.5f, 7.6f, 3.1f, -cos(a) * 0.5f, 0.85f, color, shade, light, 0.4f)
-
-            c.save()
-            c.translate(ex, ey)
-            c.rotate(foreA * 0.4f * 57.2958f)
-            paint.color = shade
-            rect.set(-7.2f, -6.6f, 7.2f, 6.6f)
-            c.drawOval(rect, paint)
-            paint.color = faceCol
-            rect.set(-3.6f, -3.6f, 6.0f, 4.8f)
-            c.drawOval(rect, paint)
-            paint.color = deepShade
-            for (ci in -1..1) {
-                c.drawCircle(5.8f, ci * 2.3f, 1.15f, paint)
-            }
-            c.restore()
-
-            paint.strokeCap = Paint.Cap.BUTT
-            paint.strokeJoin = Paint.Join.MITER
-            paint.style = Paint.Style.FILL
-        }
 
         private fun drawSnowSplats(c: Canvas) {
             paint.colorFilter = null
@@ -8832,15 +9251,156 @@ class SnowWallpaperService : WallpaperService() {
                         snowmanX = m.x
                         snowmanY = gy
                         snowmanJumpY = 0f
-                        collapseP = 0f
-                        wobbleA = 0f
+                        wobbleA = m.lean
                         rollAngle = 0f
                         standingUp = false
-                        collapsed = false
                         snowmanStyle = if (m.style == savedStyle) pickElfSnowmanStyle() else m.style
                         snowmanScale = 1f
                         snowmanSize = savedSize
-                        drawSnowman(c)
+
+                        when (m.endMode) {
+                            1 -> {
+                                val mp = m.endProg
+                                val meltEase = mp * mp * (3f - 2f * mp)
+                                val sy = max(0.06f, 1f - Math.pow(mp.toDouble(), 0.88).toFloat() * 0.94f)
+                                val sxm = 1f + meltEase * 0.42f
+                                val bodyAlpha = if (mp > 0.62f) max(0f, (1f - mp) / 0.38f) else 1f
+                                val puddleGrow = min(1f, mp * 1.45f)
+                                val puddleFade = if (mp > 0.78f) max(0f, (1f - mp) / 0.22f) else 1f
+                                val pW = (18f + puddleGrow * 34f) * d * savedSize
+                                val pH = (4.2f + puddleGrow * 4.5f) * d * max(0.85f, savedSize * 0.95f)
+                                val px = m.x
+                                val py = gy + 2f * d
+                                val pAlpha = (puddleGrow * puddleFade * 255f).toInt().coerceIn(0, 255)
+
+                                paint.colorFilter = null
+                                paint.style = Paint.Style.FILL
+                                // 1. Dark damp snow absorption rim
+                                paint.shader = RadialGradient(
+                                    px, py, max(2f, pW * 1.18f),
+                                    intArrayOf(
+                                        Color.argb((pAlpha * 0.45f).toInt(), 120, 165, 200),
+                                        Color.argb((pAlpha * 0.32f).toInt(), 148, 184, 214),
+                                        Color.argb(0, 148, 184, 214)
+                                    ),
+                                    floatArrayOf(0.25f, 0.68f, 1f),
+                                    Shader.TileMode.CLAMP
+                                )
+                                rect.set(px - pW * 1.18f, py - pH * 1.45f, px + pW * 1.18f, py + pH * 1.45f)
+                                c.drawOval(rect, paint)
+
+                                // 2. Organic multi-lobed glossy water puddle with sky reflection
+                                paint.shader = LinearGradient(
+                                    px, py - pH, px, py + pH,
+                                    intArrayOf(
+                                        Color.argb((pAlpha * 0.80f).toInt(), 165, 224, 255),
+                                        Color.argb((pAlpha * 0.74f).toInt(), 108, 186, 232),
+                                        Color.argb((pAlpha * 0.68f).toInt(), 72, 148, 202)
+                                    ),
+                                    floatArrayOf(0f, 0.45f, 1f),
+                                    Shader.TileMode.CLAMP
+                                )
+                                rect.set(px - pW, py - pH, px + pW, py + pH)
+                                c.drawOval(rect, paint)
+                                rect.set(px - pW * 1.04f, py + pH * 0.16f - pH * 0.78f, px + pW * 0.08f, py + pH * 0.16f + pH * 0.78f)
+                                c.drawOval(rect, paint)
+                                rect.set(px + pW * 0.02f, py - pH * 0.12f - pH * 0.72f, px + pW * 1.02f, py - pH * 0.12f + pH * 0.72f)
+                                c.drawOval(rect, paint)
+                                paint.shader = null
+
+                                // Specular sun/sky highlight streaks
+                                paint.color = Color.argb((pAlpha * 0.52f).toInt(), 255, 255, 255)
+                                rect.set(px - pW * 0.56f, py - pH * 0.56f, px + pW * 0.12f, py - pH * 0.08f)
+                                c.drawOval(rect, paint)
+                                paint.color = Color.argb((pAlpha * 0.36f).toInt(), 255, 255, 255)
+                                rect.set(px + pW * 0.08f, py + pH * 0.10f, px + pW * 0.48f, py + pH * 0.42f)
+                                c.drawOval(rect, paint)
+
+                                // Concentric expanding ripples
+                                paint.style = Paint.Style.STROKE
+                                paint.strokeWidth = max(0.7f, 1.0f * d)
+                                for (ri in 0..2) {
+                                    val rPhase = (t * 1.15f + ri * 0.33f + m.x * 0.01f) % 1f
+                                    val rx = px + (ri - 1) * pW * 0.38f
+                                    val ry = py + (if (ri == 1) -pH * 0.15f else pH * 0.12f)
+                                    val ra = (pAlpha * (1f - rPhase) * 0.68f * (1f - mp * 0.4f)).toInt().coerceIn(0, 255)
+                                    paint.color = Color.argb(ra, 235, 249, 255)
+                                    val rw = 3f + rPhase * pW * 0.34f
+                                    val rh = 0.8f + rPhase * pH * 0.52f
+                                    rect.set(rx - rw, ry - rh, rx + rw, ry + rh)
+                                    c.drawOval(rect, paint)
+                                }
+                                paint.style = Paint.Style.FILL
+
+                                // 3. Softly slumping/unevenly leaning melting snowman body
+                                if (bodyAlpha > 0.02f) {
+                                    val slumpSkew = (if (sin(m.x * 0.07f) >= 0f) 1f else -1f) * meltEase * 0.16f
+                                    val layer = c.saveLayerAlpha(
+                                        m.x - 68f * d * savedSize, gy - 110f * d * savedSize,
+                                        m.x + 68f * d * savedSize, gy + 26f * d * savedSize,
+                                        (bodyAlpha * 255f).toInt().coerceIn(0, 255)
+                                    )
+                                    c.translate(px, gy + 1.5f * d)
+                                    c.skew(slumpSkew, 0f)
+                                    c.scale(sxm, sy)
+                                    c.translate(-px, -gy)
+                                    collapseP = 0f
+                                    collapsed = false
+                                    drawSnowman(c)
+                                    c.restoreToCount(layer)
+
+                                    // 4. Shiny falling water droplets running down into the puddle
+                                    if (mp < 0.76f) {
+                                        val topH = max(10f, 68f * d * savedSize * sy)
+                                        val dropFade = (min(1f, mp * 3f) * (1f - mp / 0.85f)).coerceIn(0f, 1f)
+                                        for (di in 0..4) {
+                                            val sideSgn = if (di % 2 == 0) -1f else 1f
+                                            val dropPhase = (t * (1.75f + (di % 3) * 0.38f) + di * 0.27f) % 1f
+                                            val dx = px + sideSgn * (11f + (di * 4.5f) % 14f) * d * savedSize * (1f + meltEase * 0.18f)
+                                            val dy = gy - topH * (0.68f - dropPhase * 0.68f)
+                                            val dr = (1.3f + (di % 2) * 0.55f) * d
+                                            paint.color = Color.argb((dropFade * 220f).toInt(), 202, 238, 255)
+                                            rect.set(dx - dr * 0.78f, dy - dr * 1.45f, dx + dr * 0.78f, dy + dr * 1.45f)
+                                            c.drawOval(rect, paint)
+                                            paint.color = Color.argb((dropFade * 230f).toInt(), 255, 255, 255)
+                                            c.drawCircle(dx - dr * 0.22f, dy - dr * 0.35f, dr * 0.32f, paint)
+                                        }
+                                    }
+                                }
+
+                                // 5. Floating slushy white snow remnants melting inside the puddle
+                                if (mp > 0.22f) {
+                                    val slushLife = if (mp > 0.72f) max(0f, (1f - mp) / 0.28f) else 1f
+                                    val slushShrink = max(0.25f, 1f - max(0f, mp - 0.38f) * 1.15f)
+                                    val sa = (min(1f, (mp - 0.22f) * 3f) * slushLife * 214f).toInt().coerceIn(0, 255)
+                                    paint.color = Color.argb(sa, 241, 248, 255)
+                                    rect.set(px - pW * 0.18f - 10f * d * savedSize * slushShrink, py - pH * 0.08f - 3.6f * d * slushShrink, px - pW * 0.18f + 10f * d * savedSize * slushShrink, py - pH * 0.08f + 3.6f * d * slushShrink)
+                                    c.drawOval(rect, paint)
+                                    rect.set(px + pW * 0.24f - 8f * d * savedSize * slushShrink, py + pH * 0.06f - 3.0f * d * slushShrink, px + pW * 0.24f + 8f * d * savedSize * slushShrink, py + pH * 0.06f + 3.0f * d * slushShrink)
+                                    c.drawOval(rect, paint)
+                                    rect.set(px + pW * 0.04f - 6.5f * d * savedSize * slushShrink, py - pH * 0.22f - 2.5f * d * slushShrink, px + pW * 0.04f + 6.5f * d * savedSize * slushShrink, py - pH * 0.22f + 2.5f * d * slushShrink)
+                                    c.drawOval(rect, paint)
+                                }
+                            }
+                            2 -> {
+                                val bp = m.endProg
+                                val alpha = if (bp > 0.68f) max(0f, (1f - bp) / 0.32f) else 1f
+                                val layer = c.saveLayerAlpha(
+                                    m.x - 68f * d * savedSize, gy - 108f * d * savedSize,
+                                    m.x + 68f * d * savedSize, gy + 32f * d * savedSize,
+                                    (alpha * 255f).toInt().coerceIn(0, 255)
+                                )
+                                collapseP = min(1f, bp * 1.25f)
+                                collapsed = bp > 0f
+                                drawSnowman(c)
+                                c.restoreToCount(layer)
+                            }
+                            else -> {
+                                collapseP = 0f
+                                collapsed = false
+                                drawSnowman(c)
+                            }
+                        }
                     }
                 } finally {
                     snowmanX = savedX
@@ -9419,844 +9979,6 @@ class SnowWallpaperService : WallpaperService() {
             paint.style = Paint.Style.FILL
         }
 
-        private fun yetiPalette(idx: Int): IntArray {
-            val st = idx.coerceIn(0, 9)
-            val furs = arrayOf("#DCE8F5", "#7A4B2A", "#6CC4F2", "#EEF4FA", "#2F6E49", "#5A3791", "#4F5B69", "#F3E6C8", "#252B36", "#F49AC1")
-            val shades = arrayOf("#A9BBD3", "#513019", "#378BBF", "#B6C6D9", "#1B472E", "#371D63", "#2E3640", "#BFA878", "#141820", "#C96694")
-            val lights = arrayOf("#F4F8FF", "#A8734A", "#C7ECFF", "#FFFFFF", "#66A67D", "#9A75D6", "#808E9E", "#FFF9EB", "#465066", "#FFD4E8")
-            val faces = arrayOf("#9CC4E8", "#E5B890", "#E1F6FF", "#F4C2A6", "#B9D9AF", "#C7B0F2", "#D8B094", "#E8D3AD", "#A9B8CC", "#FFE8F3")
-            val mouths = arrayOf("#5B1A24", "#4A151B", "#173C5E", "#6D1B22", "#3E2216", "#230E3D", "#4A181E", "#641E2B", "#181B24", "#7D2248")
-            val eyeGlows = arrayOf("#FFFFFF", "#FFFFFF", "#B8F3FF", "#FFFFFF", "#FFFFFF", "#FFD166", "#FFFFFF", "#FFFFFF", "#FF5A5F", "#FFFFFF")
-            return intArrayOf(
-                Color.parseColor(furs[st]),
-                Color.parseColor(shades[st]),
-                Color.parseColor(lights[st]),
-                Color.parseColor(faces[st]),
-                Color.parseColor(mouths[st]),
-                Color.parseColor(eyeGlows[st])
-            )
-        }
-
-        private fun getRopePointAt(yTarget: Float, ropeLen: Float, unrolling: Boolean): Pair<Float, Float> {
-            if (ropeLen <= 1f) return Pair(yetiRopeX, 0f)
-            val u = (yTarget / ropeLen).coerceIn(0f, 1f)
-            val swayAmp = sin(yetiSwingAngle) * ropeLen * 0.35f
-            var rx = yetiRopeX + swayAmp * u.pow(1.35f)
-            var dxdu = swayAmp * 1.35f * max(0.01f, u).pow(0.35f)
-            if (unrolling) {
-                val waveFreq = 16f
-                val waveAmp = 9f * d * u.pow(0.85f)
-                val phase = u * waveFreq - yetiTimer * 22f
-                rx += sin(phase) * waveAmp
-                dxdu += cos(phase) * waveFreq * waveAmp
-            }
-            val angle = atan2(dxdu, ropeLen)
-            return Pair(rx, angle)
-        }
-
-        private fun drawBraidedYetiRope(c: Canvas) {
-            val ropeLen = max(0f, yetiRopeLen)
-            if (ropeLen <= 2f) return
-            val unrolling = yetiState == 6 || yetiState == 7
-            val steps = ceil(ropeLen / (16f * d)).toInt().coerceIn(12, 36)
-
-            val ptsX = FloatArray(steps + 1)
-            val ptsY = FloatArray(steps + 1)
-            for (i in 0..steps) {
-                val py = (ropeLen * i) / steps
-                val pt = getRopePointAt(py, ropeLen, unrolling)
-                ptsX[i] = pt.first
-                ptsY[i] = py
-            }
-
-            fun buildRopePath() {
-                path.reset()
-                path.moveTo(ptsX[0], ptsY[0])
-                for (i in 1..steps) path.lineTo(ptsX[i], ptsY[i])
-            }
-
-            c.save()
-            paint.style = Paint.Style.STROKE
-            paint.strokeCap = Paint.Cap.ROUND
-            paint.strokeJoin = Paint.Join.ROUND
-
-            // Ombre douce de la corde
-            c.save()
-            c.translate(1.2f * d, 0f)
-            paint.color = Color.argb(71, 20, 14, 10)
-            paint.strokeWidth = 4.6f * d
-            buildRopePath()
-            c.drawPath(path, paint)
-            c.restore()
-
-            // Corde epaisse en chanvre
-            paint.color = Color.parseColor("#7E542D")
-            paint.strokeWidth = 3.4f * d
-            buildRopePath()
-            c.drawPath(path, paint)
-
-            // Brin torsade clair
-            paint.color = Color.parseColor("#BD8B54")
-            paint.strokeWidth = 2.0f * d
-            buildRopePath()
-            c.drawPath(path, paint)
-
-            // Motif tresse diagonal
-            paint.color = Color.parseColor("#5B3A1E")
-            paint.strokeWidth = 1.8f * d
-            paint.pathEffect = DashPathEffect(floatArrayOf(3.2f * d, 4.2f * d), 0f)
-            buildRopePath()
-            c.drawPath(path, paint)
-            paint.pathEffect = null
-
-            // Noeuds de grimpe espaces le long de la corde
-            paint.style = Paint.Style.FILL
-            val knotSpacing = 54f * d
-            var ky = knotSpacing
-            while (ky < ropeLen - 12f * d) {
-                val kPt = getRopePointAt(ky, ropeLen, unrolling)
-                c.save()
-                c.translate(kPt.first, ky)
-                c.rotate(kPt.second * 57.2958f)
-                paint.color = Color.parseColor("#6B4423")
-                rect.set(-3.2f * d, -2.3f * d, 3.2f * d, 2.3f * d)
-                c.drawOval(rect, paint)
-                paint.color = Color.parseColor("#A87942")
-                rect.set(-0.6f * d - 1.6f * d, -0.4f * d - 1.1f * d, -0.6f * d + 1.6f * d, -0.4f * d + 1.1f * d)
-                c.drawOval(rect, paint)
-                c.restore()
-                ky += knotSpacing
-            }
-
-            // Bout de corde : boucle qui se deroule/enroule ou gros noeud d'arret
-            val tipX = ptsX[steps]
-            val tipY = ptsY[steps]
-            if (yetiState == 6 || yetiState == 7) {
-                val targetGY = max(1f, h - pileAt(yetiRopeX) - 4f * d)
-                val remFrac = max(0.15f, 1f - ropeLen / targetGY)
-                val coilR = (4.5f + 8.5f * remFrac) * d
-                paint.style = Paint.Style.STROKE
-                c.save()
-                c.translate(tipX, tipY)
-                c.rotate(yetiTimer * 6f * 57.2958f)
-                paint.color = Color.parseColor("#9D6F3D")
-                paint.strokeWidth = 2.6f * d
-                rect.set(-coilR, -coilR * 0.68f, coilR, coilR * 0.68f)
-                c.drawOval(rect, paint)
-                c.restore()
-
-                c.save()
-                c.translate(tipX + 1.5f * d, tipY - 1f * d)
-                c.rotate(-yetiTimer * 4f * 57.2958f)
-                paint.color = Color.parseColor("#BD8B54")
-                paint.strokeWidth = 1.6f * d
-                rect.set(-coilR * 0.68f, -coilR * 0.46f, coilR * 0.68f, coilR * 0.46f)
-                c.drawOval(rect, paint)
-                c.restore()
-            } else {
-                paint.style = Paint.Style.FILL
-                paint.color = Color.parseColor("#6B4423")
-                rect.set(tipX - 4.4f * d, tipY - 1f * d - 3.0f * d, tipX + 4.4f * d, tipY - 1f * d + 3.0f * d)
-                c.drawOval(rect, paint)
-                paint.color = Color.parseColor("#B8864E")
-                rect.set(tipX - 0.8f * d - 2.2f * d, tipY - 1.4f * d - 1.5f * d, tipX - 0.8f * d + 2.2f * d, tipY - 1.4f * d + 1.5f * d)
-                c.drawOval(rect, paint)
-            }
-
-            c.restore()
-            paint.pathEffect = null
-            paint.strokeCap = Paint.Cap.BUTT
-            paint.strokeJoin = Paint.Join.MITER
-            paint.style = Paint.Style.FILL
-        }
-
-        private fun drawShaggyYetiSilhouette(
-            c: Canvas,
-            cx: Float,
-            cy: Float,
-            rx: Float,
-            ry: Float,
-            spikes: Int,
-            spikeDepth: Float,
-            seedOffset: Float
-        ) {
-            path.reset()
-            for (i in 0 until spikes) {
-                val a0 = (i.toFloat() / spikes) * (2f * PI.toFloat())
-                val aMid = ((i + 0.5f) / spikes) * (2f * PI.toFloat())
-                val jitter = 0.85f + 0.3f * sin(i * 2.7f + seedOffset)
-                val ox = cx + cos(a0) * (rx + spikeDepth * jitter)
-                val oy = cy + sin(a0) * (ry + spikeDepth * 0.9f * jitter)
-                val ix = cx + cos(aMid) * (rx - 1.2f)
-                val iy = cy + sin(aMid) * (ry - 1.0f)
-                if (i == 0) path.moveTo(ox, oy) else path.lineTo(ox, oy)
-                path.lineTo(ix, iy)
-            }
-            path.close()
-            c.drawPath(path, paint)
-        }
-
-        private fun drawYetiOnRope(c: Canvas) {
-            val ys = yetiScale
-            val gy = yetiRopeY
-            val bodyScale = ys * d
-            val st = yetiStyle.coerceIn(0, 9)
-            val pal = yetiPalette(st)
-            val fur = pal[0]; val shade = pal[1]; val light = pal[2]; val face = pal[3]; val mouth = pal[4]; val eyeGlow = pal[5]
-            val deepShade = lerpColor(shade, pc("#0F172A"), 0.28f)
-            val irisCol = lerpColor(shade, face, 0.35f)
-            val handRopeY = max(0f, gy - 58f * bodyScale)
-            val pt = getRopePointAt(handRopeY, max(1f, yetiRopeLen), false)
-            val ph = yetiClimbPhase
-            val dirSign = if (yetiState == 1) 1f else -1f
-
-            c.save()
-            c.translate(pt.first, gy - 58f * bodyScale)
-            c.rotate(-pt.second * 0.85f * 57.2958f)
-            c.scale(bodyScale, bodyScale)
-            c.translate(0f, 58f)
-
-            // Jambes articulees avec griffes sur la corde
-            for (side in intArrayOf(-1, 1)) {
-                val legPh = ph + (if (side == 1) PI.toFloat() else 0f)
-                val kneeLift = sin(legPh) * 5.5f
-                val hipX = side * 9f
-                val hipY = -20f
-                val kneeX = side * 15f + cos(legPh) * 2.5f
-                val kneeY = -10f + kneeLift * 0.45f
-                val footX = side * 7f
-                val footY = 1f + kneeLift
-
-                paint.style = Paint.Style.STROKE
-                paint.strokeCap = Paint.Cap.ROUND
-                paint.strokeJoin = Paint.Join.ROUND
-                paint.strokeWidth = 11f
-                paint.color = deepShade
-                path.reset(); path.moveTo(hipX, hipY); path.lineTo(kneeX, kneeY); path.lineTo(footX, footY); c.drawPath(path, paint)
-
-                paint.strokeWidth = 8.2f
-                paint.color = fur
-                c.drawPath(path, paint)
-
-                paint.style = Paint.Style.FILL
-                paint.color = shade
-                c.save()
-                c.translate(footX + side * 2f, footY + 1.5f)
-                c.rotate(side * 0.2f * 57.2958f)
-                rect.set(-6.8f, -4.2f, 6.8f, 4.2f)
-                c.drawOval(rect, paint)
-                paint.color = deepShade
-                for (ti in -1..1) {
-                    c.drawCircle(side * 5.4f, ti * 1.9f, 1.05f, paint)
-                }
-                c.restore()
-            }
-
-            // Torse legerement penche par l'effort
-            val torsoTiltDeg = sin(ph) * 0.065f * 57.2958f
-            c.save()
-            c.rotate(torsoTiltDeg, 0f, -40f)
-
-            paint.style = Paint.Style.FILL
-            paint.shader = RadialGradient(-4f, -48f, 25f, intArrayOf(light, fur, shade), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
-            drawShaggyYetiSilhouette(c, 0f, -40f, 18.5f, 22.5f, 16, 3.6f, 0.4f)
-            paint.shader = null
-
-            paint.shader = RadialGradient(0f, -41f, 17f, intArrayOf(light, lerpColor(light, fur, 0.6f)), null, Shader.TileMode.CLAMP)
-            rect.set(-12.2f, -53.5f, 12.2f, -20.5f)
-            c.drawOval(rect, paint)
-            paint.shader = null
-            drawYetiTorsoFurStrands(c, 0f, -40f, 17.5f, 20.5f, fur, shade, light, 1.0f)
-
-            paint.style = Paint.Style.STROKE
-            paint.strokeCap = Paint.Cap.ROUND
-            paint.strokeWidth = 1.1f
-            paint.color = withAlpha(shade, 115)
-            c.drawLine(-8f, -46f, -10f, -43f, paint)
-            c.drawLine(8f, -45f, 10f, -42f, paint)
-            c.drawLine(-5f, -31f, -6.5f, -28f, paint)
-            c.drawLine(5f, -31f, 6.5f, -28f, paint)
-            paint.strokeCap = Paint.Cap.BUTT
-            paint.style = Paint.Style.FILL
-
-            // Oreilles, tete & regard oriente vers le bas ou le haut
-            val headShiftY = if (dirSign > 0f) 1.8f else -2.2f
-            for (sSide in intArrayOf(-1, 1)) {
-                paint.color = shade
-                c.drawCircle(sSide * 13.5f, -65f + headShiftY, 4.2f, paint)
-                paint.color = face
-                c.drawCircle(sSide * 13.2f, -65f + headShiftY, 2.2f, paint)
-            }
-            paint.shader = RadialGradient(-3f, -69f + headShiftY, 16f, intArrayOf(light, fur, shade), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
-            drawShaggyYetiSilhouette(c, 0f, -64f + headShiftY, 13.2f, 13.0f, 12, 2.6f, 1.2f)
-            paint.shader = null
-
-            paint.color = face
-            rect.set(-10f, -71.6f + headShiftY, 10f, -54.4f + headShiftY)
-            c.drawOval(rect, paint)
-
-            paint.color = withAlpha(shade, 105)
-            rect.set(-7.2f, -68.7f + headShiftY, 7.2f, -64.3f + headShiftY)
-            c.drawOval(rect, paint)
-            paint.color = withAlpha(mouth, 185)
-            c.drawCircle(-1.8f, -61f + headShiftY, 1.0f, paint)
-            c.drawCircle(1.8f, -61f + headShiftY, 1.0f, paint)
-
-            val eyeY = -64.8f + headShiftY + (if (dirSign > 0f) 1.0f else -1.0f)
-            val irisDy = if (dirSign > 0f) 0.35f else -0.35f
-            val pupilDy = if (dirSign > 0f) 0.45f else -0.45f
-            for (ex in floatArrayOf(-4.2f, 4.2f)) {
-                paint.color = eyeGlow
-                c.drawCircle(ex, eyeY, 2.4f, paint)
-                paint.color = irisCol
-                c.drawCircle(ex, eyeY + irisDy, 1.45f, paint)
-                paint.color = pc("#141820")
-                c.drawCircle(ex, eyeY + pupilDy, 0.9f, paint)
-                paint.color = Color.WHITE
-                c.drawCircle(ex - 0.65f, eyeY - 0.6f, 0.55f, paint)
-            }
-
-            paint.color = mouth
-            rect.set(-3.8f, -59.4f + headShiftY, 3.8f, -55.6f + headShiftY)
-            c.drawOval(rect, paint)
-            paint.color = Color.WHITE
-            path.reset()
-            path.moveTo(-2.2f, -57.8f + headShiftY); path.lineTo(-1.4f, -56.1f + headShiftY); path.lineTo(-0.5f, -57.8f + headShiftY)
-            path.lineTo(0.5f, -57.8f + headShiftY); path.lineTo(1.4f, -56.1f + headShiftY); path.lineTo(2.2f, -57.8f + headShiftY)
-            path.close()
-            c.drawPath(path, paint)
-
-            if (st == 3) {
-                paint.color = Color.parseColor("#D62839")
-                path.reset(); path.moveTo(-12f, -74f + headShiftY); path.quadTo(0f, -94f + headShiftY, 14f, -74f + headShiftY); path.close(); c.drawPath(path, paint)
-                paint.color = Color.WHITE
-                rect.set(-13f, -77f + headShiftY, 13f, -71f + headShiftY); c.drawRoundRect(rect, 3f, 3f, paint)
-                c.drawCircle(11f, -85f + headShiftY, 3.8f, paint)
-            } else if (st == 7) {
-                paint.color = Color.parseColor("#FFD166")
-                path.reset(); path.moveTo(-9f, -74f + headShiftY); path.lineTo(-11f, -85f + headShiftY); path.lineTo(-4f, -79f + headShiftY); path.lineTo(0f, -88f + headShiftY); path.lineTo(4f, -79f + headShiftY); path.lineTo(11f, -85f + headShiftY); path.lineTo(9f, -74f + headShiftY); path.close()
-                c.drawPath(path, paint)
-            } else if (st == 6) {
-                paint.color = Color.parseColor("#D62839")
-                rect.set(-13f, -83f + headShiftY, 13f, -57f + headShiftY)
-                c.drawArc(rect, 180f, 180f, true, paint)
-            }
-            c.restore()
-
-            // Bras grimpeurs alternes devant le torse
-            fun drawClimbArm(side: Float, armPh: Float) {
-                val reachWave = sin(armPh)
-                val outWave = max(0f, cos(armPh * dirSign))
-                val shX = side * 16f
-                val shY = -52f - reachWave * 2.5f
-                val handX = side * (1.8f + outWave * 6.5f)
-                val handY = -62f - reachWave * 14f
-                val midX = (shX + handX) * 0.5f + side * (11f + outWave * 5f)
-                val midY = (shY + handY) * 0.5f + 4f
-
-                paint.style = Paint.Style.STROKE
-                paint.strokeCap = Paint.Cap.ROUND
-                paint.strokeJoin = Paint.Join.ROUND
-                paint.strokeWidth = 11.4f
-                paint.color = deepShade
-                path.reset(); path.moveTo(shX, shY); path.lineTo(midX, midY); path.lineTo(handX, handY); c.drawPath(path, paint)
-
-                paint.strokeWidth = 8.8f
-                paint.color = fur
-                c.drawPath(path, paint)
-
-                paint.strokeWidth = 4.2f
-                paint.color = light
-                path.reset(); path.moveTo(shX - side, shY - 1.5f); path.lineTo(midX - side, midY - 1.2f); c.drawPath(path, paint)
-
-                paint.style = Paint.Style.FILL
-                paint.color = shade
-                c.drawCircle(handX, handY, 5.8f, paint)
-                paint.color = face
-                c.drawCircle(handX - side * 1.3f, handY, 3.8f, paint)
-                paint.color = deepShade
-                for (ci in -1..1) {
-                    c.drawCircle(handX - side * 4.5f, handY + ci * 2.1f, 1.0f, paint)
-                }
-            }
-            drawClimbArm(-1f, ph)
-            drawClimbArm(1f, ph + PI.toFloat())
-
-            c.restore()
-            paint.shader = null
-            paint.strokeCap = Paint.Cap.BUTT
-            paint.strokeJoin = Paint.Join.MITER
-            paint.style = Paint.Style.FILL
-        }
-
-        private fun drawYetiFurLock(
-            c: Canvas,
-            ax: Float,
-            ay: Float,
-            length: Float,
-            width: Float,
-            outX: Float,
-            outY: Float,
-            fur: Int,
-            shade: Int,
-            light: Int,
-            seed: Float
-        ) {
-            val tremor = yetiRoarShake * 2.1f * sin(t * 42f + seed * 5.7f)
-            val wave = sin(t * 3.1f + seed * 2.3f) * (1.25f + yetiFurFlare * 2.4f)
-            val flareMag = 1f + yetiFurFlare * 0.42f
-            val tipX = ax + outX * length * 0.45f * flareMag + yetiFurDragX * (0.48f + 0.14f * (length / 10f)) + wave + tremor
-            val tipY = ay + outY * length * flareMag + yetiFurDragY * (0.42f + 0.12f * (length / 10f)) + abs(wave) * 0.25f
-            val dx = tipX - ax
-            val dy = tipY - ay
-            val dist = max(1f, hypot(dx, dy))
-            val nx = -dy / dist
-            val ny = dx / dist
-            val hw = width * 0.5f
-            val cx1 = ax + dx * 0.48f + nx * (0.8f + sin(seed * 3.1f) * 0.7f)
-            val cy1 = ay + dy * 0.48f + ny * (0.8f + cos(seed * 2.7f) * 0.6f)
-
-            paint.style = Paint.Style.FILL
-            paint.shader = null
-            paint.color = withAlpha(shade, 210)
-            path.reset()
-            path.moveTo(ax - nx * hw, ay - ny * hw)
-            path.quadTo(cx1 - nx * hw * 0.65f, cy1 - ny * hw * 0.65f, tipX, tipY)
-            path.quadTo(cx1 + nx * hw * 0.65f, cy1 + ny * hw * 0.65f, ax + nx * hw, ay + ny * hw)
-            path.close()
-            c.drawPath(path, paint)
-
-            paint.color = fur
-            path.reset()
-            path.moveTo(ax - nx * hw * 0.76f, ay - ny * hw * 0.76f)
-            path.quadTo(cx1 - nx * hw * 0.45f, cy1 - ny * hw * 0.45f, tipX, tipY)
-            path.quadTo(cx1 + nx * hw * 0.45f, cy1 + ny * hw * 0.45f, ax + nx * hw * 0.76f, ay + ny * hw * 0.76f)
-            path.close()
-            c.drawPath(path, paint)
-
-            paint.color = withAlpha(light, 195)
-            path.reset()
-            path.moveTo(ax, ay)
-            path.quadTo(cx1, cy1, tipX, tipY)
-            paint.style = Paint.Style.STROKE
-            paint.strokeCap = Paint.Cap.ROUND
-            paint.strokeWidth = max(0.7f, width * 0.28f)
-            c.drawPath(path, paint)
-            paint.strokeCap = Paint.Cap.BUTT
-            paint.style = Paint.Style.FILL
-        }
-
-        private fun drawYetiTorsoFurStrands(
-            c: Canvas,
-            cx: Float,
-            cy: Float,
-            rx: Float,
-            ry: Float,
-            fur: Int,
-            shade: Int,
-            light: Int,
-            scaleLen: Float
-        ) {
-            // Side mantle & lower hip cascading long fur locks
-            for (k in 0 until 8) {
-                val frac = k / 7f
-                val side = if (k % 2 == 0) -1f else 1f
-                val ang = if (side < 0f) (2.05f + frac * 1.15f) else (0.05f + frac * 1.05f)
-                val ax = cx + cos(ang) * rx * 0.86f
-                val ay = cy + sin(ang) * ry * 0.68f - 4f
-                drawYetiFurLock(c, ax, ay, (8.2f + (k % 3) * 2.1f) * scaleLen, 3.8f + (k % 2) * 0.9f, side * 0.55f, 0.95f, fur, shade, light, k * 1.7f)
-            }
-            // Flowing belly / shoulder locks
-            for (k in 0 until 6) {
-                val xOff = (k - 2.5f) * (rx * 0.28f)
-                val yOff = (if (k % 2 == 0) -6f else 5f)
-                drawYetiFurLock(c, cx + xOff, cy + yOff, (7.4f + (k % 3) * 1.8f) * scaleLen, 3.4f, xOff * 0.03f, 0.98f, fur, shade, light, 8.2f + k * 1.3f)
-            }
-        }
-
-        private fun drawYetiPushArm(c: Canvas, sx: Float, sy: Float, pushProgress: Float, color: Int, shade: Int, faceCol: Int, light: Int = lerpColor(color, Color.WHITE, 0.35f)) {
-            val reach = 14f + 34f * pushProgress
-            val elbowX = sx + reach * 0.48f
-            val elbowY = sy + (1f - pushProgress) * 9f - 2f
-            val handX = sx + reach
-            val handY = sy + (1f - pushProgress) * 5f - 3f
-            val deepShade = lerpColor(shade, pc("#0F172A"), 0.25f)
-            drawYetiFurLock(c, elbowX, elbowY + 2f, 9.2f, 3.6f, -0.25f, 1.0f, color, shade, light, 2.1f)
-            drawYetiFurLock(c, (sx + elbowX) * 0.5f, (sy + elbowY) * 0.5f + 2f, 7.8f, 3.2f, -0.2f, 0.95f, color, shade, light, 3.4f)
-
-            paint.style = Paint.Style.STROKE
-            paint.strokeCap = Paint.Cap.ROUND
-            paint.strokeJoin = Paint.Join.ROUND
-            paint.strokeWidth = 13.4f
-            paint.color = deepShade
-            path.reset()
-            path.moveTo(sx, sy); path.lineTo(elbowX, elbowY); path.lineTo(handX, handY)
-            c.drawPath(path, paint)
-
-            paint.strokeWidth = 10.4f
-            paint.color = color
-            c.drawPath(path, paint)
-
-            paint.strokeWidth = 4.4f
-            paint.color = light
-            path.reset()
-            path.moveTo(sx, sy - 2f); path.lineTo(elbowX, elbowY - 2f); path.lineTo(handX - 2f, handY - 1.5f)
-            c.drawPath(path, paint)
-
-            paint.style = Paint.Style.FILL
-            paint.color = shade
-            rect.set(handX - 5.8f, handY - 8.8f, handX + 9.8f, handY + 8.8f)
-            c.drawOval(rect, paint)
-            paint.color = faceCol
-            rect.set(handX - 1.8f, handY - 6.4f, handX + 9.0f, handY + 6.4f)
-            c.drawOval(rect, paint)
-            paint.color = deepShade
-            for (ci in -1..1) {
-                c.drawCircle(handX + 9.2f, handY + ci * 2.8f, 1.25f, paint)
-            }
-            paint.strokeCap = Paint.Cap.BUTT
-            paint.strokeJoin = Paint.Join.MITER
-            paint.style = Paint.Style.FILL
-        }
-
-        private fun drawYeti(c: Canvas) {
-            if (yetiState == 0) return
-
-            drawBraidedYetiRope(c)
-
-            if (yetiState == 6 || yetiState == 7) return
-            if (yetiState == 1 || yetiState == 5) { drawYetiOnRope(c); return }
-
-            val ys = yetiScale
-            val gy = h - 4f * d - pileAt(yetiX)
-            val running = yetiState == 2 || yetiState == 4
-            val legPh = if (running) t * 15.5f else 0f
-            val bob = if (running) abs(sin(legPh)) * 2.8f else if (yetiState == 3) abs(sin(t * 8f)) * 1.4f else 0f
-
-            var pushLeanDeg = 0f
-            var pushLungeX = 0f
-            var pushExt = 0f
-            if (yetiState == 3) {
-                val k = yetiTimer
-                if (k < 0.22f) {
-                    val w0 = k / 0.22f
-                    pushLeanDeg = -14f * w0
-                    pushLungeX = -6f * w0
-                    pushExt = -0.25f * w0
-                } else if (k < 0.5f) {
-                    val p0 = (k - 0.22f) / 0.28f
-                    val ease = p0 * p0 * (3f - 2f * p0)
-                    pushLeanDeg = -14f + 33f * ease
-                    pushLungeX = -6f + 19f * ease
-                    pushExt = -0.25f + 1.25f * ease
-                } else {
-                    val r0 = ((k - 0.5f) / 0.65f).coerceAtMost(1f)
-                    pushLeanDeg = 19f * (1f - r0)
-                    pushLungeX = 13f * (1f - r0)
-                    pushExt = 1f - 0.7f * r0
-                }
-            }
-
-            val st = yetiStyle.coerceIn(0, 9)
-            val pal = yetiPalette(st)
-            val fur = pal[0]; val shade = pal[1]; val light = pal[2]; val face = pal[3]; val mouth = pal[4]; val eyeGlow = pal[5]
-            val deepShade = lerpColor(shade, pc("#0F172A"), 0.28f)
-            val irisCol = lerpColor(shade, face, 0.3f)
-
-            var frontA = 25f
-            var backA = 25f
-            if (yetiState == 2 || yetiState == 4) {
-                frontA = 35f + 42f * sin(legPh)
-                backA = 20f - 42f * sin(legPh)
-            } else if (yetiState == 8) {
-                frontA = 44f
-                backA = -18f
-            }
-            val roar = yetiState == 2 || yetiState == 3 || yetiFurShakeTimer > 0f || yetiSlideTimer > 0f
-            val crouch = yetiCrouch.coerceIn(0f, 1f)
-            val dropY = crouch * 9.5f
-
-            c.save()
-            c.translate(yetiX, gy)
-            c.scale(ys * d * yetiDir, ys * d)
-            c.translate(pushLungeX, -bob)
-            if (yetiSlideTimer > 0f) {
-                // Glissade comique sur les fesses, jambes en avant !
-                c.translate(0f, 8f)
-                c.rotate(-32f + sin(t * 18f) * 3.5f, 0f, -24f)
-            } else if (running) {
-                c.rotate(5.5f + 4.2f * sin(legPh), 0f, -44f)
-            } else if (yetiState == 3) {
-                c.rotate(pushLeanDeg, 0f, -34f)
-            } else if (yetiState == 8) {
-                c.rotate(crouch * 8f, 0f, -34f)
-            }
-            paint.style = Paint.Style.FILL
-            paint.shader = null
-
-            // Ombre de contact douce au sol sous les bottes de neige
-            paint.color = Color.argb(66, 12, 20, 36)
-            rect.set(-20f - crouch * 3.5f, -3.9f, 22f + crouch * 3.5f, 4.9f)
-            c.drawOval(rect, paint)
-
-            // jambes articulees 2 segments + griffes + neige accrochee sur les pattes
-            for (k in 0..1) {
-                val hipX = if (k == 0) -7f else 7f
-                val hipY = -22f + dropY
-                val ph = legPh + k * 3.14159f
-                val fx = if (running) sin(ph) * 11f else (if (k == 0) -4f - crouch * 2f else 5f + crouch * 2f)
-                val lift = if (running) max(0f, cos(ph)) * 6.5f else 0f
-                val footX = hipX + fx
-                val footY = -4f - lift
-                val kneeX = (hipX + footX) * 0.5f + 4.5f + crouch * 5.5f + (if (running) max(0f, cos(ph)) * 3.5f else 0f)
-                val kneeY = (hipY + footY) * 0.5f - (if (running) max(0f, cos(ph)) * 1.5f else 0f)
-
-                paint.style = Paint.Style.STROKE
-                paint.strokeCap = Paint.Cap.ROUND
-                paint.strokeJoin = Paint.Join.ROUND
-                paint.strokeWidth = 12.2f
-                paint.color = deepShade
-                path.reset(); path.moveTo(hipX, hipY); path.lineTo(kneeX, kneeY); path.lineTo(footX, footY); c.drawPath(path, paint)
-
-                paint.strokeWidth = 9.0f
-                paint.color = if (k == 1) fur else shade
-                c.drawPath(path, paint)
-
-                if (k == 1) {
-                    paint.strokeWidth = 3.5f
-                    paint.color = light
-                    path.reset(); path.moveTo(hipX + 1.5f, hipY); path.lineTo(kneeX + 1.5f, kneeY); c.drawPath(path, paint)
-                }
-
-                paint.style = Paint.Style.FILL
-                paint.color = shade
-                rect.set(footX - 6.5f, -7.2f - lift, footX + 9.5f, -lift)
-                c.drawRoundRect(rect, 3.4f, 3.4f, paint)
-                paint.color = Color.argb(184, 244, 250, 255)
-                rect.set(footX - 5.5f, -7.2f - lift, footX + 6.5f, -5.0f - lift)
-                c.drawRoundRect(rect, 1.1f, 1.1f, paint)
-                paint.color = deepShade
-                for (ti in 0..2) {
-                    c.drawCircle(footX + 8.5f, -5.2f - lift + ti * 1.8f, 1.1f, paint)
-                }
-            }
-
-            // Le haut du corps descend fluidement pendant l'accroupissement
-            c.save()
-            c.translate(0f, dropY)
-
-            // bras arriere
-            if (yetiState == 3) {
-                drawYetiPushArm(c, -2f, -48f, max(-0.2f, pushExt * 0.7f), shade, deepShade, face, fur)
-            } else {
-                drawYetiArm(c, -3f, -48f, backA, shade, deepShade, fur, face)
-            }
-
-            // Cape royale sur le Roi couronne (7)
-            if (st == 7) {
-                paint.color = Color.parseColor("#B91C1C")
-                path.reset()
-                path.moveTo(-8f, -54f)
-                path.quadTo(-24f, -30f, -22f, -6f)
-                path.lineTo(-4f, -10f)
-                path.close()
-                c.drawPath(path, paint)
-            }
-
-            // Torse volumetrique touffu & ventre eclaire
-            paint.shader = RadialGradient(2f, -44f, 25f, intArrayOf(light, fur, shade), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
-            drawShaggyYetiSilhouette(c, 0f, -36f, 17.5f, 22.0f, 16, 3.6f, 0.8f)
-            paint.shader = null
-
-            paint.shader = RadialGradient(4f, -40f, 16f, intArrayOf(light, lerpColor(light, fur, 0.55f)), null, Shader.TileMode.CLAMP)
-            rect.set(-7.5f, -50.2f, 13.5f, -19.8f)
-            c.drawOval(rect, paint)
-            paint.shader = null
-            drawYetiTorsoFurStrands(c, 0f, -36f, 16.5f, 20.0f, fur, shade, light, 1.05f)
-
-            paint.style = Paint.Style.STROKE
-            paint.strokeCap = Paint.Cap.ROUND
-            paint.strokeWidth = 1.1f
-            paint.color = withAlpha(shade, 115)
-            c.drawLine(-7f, -45f, -9.2f, -41.8f, paint)
-            c.drawLine(-4f, -33f, -5.8f, -30f, paint)
-            c.drawLine(8f, -42f, 9.5f, -39f, paint)
-            c.drawLine(6f, -27f, 7.2f, -24f, paint)
-            paint.strokeCap = Paint.Cap.BUTT
-            paint.style = Paint.Style.FILL
-
-            // Paillettes cosmiques (5)
-            if (st == 5) {
-                paint.color = Color.parseColor("#FFD166")
-                c.drawCircle(-7f, -42f, 1.3f, paint)
-                c.drawCircle(9f, -28f, 1.1f, paint)
-                c.drawCircle(-2f, -24f, 1.0f, paint)
-                c.drawCircle(10f, -44f, 1.4f, paint)
-            }
-
-            // Ceinture Pere Noel (3)
-            if (st == 3) {
-                paint.color = Color.parseColor("#1F242D")
-                c.drawRect(-16f, -29f, 16f, -24.2f, paint)
-                paint.color = Color.parseColor("#FFD166")
-                c.drawRect(4f, -30f, 9.5f, -23.2f, paint)
-                paint.color = Color.parseColor("#1F242D")
-                c.drawRect(5.5f, -28.2f, 8f, -25f, paint)
-            }
-
-            // Oreille velue, tete touffue, barbe & visage sculpte
-            paint.color = shade
-            c.drawCircle(-4.5f, -64.5f, 3.6f, paint)
-            paint.color = face
-            c.drawCircle(-4.3f, -64.5f, 1.9f, paint)
-
-            paint.shader = RadialGradient(4f, -69f, 15.5f, intArrayOf(light, fur, shade), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
-            drawShaggyYetiSilhouette(c, 6f, -64f, 12.2f, 12.2f, 11, 2.5f, 1.9f)
-            paint.shader = null
-
-            paint.color = fur
-            path.reset()
-            path.moveTo(-2f, -59f); path.lineTo(1f, -51.5f); path.lineTo(5f, -55f)
-            path.lineTo(9f, -51f); path.lineTo(14f, -55.5f); path.lineTo(16f, -59f)
-            path.close()
-            c.drawPath(path, paint)
-
-            paint.shader = RadialGradient(10f, -64f, 9.5f, intArrayOf(lerpColor(face, Color.WHITE, 0.22f), face), null, Shader.TileMode.CLAMP)
-            rect.set(0.8f, -71.2f, 17.2f, -54.8f)
-            c.drawOval(rect, paint)
-            paint.shader = null
-
-            paint.color = withAlpha(shade, 92)
-            rect.set(4.3f, -69f, 16.7f, -65f)
-            c.drawOval(rect, paint)
-            paint.color = withAlpha(mouth, 185)
-            c.drawCircle(9.4f, -61.2f, 0.95f, paint)
-            c.drawCircle(12.8f, -61.2f, 0.95f, paint)
-
-            // Accessoires de tete / cou selon le modele (0..9)
-            when (st) {
-                1 -> {
-                    paint.color = Color.parseColor("#F3E5C8")
-                    path.reset(); path.moveTo(0f, -73f); path.quadTo(-7f, -83f, -2f, -88f); path.quadTo(3f, -82f, 4f, -74f); path.close(); c.drawPath(path, paint)
-                    path.reset(); path.moveTo(11f, -74f); path.quadTo(19f, -84f, 15f, -88f); path.quadTo(11f, -82f, 8f, -74f); path.close(); c.drawPath(path, paint)
-                }
-                2 -> {
-                    val bxs = floatArrayOf(0f, 6f, 11f)
-                    val txs = floatArrayOf(-5f, 7f, 16f)
-                    for (hi in bxs.indices) {
-                        path.reset(); path.moveTo(bxs[hi] - 2.5f, -75f); path.lineTo(txs[hi], -89f); path.lineTo(bxs[hi] + 2.5f, -75f); path.close()
-                        paint.style = Paint.Style.FILL; paint.color = Color.parseColor("#DDF5FF"); c.drawPath(path, paint)
-                        paint.style = Paint.Style.STROKE; paint.strokeWidth = 1f; paint.color = Color.parseColor("#60D5FF"); c.drawPath(path, paint)
-                    }
-                    paint.style = Paint.Style.FILL
-                }
-                3 -> {
-                    paint.color = Color.parseColor("#D62839")
-                    path.reset(); path.moveTo(-5f, -73f); path.quadTo(4f, -93f, 17f, -73f); path.close(); c.drawPath(path, paint)
-                    paint.color = Color.WHITE
-                    rect.set(-6.5f, -76f, 17.5f, -70.8f); c.drawRoundRect(rect, 2.5f, 2.5f, paint)
-                    c.drawCircle(1f, -86f, 3.6f, paint)
-                }
-                4 -> {
-                    paint.style = Paint.Style.STROKE; paint.strokeWidth = 2.4f; paint.strokeCap = Paint.Cap.ROUND
-                    paint.color = Color.parseColor("#6B4226")
-                    c.drawLine(1f, -74f, -4f, -86f, paint)
-                    c.drawLine(-2f, -81f, 2f, -85f, paint)
-                    c.drawLine(10f, -74f, 15f, -86f, paint)
-                    c.drawLine(13f, -81f, 9f, -85f, paint)
-                    paint.strokeCap = Paint.Cap.BUTT
-                    paint.style = Paint.Style.FILL
-                }
-                6 -> {
-                    paint.color = Color.parseColor("#D62839")
-                    rect.set(-5.5f, -80.5f, 17.5f, -57.5f); c.drawArc(rect, 180f, 180f, true, paint)
-                    paint.color = Color.parseColor("#B01E2B")
-                    c.drawRect(-5f, -73f, 17f, -69f, paint)
-                    path.reset(); path.moveTo(-5f, -72f); path.lineTo(-14f, -76f); path.lineTo(-12f, -69f); path.close(); c.drawPath(path, paint)
-                }
-                7 -> {
-                    paint.color = Color.parseColor("#FFD166")
-                    path.reset(); path.moveTo(-2f, -74f); path.lineTo(-4f, -85f); path.lineTo(2f, -80f); path.lineTo(6f, -88f); path.lineTo(10f, -80f); path.lineTo(16f, -85f); path.lineTo(14f, -74f); path.close()
-                    c.drawPath(path, paint)
-                    paint.style = Paint.Style.STROKE; paint.strokeWidth = 0.9f; paint.color = Color.parseColor("#B87212"); c.drawPath(path, paint)
-                    paint.style = Paint.Style.FILL; paint.color = Color.parseColor("#38BDF8"); c.drawCircle(6f, -78f, 1.8f, paint)
-                }
-                8 -> {
-                    paint.color = Color.parseColor("#D62839")
-                    c.drawRect(-5f, -74f, 17f, -69.8f, paint)
-                    path.reset(); path.moveTo(-5f, -73f); path.lineTo(-15f, -77f); path.lineTo(-13f, -70f); path.close(); c.drawPath(path, paint)
-                }
-                9 -> {
-                    paint.color = Color.parseColor("#2DD4BF")
-                    rect.set(-2f, -55f, 17f, -49.8f); c.drawRoundRect(rect, 2.5f, 2.5f, paint)
-                    rect.set(1f, -53f, 6.2f, -40f); c.drawRoundRect(rect, 2f, 2f, paint)
-                    paint.color = Color.WHITE
-                    c.drawRect(1.5f, -45f, 5.7f, -42.8f, paint)
-                }
-            }
-
-            // yeux expressifs (sclere + iris colore + pupille + reflet) & sourcils
-            for (ex in floatArrayOf(8f, 14f)) {
-                val px = ex + 0.8f
-                paint.color = eyeGlow
-                c.drawCircle(ex, -65f, 2.75f, paint)
-                paint.color = irisCol
-                c.drawCircle(px, -65f, 1.65f, paint)
-                paint.color = pc("#141820")
-                c.drawCircle(px + 0.2f, -65f, 1.0f, paint)
-                paint.color = Color.WHITE
-                c.drawCircle(ex - 0.7f, -65.8f, 0.65f, paint)
-            }
-            if (st == 6) {
-                paint.style = Paint.Style.STROKE; paint.strokeWidth = 1.3f; paint.color = Color.parseColor("#1A1C22")
-                c.drawLine(0f, -69f, 17f, -62f, paint)
-                paint.style = Paint.Style.FILL
-                c.drawCircle(14f, -65f, 3.2f, paint)
-            } else {
-                paint.style = Paint.Style.STROKE
-                paint.strokeWidth = 1.8f
-                paint.strokeCap = Paint.Cap.ROUND
-                paint.color = Color.parseColor("#232832")
-                c.drawLine(4.5f, -70.2f, 10.5f, -67f, paint)
-                c.drawLine(17.5f, -70.2f, 12f, -67f, paint)
-                paint.strokeCap = Paint.Cap.BUTT
-                paint.style = Paint.Style.FILL
-            }
-
-            // bouche + crocs prononces
-            paint.color = mouth
-            if (roar) {
-                rect.set(6.3f, -61.8f, 15.7f, -52.6f)
-            } else {
-                rect.set(6.3f, -58.9f, 15.7f, -54.7f)
-            }
-            c.drawOval(rect, paint)
-            paint.color = Color.WHITE
-            path.reset()
-            path.moveTo(7.4f, if (roar) -60.2f else -58.2f)
-            path.lineTo(9.0f, if (roar) -55.4f else -56.2f)
-            path.lineTo(10.5f, if (roar) -60.2f else -58.2f)
-            path.lineTo(11.8f, if (roar) -56.2f else -56.6f)
-            path.lineTo(13.2f, if (roar) -60.2f else -58.2f)
-            path.lineTo(14.5f, if (roar) -55.4f else -56.2f)
-            path.lineTo(15.2f, if (roar) -60.2f else -58.2f)
-            path.close()
-            c.drawPath(path, paint)
-
-            // bras avant
-            if (yetiState == 3) {
-                drawYetiPushArm(c, 5f, -48f, max(-0.25f, pushExt), fur, shade, face, light)
-            } else {
-                drawYetiArm(c, 5f, -48f, frontA, fur, shade, light, face)
-            }
-
-            c.restore()
-            c.restore()
-            paint.shader = null
-            paint.strokeCap = Paint.Cap.BUTT
-            paint.strokeJoin = Paint.Join.MITER
-            paint.style = Paint.Style.FILL
-        }
 
         private fun drawBell(c: Canvas) {
             if (!bellOn) return
