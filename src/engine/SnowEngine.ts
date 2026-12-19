@@ -390,6 +390,7 @@ interface SplatParticle {
 interface ElfSnowman {
   x: number;
   size: number;
+  style: number;
   life: number;
 }
 
@@ -1031,8 +1032,12 @@ export class SnowEngine {
     this.snowmanFront = Boolean(sp.snowman_front);
     this.snowmanStyle = Math.max(0, Math.min(9, Math.floor(sp.snowman_style ?? 0)));
     this.snowmanSize = (50 + sp.size_snowman) / 100;
+    for (const m of this.elfSnowmen) {
+      if (m.style === this.snowmanStyle) m.style = this.pickElfSnowmanStyle();
+      m.size = this.snowmanSize;
+    }
     this.bellSound = Math.max(0, Math.min(7, Math.floor(sp.bell_sound ?? 0)));
-    this.audio.setEnabled(sp.sounds_on ?? true);
+    this.audio.setEnabled(false);
     this.vibBellOn = Boolean(sp.vib_bell_on ?? true);
     this.vibFireworkOn = Boolean(sp.vib_firework_on ?? true);
     this.vibDurationPct = Math.max(0, Math.min(100, Math.floor(sp.vib_duration ?? 35)));
@@ -3117,7 +3122,8 @@ export class SnowEngine {
               if (this.elfSnowmen.length >= 6) this.elfSnowmen.shift();
               this.elfSnowmen.push({
                 x: e.snowmanSpotX ?? e.targetX + e.workDir * 24 * this.d * e.size,
-                size: 0.58 * e.size,
+                size: this.snowmanSize,
+                style: this.pickElfSnowmanStyle(),
                 life: 0,
               });
             }
@@ -5033,7 +5039,7 @@ export class SnowEngine {
           if (relMini <= frontRel + 10 * this.d * sS && relMini >= -44 * this.d * sS) {
             if (!this.rubbleOn) {
               this.rubbleOn = true;
-              this.rubbleSize = mini.size * 0.65;
+              this.rubbleSize = this.snowmanSize;
             }
             this.elfSnowmen.splice(i, 1);
           }
@@ -8764,31 +8770,56 @@ export class SnowEngine {
     c.restore();
   }
 
+  private pickElfSnowmanStyle(): number {
+    const candidates: number[] = [];
+    for (let i = 0; i < 10; i++) {
+      if (i !== this.snowmanStyle) candidates.push(i);
+    }
+    if (candidates.length === 0) return (this.snowmanStyle + 1) % 10;
+    return candidates[Math.floor(Math.random() * candidates.length)];
+  }
+
   private drawElves(c: CanvasRenderingContext2D) {
-    if (this.snowmanOn) {
-      for (const m of this.elfSnowmen) {
-        const gy = this.h - 4 * this.d - this.pileAt(m.x);
-        const sc = m.size * this.d;
-        c.fillStyle = 'rgb(235, 243, 252)';
-        c.beginPath();
-        c.arc(m.x, gy - 7 * sc, 9 * sc, 0, Math.PI * 2);
-        c.arc(m.x, gy - 20 * sc, 6.5 * sc, 0, Math.PI * 2);
-        c.arc(m.x, gy - 30 * sc, 4.8 * sc, 0, Math.PI * 2);
-        c.fill();
-
-        c.fillStyle = 'rgb(40, 45, 54)';
-        c.beginPath();
-        c.arc(m.x - 1.5 * sc, gy - 31 * sc, 0.7 * sc, 0, Math.PI * 2);
-        c.arc(m.x + 1.5 * sc, gy - 31 * sc, 0.7 * sc, 0, Math.PI * 2);
-        c.fill();
-
-        c.fillStyle = 'rgb(242, 125, 35)';
-        c.beginPath();
-        c.moveTo(m.x, gy - 30 * sc);
-        c.lineTo(m.x + 5 * sc, gy - 29 * sc);
-        c.lineTo(m.x, gy - 28 * sc);
-        c.closePath();
-        c.fill();
+    if (this.snowmanOn && this.elfSnowmen.length > 0) {
+      const savedX = this.snowmanX;
+      const savedY = this.snowmanY;
+      const savedJumpY = this.snowmanJumpY;
+      const savedCollapseP = this.collapseP;
+      const savedWobbleA = this.wobbleA;
+      const savedRollAngle = this.rollAngle;
+      const savedStandingUp = this.standingUp;
+      const savedCollapsed = this.collapsed;
+      const savedStyle = this.snowmanStyle;
+      const savedScale = this.snowmanScale;
+      const savedSize = this.snowmanSize;
+      try {
+        for (const m of this.elfSnowmen) {
+          const gy = this.h - 4 * this.d - this.pileAt(m.x);
+          this.snowmanX = m.x;
+          this.snowmanY = gy;
+          this.snowmanJumpY = 0;
+          this.collapseP = 0;
+          this.wobbleA = 0;
+          this.rollAngle = 0;
+          this.standingUp = false;
+          this.collapsed = false;
+          this.snowmanStyle = m.style === savedStyle ? this.pickElfSnowmanStyle() : m.style;
+          this.snowmanScale = 1;
+          this.snowmanSize = savedSize;
+          this.drawSnowman(c);
+        }
+      } finally {
+        this.snowmanX = savedX;
+        this.snowmanY = savedY;
+        this.snowmanJumpY = savedJumpY;
+        this.collapseP = savedCollapseP;
+        this.wobbleA = savedWobbleA;
+        this.rollAngle = savedRollAngle;
+        this.standingUp = savedStandingUp;
+        this.collapsed = savedCollapsed;
+        this.snowmanStyle = savedStyle;
+        this.snowmanScale = savedScale;
+        this.snowmanSize = savedSize;
       }
     }
 

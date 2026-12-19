@@ -284,7 +284,6 @@ export default function App() {
           onUpdate={updateSetting}
           onUpdateMany={updateManySettings}
           onTrigger={fireTrigger}
-          onTestBellSound={() => engineRef.current?.previewBellSound(settings.bell_sound)}
           onTestVibration={() => engineRef.current?.previewVibration()}
           isSnowmanStanding={() => engineRef.current?.isSnowmanStanding() ?? false}
           onClose={() => setSettingsOpen(false)}

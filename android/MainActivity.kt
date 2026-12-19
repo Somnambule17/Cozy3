@@ -788,71 +788,6 @@ class MainActivity : Activity() {
         c.restore()
     }
 
-    private fun playBellPreviewSound(styleIdx: Int) {
-        val st = ((styleIdx % 8) + 8) % 8
-        Thread {
-            var track: AudioTrack? = null
-            try {
-                val sr = 22050
-                val durSec = if (st == 5) 1.55f else 1.15f
-                val n = (sr * durSec).toInt()
-                val mix = FloatArray(n)
-                fun addTone(startSec: Float, freq: Float, peak: Float, dur: Float, isTri: Boolean = false) {
-                    val i0 = max(0, (startSec * sr).toInt())
-                    val i1 = min(n, i0 + (dur * sr).toInt())
-                    for (i in i0 until i1) {
-                        val tLoc = (i - i0).toFloat() / sr
-                        val env = if (tLoc < 0.008f) tLoc / 0.008f else kotlin.math.exp(-4.5f * (tLoc / dur))
-                        val ph = (tLoc * freq) % 1f
-                        val wave = if (isTri) 1f - 4f * kotlin.math.abs(ph - 0.5f) else sin(2f * PI.toFloat() * ph)
-                        mix[i] += wave * peak * env
-                    }
-                }
-                when (st) {
-                    0 -> { addTone(0f, 1318.5f, 0.34f, 1.1f); addTone(0f, 2637f, 0.14f, 0.8f); addTone(0.01f, 3951f, 0.07f, 0.5f, true) }
-                    1 -> { addTone(0f, 880f, 0.36f, 1.15f); addTone(0f, 1760f, 0.14f, 0.85f, true); addTone(0f, 2640f, 0.08f, 0.6f) }
-                    2 -> for (k in 0..4) {
-                        val dt = k * 0.055f
-                        val bf = 2400f + k * 210f + (k % 2) * 320f
-                        addTone(dt, bf, 0.18f, 0.24f); addTone(dt, bf * 1.48f, 0.08f, 0.18f, true)
-                    }
-                    3 -> floatArrayOf(1568f, 1975.5f, 2349.3f, 3136f).forEachIndexed { idx, f -> addTone(idx * 0.065f, f, 0.20f, 0.85f) }
-                    4 -> floatArrayOf(1046.5f, 1318.5f, 1568f, 2093f).forEachIndexed { idx, f -> addTone(idx * 0.095f, f, 0.22f, 0.65f, true) }
-                    5 -> { addTone(0f, 440f, 0.40f, 1.5f); addTone(0f, 659.25f, 0.18f, 1.2f); addTone(0f, 880f, 0.12f, 0.9f, true) }
-                    6 -> floatArrayOf(1760f, 2217.5f, 2637f, 3520f).forEachIndexed { idx, f -> addTone(idx * 0.048f, f, 0.18f, 0.75f) }
-                    else -> { addTone(0f, 698.46f, 0.30f, 1.1f, true); addTone(0f, 1046.5f, 0.18f, 0.9f); addTone(0f, 1568f, 0.09f, 0.6f) }
-                }
-                val pcm = ShortArray(n) { i -> (mix[i].coerceIn(-0.95f, 0.95f) * 32767f).toInt().toShort() }
-                track = AudioTrack.Builder()
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                            .build()
-                    )
-                    .setAudioFormat(
-                        AudioFormat.Builder()
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setSampleRate(sr)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                            .build()
-                    )
-                    .setTransferMode(AudioTrack.MODE_STATIC)
-                    .setBufferSizeInBytes(pcm.size * 2)
-                    .build()
-                if (track.state == AudioTrack.STATE_INITIALIZED) {
-                    track.write(pcm, 0, pcm.size)
-                    track.play()
-                    Thread.sleep((durSec * 1000).toLong() + 120L)
-                }
-            } catch (_: Throwable) {
-            } finally {
-                try { track?.stop() } catch (_: Throwable) {}
-                try { track?.release() } catch (_: Throwable) {}
-            }
-        }.start()
-    }
-
     private fun playTestVibration(durPct: Int) {
         try {
             @Suppress("DEPRECATION")
@@ -978,13 +913,18 @@ class MainActivity : Activity() {
             sp.edit().putString(key, sorted.joinToString(",")).apply()
             for (i in btns.indices) {
                 val on = selected.contains(i)
+                val col = starColorPalette[i]
+                val r = Color.red(col)
+                val g = Color.green(col)
+                val bl = Color.blue(col)
                 btns[i].background = shape(
-                    if (on) Color.parseColor("#38FFD166") else Color.parseColor("#18FFFFFF"),
+                    if (on) Color.argb(232, r, g, bl) else Color.argb(66, r, g, bl),
                     14,
-                    if (on) cGold else Color.parseColor("#44FFFFFF"),
+                    if (on) Color.WHITE else Color.argb(145, r, g, bl),
                     if (on) 2 else 1
                 )
-                btns[i].setTextColor(if (on) cGold else cText)
+                btns[i].setTextColor(if (on) Color.parseColor("#0F172A") else Color.WHITE)
+                btns[i].text = (if (on) "✓ " else "● ") + starColorNames[i]
             }
         }
         var row = LinearLayout(this)
@@ -1221,7 +1161,7 @@ class MainActivity : Activity() {
         }
         addPresetChip("🌙 Douce nuit", "#1E3A5F") { ed ->
             ed.putBoolean("snow_on", true).putInt("density", 60).putInt("speed", 55)
-            ed.putBoolean("stars_on", true).putInt("stars_freq", 2).putBoolean("sounds_on", true)
+            ed.putBoolean("stars_on", true).putInt("stars_freq", 2).putBoolean("sounds_on", false)
             ed.putBoolean("yeti_on", false).putBoolean("elves_on", false).putBoolean("santa_on", true)
             ed.putBoolean("stalactites_on", true).putBoolean("ledge_on", false)
         }
@@ -1240,7 +1180,7 @@ class MainActivity : Activity() {
         }
         addPresetChip("🎉 Tout activé", "#6B21A8") { ed ->
             ed.putBoolean("snow_on", true).putBoolean("snow_realistic", true).putBoolean("stars_on", true)
-            ed.putBoolean("sounds_on", true).putBoolean("vib_bell_on", true).putBoolean("vib_firework_on", true)
+            ed.putBoolean("sounds_on", false).putBoolean("vib_bell_on", true).putBoolean("vib_firework_on", true)
             ed.putBoolean("yeti_on", true).putBoolean("elves_on", true).putBoolean("santa_on", true)
             ed.putInt("elf_count", 0).putBoolean("elf_random_style", true).putInt("elf_respawn", 7)
             ed.putBoolean("bell_on", true).putBoolean("snowman_on", true).putBoolean("stalactites_on", true)
@@ -1381,34 +1321,6 @@ class MainActivity : Activity() {
         slider(cSnow, "Accumulation au sol (vitesse)", "accum", 50, 100) { "$it %" }
         slider(cSnow, "Hauteur maximale de la neige au sol", "maxpile", 40, 100) { "$it %" }
         note(cSnow, "Active « Flocons réalistes » pour les rafales de vent, la profondeur en 3 plans, l'éclat des cristaux 3D et le halo doux près de la lanterne. Touche l'écran pour écarter les flocons.")
-
-        // Sons de Noel optionnels
-        val cSound = card(col, "sound", "ambiance", "🔊 Sons de Noël", "son cloche grelots audio carillon", false, "sounds_on", true)
-        val sndLbl = TextView(this)
-        sndLbl.text = "Son au toucher de la cloche (8 choix)"
-        sndLbl.textSize = 15f
-        sndLbl.setTextColor(cText)
-        cSound.addView(sndLbl, lp(8, 2))
-        choiceGrid(
-            cSound,
-            "bell_sound",
-            arrayOf(
-                "🔔 Cloche cristal",
-                "🛎️ Cloche d’or",
-                "🦌 Grelots traîneau",
-                "❄️ Carillon givré",
-                "🎵 Boîte à musique",
-                "⛪ Cathédrale",
-                "✨ Féerique",
-                "🏔️ Cloche alpine"
-            ),
-            0,
-            2
-        )
-        button(cSound, "🔊 Tester le son de cloche", cGreen) {
-            playBellPreviewSound(sp.getInt("bell_sound", 0))
-        }
-        note(cSound, "Tintement choisi au toucher de la cloche, doux vent et grelots au passage du traîneau, et crépitement des feux d'artifice sur les cadeaux.")
 
         // Vibrations Cloche & Feux d'artifice
         val cVib = card(col, "vib", "effets", "📳 Vibrations (cloche & feux)", "vibration haptique cloche feux artifice", false)
@@ -1551,7 +1463,7 @@ class MainActivity : Activity() {
         note(cYeti, "Le Yéti descend uniquement si le bonhomme de neige est debout (et jamais pile au-dessus de lui), puis le casse et remonte le long de la corde.")
 
         // Lutins de Noel (10 modeles)
-        val cElves = card(col, "elves", "persos", "🧝 Les lutins de Noël", "lutins boules neige salto mini bonhomme pousser nombre reapparition aleatoire", false, "elves_on", true)
+        val cElves = card(col, "elves", "persos", "🧝 Les lutins de Noël", "lutins boules neige salto bonhomme pousser nombre reapparition aleatoire", false, "elves_on", true)
         settingImage(cElves, R.drawable.elf)
         val elfStyleLbl = TextView(this)
         elfStyleLbl.text = "Modèle de lutin (10 styles — défilement ↔)"
@@ -1567,7 +1479,7 @@ class MainActivity : Activity() {
             0, 72
         ) { cv, idx, pw, ph -> renderElfPreview(cv, idx, pw, ph) }
         toggle(cElves, "Modèle aléatoire à chaque passage", "elf_random_style", false)
-        choiceGrid(cElves, "elf_mode", arrayOf("Boules de neige", "Mini bonhomme", "Pousser bonhomme", "Au hasard"), 3, 2)
+        choiceGrid(cElves, "elf_mode", arrayOf("Boules de neige", "Bonhomme de neige", "Pousser bonhomme", "Au hasard"), 3, 2)
         slider(cElves, "Nombre de lutins par animation", "elf_count", 0, 6) {
             when (it) {
                 0 -> "Aléatoire (1–2)"
@@ -1584,7 +1496,7 @@ class MainActivity : Activity() {
             sp.edit().putLong("call_elves", System.currentTimeMillis()).apply()
             Toast.makeText(this, "Retourne sur l'écran d'accueil pour les voir", Toast.LENGTH_SHORT).show()
         }
-        note(cElves, "Ils s'accroupissent pour ramasser la neige, lancent vers plusieurs endroits de l'écran avec impacts et paquets glissants, sculptent un mini bonhomme ou poussent le bonhomme !")
+        note(cElves, "Ils s'accroupissent pour ramasser la neige, lancent vers plusieurs endroits de l'écran avec impacts et paquets glissants, sculptent un bonhomme de neige classique différent du tien ou poussent le bonhomme !")
 
         // Pere Noel & 15 Cloches / Grelots / Boules
         val cSanta = card(col, "santa", "persos", "🎅 Le Père Noël & cloche", "pere noel traineau rennes cadeaux cloche boule", false, "santa_on", true)

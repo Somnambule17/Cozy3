@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Download, Search, X } from 'lucide-react';
 import {
-  BELL_SOUND_OPTIONS,
   BELL_STYLE_OPTIONS,
   CozySettings,
   CozyTriggers,
@@ -24,7 +23,6 @@ interface SettingsPanelProps {
   onUpdate: <K extends keyof CozySettings>(key: K, value: CozySettings[K]) => void;
   onUpdateMany: (patch: Partial<CozySettings>) => void;
   onTrigger: (key: keyof CozyTriggers) => void;
-  onTestBellSound: () => void;
   onTestVibration: () => void;
   isSnowmanStanding: () => boolean;
   onClose: () => void;
@@ -77,7 +75,7 @@ const PRESETS: PresetDef[] = [
       snowman_on: true,
       elves_on: false,
       yeti_on: false,
-      sounds_on: true,
+      sounds_on: false,
       vib_bell_on: true,
       vib_firework_on: true,
       tilt_snow: true,
@@ -126,7 +124,7 @@ const PRESETS: PresetDef[] = [
       elf_interval: 3,
       yeti_on: true,
       yeti_freq: 3,
-      sounds_on: true,
+      sounds_on: false,
       vib_bell_on: true,
       vib_firework_on: true,
       tilt_snow: true,
@@ -205,7 +203,7 @@ const PRESETS: PresetDef[] = [
       elf_interval: 6,
       yeti_on: true,
       yeti_freq: 2,
-      sounds_on: true,
+      sounds_on: false,
       vib_bell_on: true,
       vib_firework_on: true,
       tilt_snow: true,
@@ -251,11 +249,6 @@ const SECTION_META: SectionMeta[] = [
     keywords: 'etoiles filantes nuit frequence vitesse couleurs blanc or bleu rose vert violet',
   },
   {
-    id: 'sounds',
-    tab: 'ambiance',
-    keywords: 'sons noel audio cloche grelot carillon musique cathedrale alpine tester',
-  },
-  {
     id: 'vibrations',
     tab: 'ambiance',
     keywords: 'vibrations vibreur cloche feux artifice longueur duree tester',
@@ -273,7 +266,7 @@ const SECTION_META: SectionMeta[] = [
   {
     id: 'elves',
     tab: 'personnages',
-    keywords: 'lutins noel elfes boules neige splash mini bonhomme pousser intervalle vitesse taille',
+    keywords: 'lutins noel elfes boules neige splash bonhomme pousser intervalle vitesse taille',
   },
   {
     id: 'yeti',
@@ -771,7 +764,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onUpdate,
   onUpdateMany,
   onTrigger,
-  onTestBellSound,
   onTestVibration,
   isSnowmanStanding,
   onClose,
@@ -918,8 +910,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
   const tabCounts: Partial<Record<TabId, { on: number; total: number }>> = {
     ambiance: {
-      on: [settings.snow_on, settings.stars_on, settings.sounds_on, vibAnyOn].filter(Boolean).length,
-      total: 4,
+      on: [settings.snow_on, settings.stars_on, vibAnyOn].filter(Boolean).length,
+      total: 3,
     },
     personnages: {
       on: [settings.santa_on, settings.snowman_on, settings.elves_on, settings.yeti_on].filter(Boolean).length,
@@ -1283,63 +1275,35 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                       key={opt.label}
                       type="button"
                       onClick={() => toggleStarColor(idx)}
-                      className="flex cursor-pointer items-center gap-2 rounded-[14px] px-3 py-2 text-left text-[12px] font-bold transition-all duration-150 hover:brightness-110 active:scale-[0.95] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFD97D]/70"
+                      className="flex cursor-pointer items-center gap-2 rounded-[14px] px-3 py-2 text-left text-[12px] font-bold transition-all duration-150 hover:brightness-110 active:scale-[0.95] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
                       style={{
                         background: selected
-                          ? 'linear-gradient(135deg, rgba(255, 217, 125, 0.26) 0%, rgba(255, 255, 255, 0.08) 100%)'
-                          : 'rgba(255, 255, 255, 0.07)',
-                        color: selected ? '#FFE39A' : '#EBF4F0',
-                        border: `1px solid ${selected ? '#FFD97D' : 'rgba(255, 255, 255, 0.14)'}`,
-                        boxShadow: selected ? `0 0 12px ${opt.hex}33` : 'none',
+                          ? `linear-gradient(135deg, ${opt.hex}F0 0%, ${opt.hex}C4 100%)`
+                          : `linear-gradient(135deg, ${opt.hex}44 0%, ${opt.hex}24 100%)`,
+                        color: selected ? '#0F172A' : '#FFFFFF',
+                        border: `1.5px solid ${selected ? '#FFFFFF' : `${opt.hex}99`}`,
+                        boxShadow: selected
+                          ? `0 0 14px ${opt.hex}88, inset 0 1px 0 rgba(255,255,255,0.55)`
+                          : `inset 0 1px 0 ${opt.hex}33`,
+                        textShadow: selected ? 'none' : '0 1px 2px rgba(0,0,0,0.65)',
                       }}
                     >
                       <span
-                        className="inline-block h-3.5 w-3.5 shrink-0 rounded-full ring-1 ring-white/50"
+                        className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full ring-1"
                         style={{
-                          backgroundColor: opt.hex,
-                          boxShadow: selected ? `0 0 8px ${opt.hex}` : 'none',
+                          backgroundColor: selected ? 'rgba(15, 23, 42, 0.16)' : opt.hex,
+                          borderColor: selected ? 'rgba(15, 23, 42, 0.45)' : 'rgba(255,255,255,0.75)',
+                          boxShadow: selected ? 'none' : `0 0 6px ${opt.hex}`,
                         }}
-                      />
+                      >
+                        {selected && <Check className="h-3 w-3 text-[#0F172A]" strokeWidth={3} />}
+                      </span>
                       <span className="min-w-0 flex-1 truncate">{opt.label}</span>
-                      {selected && <Check className="h-3.5 w-3.5 shrink-0 text-[#FFE39A]" />}
                     </button>
                   );
                 })}
               </div>
               <Note>Elles apparaissent sur la nuit étoilée ou sur une photo sombre.</Note>
-            </Card>
-          )}
-
-          {/* Sons de Noel optionnels */}
-          {showSection('sounds') && (
-            <Card
-              title="🔊 Sons"
-              open={isSectionOpen('sounds')}
-              onToggle={() => toggleSection('sounds')}
-              switchChecked={settings.sounds_on}
-              onSwitchChange={(v) => handleUpdate('sounds_on', v)}
-            >
-              <p className="mt-1 mb-1 text-[14px] text-[#F3F7F4]">
-                Son de la cloche / grelot (8 modèles)
-              </p>
-              <ChoiceGrid
-                options={BELL_SOUND_OPTIONS}
-                value={settings.bell_sound}
-                cols={2}
-                onChange={(v) => handleUpdate('bell_sound', v)}
-              />
-              <ActionButton
-                label="🔊 Tester le son de cloche"
-                color="#2E7D32"
-                onClick={() => {
-                  onTestBellSound();
-                  showToast('Son testé !');
-                }}
-              />
-              <Note>
-                Inclut le tintement choisi au toucher de la cloche, un doux souffle de vent et grelots
-                lors du passage du traîneau, et le crépitement des feux d&apos;artifice sur les cadeaux.
-              </Note>
             </Card>
           )}
 
@@ -1518,7 +1482,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 onChange={(v) => handleUpdate('snowman_front', v === 1)}
               />
               <p className="mt-2.5 mb-1 text-[14px] text-[#F3F7F4]">
-                Choisir le bonhomme de neige à 3 boules (5 modèles)
+                Choisir le bonhomme de neige à 3 boules (10 modèles)
               </p>
               <HorizontalPreviewCarousel
                 kind="snowman"
@@ -1584,7 +1548,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 Action des lutins
               </p>
               <ChoiceGrid
-                options={['Boules de neige', 'Mini bonhomme', 'Pousser bonhomme', 'Au hasard']}
+                options={['Boules de neige', 'Bonhomme de neige', 'Pousser bonhomme', 'Au hasard']}
                 value={settings.elf_mode}
                 cols={2}
                 onChange={(v) => handleUpdate('elf_mode', v)}
@@ -1639,8 +1603,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 }}
               />
               <Note>
-                Les lutins peuvent lancer des boules de neige, construire un mini bonhomme ou pousser le
-                bonhomme de neige un peu à droite et à gauche au sol avant de repartir. À deux, deux
+                Les lutins peuvent lancer des boules de neige, construire un bonhomme de neige
+                classique différent du tien ou pousser le bonhomme de neige un peu à droite et à
+                gauche au sol avant de repartir. À deux, deux
                 modèles différents s&apos;entraident !
               </Note>
             </Card>

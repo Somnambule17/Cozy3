@@ -207,7 +207,7 @@ class SplatParticle(
     var life = 0f
 }
 
-class ElfSnowman(var x: Float, var size: Float) {
+class ElfSnowman(var x: Float, var size: Float, var style: Int = 0) {
     var life = 0f
 }
 
@@ -1630,6 +1630,10 @@ class SnowWallpaperService : WallpaperService() {
             plowBounceAmp = (sp.getInt("plow_bounce", 20).coerceIn(0, 100) / 100f) * 5.5f * d
             snowmanStyle = sp.getInt("snowman_style", 0).coerceIn(0, 9)
             snowmanSize = (50 + sp.getInt("size_snowman", 50)) / 100f
+            for (m in elfSnowmen) {
+                if (m.style == snowmanStyle) m.style = pickElfSnowmanStyle()
+                m.size = snowmanSize
+            }
             yetiScale = sp.getInt("yeti_pct", 50) / 100f
             yetiSpeed = 120f + 440f * sp.getInt("yeti_speed", 50) / 100f
             sceneIdx = sp.getInt("scene", 0).coerceIn(0, 7)
@@ -1758,9 +1762,9 @@ class SnowWallpaperService : WallpaperService() {
                 seenShakeCall = ck
                 onShake()
             }
-            soundsOn = sp.getBoolean("sounds_on", true)
+            soundsOn = false
             bellSound = sp.getInt("bell_sound", 0).coerceIn(0, 7)
-            soundPlayer.enabled = soundsOn
+            soundPlayer.enabled = false
             vibBellOn = sp.getBoolean("vib_bell_on", true)
             vibFireworkOn = sp.getBoolean("vib_firework_on", true)
             vibDurationPct = sp.getInt("vib_duration", 35).coerceIn(0, 100)
@@ -3155,7 +3159,7 @@ class SnowWallpaperService : WallpaperService() {
                                 val isCreator = e.sharedSnowman || elves.none { it !== e && it.sharedSnowman && it.mode == 1 }
                                 if (isCreator) {
                                     if (elfSnowmen.size >= 6) elfSnowmen.removeAt(0)
-                                    elfSnowmen.add(ElfSnowman(e.snowmanSpotX, 0.58f * e.size))
+                                    elfSnowmen.add(ElfSnowman(e.snowmanSpotX, snowmanSize, pickElfSnowmanStyle()))
                                 }
                                 e.phase = 2; e.timer = 0f; e.dir = e.exitDir
                             }
@@ -3930,6 +3934,7 @@ class SnowWallpaperService : WallpaperService() {
                         val dustTurbo = reindeerTurboTimer > 0f
                         val dustStarChance = if (dustTurbo) 0.65f else 0.34f
                         val dustIsStar = dustStarChance > Random.nextFloat()
+                        val dustRadiusSpan = if (dustTurbo) 1.55f else 1.05f
                         val lx = -santaDir * (26f + Random.nextFloat() * 24f) * uS
                         val ly = -(1f + Random.nextFloat() * 19f) * uS
                         santaDust.add(
@@ -3938,7 +3943,7 @@ class SnowWallpaperService : WallpaperService() {
                                 santaFeetY + lx * sinR + ly * cosR,
                                 -santaDir * (6f + Random.nextFloat() * 28f) * d + (Random.nextFloat() - 0.5f) * 16f * d,
                                 (-12f + Random.nextFloat() * 34f) * d,
-                                (0.45f + Random.nextFloat() * (if (reindeerTurboTimer > 0f) 1.55f else 1.05f)) * d,
+                                (0.45f + Random.nextFloat() * dustRadiusSpan) * d,
                                 1.55f + Random.nextFloat() * 1.65f,
                                 Random.nextFloat() * 6.283f,
                                 dustIsStar,
@@ -4429,7 +4434,7 @@ class SnowWallpaperService : WallpaperService() {
                             if (relMini <= frontRel + 10f * d * sS && relMini >= rearRel) {
                                 if (!rubbleOn) {
                                     rubbleOn = true
-                                    rubbleSize = mini.size * 0.65f
+                                    rubbleSize = snowmanSize
                                 }
                                 elfSnowmen.removeAt(i)
                             }
@@ -8800,23 +8805,60 @@ class SnowWallpaperService : WallpaperService() {
             }
         }
 
+        private fun pickElfSnowmanStyle(): Int {
+            val candidates = ArrayList<Int>(9)
+            for (i in 0..9) {
+                if (i != snowmanStyle) candidates.add(i)
+            }
+            return if (candidates.isEmpty()) (snowmanStyle + 1) % 10 else candidates[Random.nextInt(candidates.size)]
+        }
+
         private fun drawElves(c: Canvas) {
+            if (snowmanOn && elfSnowmen.isNotEmpty()) {
+                val savedX = snowmanX
+                val savedY = snowmanY
+                val savedJumpY = snowmanJumpY
+                val savedCollapseP = collapseP
+                val savedWobbleA = wobbleA
+                val savedRollAngle = rollAngle
+                val savedStandingUp = standingUp
+                val savedCollapsed = collapsed
+                val savedStyle = snowmanStyle
+                val savedScale = snowmanScale
+                val savedSize = snowmanSize
+                try {
+                    for (m in elfSnowmen) {
+                        val gy = this.h - 4f * d - pileAt(m.x)
+                        snowmanX = m.x
+                        snowmanY = gy
+                        snowmanJumpY = 0f
+                        collapseP = 0f
+                        wobbleA = 0f
+                        rollAngle = 0f
+                        standingUp = false
+                        collapsed = false
+                        snowmanStyle = if (m.style == savedStyle) pickElfSnowmanStyle() else m.style
+                        snowmanScale = 1f
+                        snowmanSize = savedSize
+                        drawSnowman(c)
+                    }
+                } finally {
+                    snowmanX = savedX
+                    snowmanY = savedY
+                    snowmanJumpY = savedJumpY
+                    collapseP = savedCollapseP
+                    wobbleA = savedWobbleA
+                    rollAngle = savedRollAngle
+                    standingUp = savedStandingUp
+                    collapsed = savedCollapsed
+                    snowmanStyle = savedStyle
+                    snowmanScale = savedScale
+                    snowmanSize = savedSize
+                }
+            }
             paint.colorFilter = null
             paint.shader = null
             paint.style = Paint.Style.FILL
-            if (snowmanOn) for (m in elfSnowmen) {
-                val gy = this.h - 4f * d - pileAt(m.x)
-                val sc = m.size * d
-                paint.color = Color.rgb(235, 243, 252)
-                c.drawCircle(m.x, gy - 7f * sc, 9f * sc, paint)
-                c.drawCircle(m.x, gy - 20f * sc, 6.5f * sc, paint)
-                c.drawCircle(m.x, gy - 30f * sc, 4.8f * sc, paint)
-                paint.color = Color.rgb(40, 45, 54)
-                c.drawCircle(m.x - 1.5f * sc, gy - 31f * sc, 0.7f * sc, paint)
-                c.drawCircle(m.x + 1.5f * sc, gy - 31f * sc, 0.7f * sc, paint)
-                paint.color = Color.rgb(242, 125, 35)
-                path.reset(); path.moveTo(m.x, gy - 30f * sc); path.lineTo(m.x + 5f * sc, gy - 29f * sc); path.lineTo(m.x, gy - 28f * sc); path.close(); c.drawPath(path, paint)
-            }
 
             val eTunics = intArrayOf(0xFF235B38.toInt(), 0xFFBE2D2F.toInt(), 0xFF2B6CB0.toInt(), 0xFF6B21A8.toInt(), 0xFFD62839.toInt(), 0xFFD99B26.toInt(), 0xFF4A6B35.toInt(), 0xFF172554.toInt(), 0xFFDB2777.toInt(), 0xFF0F766E.toInt())
             val eTunicsDark = intArrayOf(0xFF163C25.toInt(), 0xFF8B1D1F.toInt(), 0xFF1E4B7C.toInt(), 0xFF4C157A.toInt(), 0xFF9E1B28.toInt(), 0xFF9D6C14.toInt(), 0xFF2F4721.toInt(), 0xFF0F173D.toInt(), 0xFF9D174D.toInt(), 0xFF0A524C.toInt())

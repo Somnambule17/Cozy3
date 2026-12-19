@@ -318,7 +318,7 @@ export const DEFAULT_SETTINGS: CozySettings = {
   size_snowman: 50,
   shake: 60,
 
-  sounds_on: true,
+  sounds_on: false,
   bell_sound: 0,
   vib_bell_on: true,
   vib_firework_on: true,
