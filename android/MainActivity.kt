@@ -1440,7 +1440,7 @@ class MainActivity : Activity() {
             0, 72
         ) { cv, idx, pw, ph -> renderElfPreview(cv, idx, pw, ph) }
         toggle(cElves, "Modèle aléatoire à chaque passage", "elf_random_style", false)
-        choiceGrid(cElves, "elf_mode", arrayOf("Boules de neige", "Bonhomme de neige", "Pousser bonhomme", "Au hasard", "Pêche sur glace", "Feu de camp", "Patin à glace", "Bataille (2 équipes)"), 3, 2)
+        choiceGrid(cElves, "elf_mode", arrayOf("Boules de neige", "Bonhomme de neige", "Pousser bonhomme", "Au hasard", "Pêche sur glace", "Feu de camp", "Patin à glace", "Bataille (2 équipes)", "Luge en duo", "Ski"), 3, 2)
         slider(cElves, "Nombre de lutins par animation", "elf_count", 0, 6) {
             when (it) {
                 0 -> "Aléatoire (1–2)"
@@ -1458,6 +1458,18 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Retourne sur l'écran d'accueil pour les voir", Toast.LENGTH_SHORT).show()
         }
         note(cElves, "Ils lancent des boules de neige, sculptent un bonhomme, poussent le bonhomme, pêchent sur glace, font un feu de camp ou patinent sur glace avec pirouettes, dérapages et glissades du bonhomme !")
+
+        // Télésiège alpin en haut de l'écran
+        val cChairlift = card(col, "chairlift", "persos", "🚠 Télésiège alpin", "telesiege ski lunettes lutins haut cable chocolat chaud", false, "chairlift_on", true)
+        val chairFreqLabels = arrayOf("Très rare", "Rare", "Normale", "Fréquente", "En continu")
+        slider(cChairlift, "Fréquence de passage", "chairlift_freq", 2, 4) { chairFreqLabels.getOrElse(it) { "Normale" } }
+        val chairDirLbl = TextView(this)
+        chairDirLbl.text = "Sens de circulation"
+        chairDirLbl.textSize = 15f
+        chairDirLbl.setTextColor(cText)
+        cChairlift.addView(chairDirLbl, lp(8, 4))
+        choiceGrid(cChairlift, "chairlift_dir", arrayOf("Gauche → Droite", "Droite → Gauche", "Les deux"), 3, 2)
+        note(cChairlift, "Les lutins skieurs traversent le haut de l'écran sur un télésiège légèrement balancé au vent, avec skis suspendus, lunettes colorées, buée froide et chocolat chaud. Touche un siège pour le balancer !")
 
         // Pere Noel & 15 Cloches / Grelots / Boules
         val cSanta = card(col, "santa", "persos", "🎅 Le Père Noël & cloche", "pere noel traineau rennes cadeaux cloche boule", false, "santa_on", true)

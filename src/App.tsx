@@ -346,7 +346,7 @@ export default function App() {
           className="cozy-splash-overlay fixed inset-0 z-50 flex cursor-pointer flex-col items-center justify-center overflow-hidden"
           style={{
             background:
-              'radial-gradient(ellipse at 50% 35%, rgba(52, 211, 153, 0.22) 0%, transparent 52%), radial-gradient(ellipse at 50% 42%, rgba(255, 217, 125, 0.14) 0%, transparent 45%), linear-gradient(180deg, #061326 0%, #0E2D38 56%, #0B2420 100%)',
+              'radial-gradient(ellipse at 50% 42%, rgba(186, 230, 253, 0.24) 0%, rgba(129, 140, 248, 0.12) 28%, transparent 56%), radial-gradient(ellipse at 26% 24%, rgba(56, 189, 248, 0.20) 0%, transparent 48%), radial-gradient(ellipse at 78% 28%, rgba(167, 139, 250, 0.18) 0%, transparent 50%), linear-gradient(180deg, #09112A 0%, #15254D 52%, #1E1B3E 100%)',
           }}
         >
           {/* Twinkling stars */}
@@ -398,10 +398,12 @@ export default function App() {
           {/* Glowing logo centerpiece */}
           <div className="cozy-splash-logo relative flex flex-col items-center">
             <div
-              className="mb-5 rounded-[34px] p-1"
+              className="mb-5 rounded-[36px] p-2 backdrop-blur-sm"
               style={{
+                background:
+                  'linear-gradient(145deg, rgba(224, 242, 254, 0.24) 0%, rgba(167, 139, 250, 0.14) 55%, rgba(255, 217, 125, 0.18) 100%)',
                 boxShadow:
-                  '0 0 42px rgba(255, 217, 125, 0.35), 0 0 0 1.5px rgba(255, 217, 125, 0.48)',
+                  '0 0 56px rgba(125, 211, 252, 0.32), 0 0 28px rgba(255, 217, 125, 0.25), 0 0 0 1.5px rgba(224, 242, 254, 0.52)',
               }}
             >
               <img

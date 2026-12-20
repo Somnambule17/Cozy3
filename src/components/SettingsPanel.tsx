@@ -94,6 +94,11 @@ const SECTION_META: SectionMeta[] = [
     keywords: 'lutins noel elfes boules neige splash bonhomme pousser intervalle vitesse taille',
   },
   {
+    id: 'chairlift',
+    tab: 'personnages',
+    keywords: 'telesiege ski lunettes lutins haut cable chocolat chaud frequence sens',
+  },
+  {
     id: 'stalactites',
     tab: 'effets',
     keywords: 'stalactites glace haut ecran style quantite taille transparence regeneration briser',
@@ -1046,8 +1051,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       total: 3,
     },
     personnages: {
-      on: [settings.santa_on, settings.snowman_on, settings.elves_on].filter(Boolean).length,
-      total: 3,
+      on: [settings.santa_on, settings.snowman_on, settings.elves_on, settings.chairlift_on].filter(Boolean).length,
+      total: 4,
     },
     effets: {
       on: [settings.stalactites_on, plowAnyOn, settings.ledge_on, tiltAnyOn].filter(Boolean).length,
@@ -1086,12 +1091,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         >
           <div className="mb-3 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
-              <img
-                src="/assets/cozy_neige_logo.png"
-                alt="Cozy Neige"
-                referrerPolicy="no-referrer"
-                className="h-10 w-10 shrink-0 rounded-xl shadow-md ring-1 ring-[#FFD97D]/45"
-              />
+              <div className="shrink-0 rounded-[14px] bg-gradient-to-br from-[#BAE6FD]/25 via-[#A78BFA]/15 to-[#FFD97D]/20 p-0.5 shadow-md ring-1 ring-[#E0F2FE]/45">
+                <img
+                  src="/assets/cozy_neige_logo.png"
+                  alt="Cozy Neige"
+                  referrerPolicy="no-referrer"
+                  className="h-10 w-10 rounded-xl"
+                />
+              </div>
               <div>
                 <h1 className="text-[20px] font-bold leading-tight tracking-[-0.01em] text-[#FFE39A]">
                   Cozy Neige
@@ -1746,6 +1753,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   'Feu de camp',
                   'Patin à glace',
                   'Bataille (2 équipes)',
+                  'Luge en duo',
+                  'Ski',
                 ]}
                 value={settings.elf_mode}
                 cols={2}
@@ -1805,6 +1814,39 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 classique différent du tien, pousser le bonhomme, pêcher sur glace, préparer un feu
                 de camp ou faire du patin à glace avec pirouettes et dérapages. À plusieurs, ils
                 se coordonnent et interagissent avec le bonhomme de neige !
+              </Note>
+            </Card>
+          )}
+
+          {/* Télésiège alpin */}
+          {showSection('chairlift') && (
+            <Card
+              title="🚠 Télésiège alpin"
+              open={isSectionOpen('chairlift')}
+              onToggle={() => toggleSection('chairlift')}
+              switchChecked={settings.chairlift_on}
+              onSwitchChange={(v) => handleUpdate('chairlift_on', v)}
+            >
+              <SliderRow
+                label="Fréquence de passage"
+                value={settings.chairlift_freq}
+                max={4}
+                format={(v) =>
+                  ['Très rare', 'Rare', 'Normale', 'Fréquente', 'En continu'][v] ?? 'Normale'
+                }
+                onChange={(v) => handleUpdate('chairlift_freq', v)}
+              />
+              <p className="mt-2 mb-1 text-[14px] text-[#F3F7F4]">Sens de circulation</p>
+              <ChoiceGrid
+                options={['Gauche → Droite', 'Droite → Gauche', 'Les deux']}
+                value={settings.chairlift_dir}
+                cols={3}
+                onChange={(v) => handleUpdate('chairlift_dir', v)}
+              />
+              <Note>
+                Les lutins skieurs traversent le haut de l&apos;écran sur un télésiège légèrement
+                balancé au vent, avec skis suspendus, lunettes colorées, buée froide et chocolat
+                chaud. Touche un siège pour le balancer !
               </Note>
             </Card>
           )}

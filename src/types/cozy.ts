@@ -74,6 +74,11 @@ export interface CozySettings {
   elf_speed: number;
   elf_size: number;
 
+  // Télésiège alpin
+  chairlift_on: boolean;
+  chairlift_freq: number;
+  chairlift_dir: number;
+
   // Père Noël
   santa_on: boolean;
   bell_on: boolean;
@@ -320,6 +325,10 @@ export const DEFAULT_SETTINGS: CozySettings = {
   elf_interval: 9,
   elf_speed: 50,
   elf_size: 50,
+
+  chairlift_on: true,
+  chairlift_freq: 2,
+  chairlift_dir: 2,
 
   santa_on: true,
   bell_on: true,

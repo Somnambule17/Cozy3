@@ -13,6 +13,7 @@ import {
 import {
   drawBellOrBaubleBody,
   drawStyledElfVector,
+  ELF_SPECS,
 } from './characterStyles';
 import { CozyAudio } from './CozyAudio';
 import {
@@ -377,12 +378,147 @@ interface ElfActor {
   team?: number;
   battleDur?: number;
   battleSubPhase?: 'fight' | 'cheer';
+  battleAction?: 'fight' | 'run' | 'build';
+  battleTargetX?: number;
+  battleDuckTimer?: number;
   battleCycle?: number;
   battleCycleDur?: number;
   battleBallShot?: boolean;
   battleHitTimer?: number;
   battleDodgeCooldown?: number;
   battleCheerTimer?: number;
+  sledRole?: 'passenger' | 'puller';
+  sledPhase?: 'pull' | 'leap' | 'glide';
+  sledTimer?: number;
+  sledVx?: number;
+  sledPitch?: number;
+  sledJumpY?: number;
+  sledJumpVy?: number;
+  sledTrackAcc?: number;
+  sledPrevX?: number;
+  sledPrevY?: number;
+  sledBumpCd?: number;
+  sledPartnerIdx?: number;
+  sledLeapStartOffset?: number;
+  skiSubPhase?: 'stride' | 'tuck' | 'jump' | 'brake';
+  skiTimer?: number;
+  skiVx?: number;
+  skiPitch?: number;
+  skiTrackAcc?: number;
+  skiPrevX?: number;
+  skiPrevY?: number;
+  skiPoleAcc?: number;
+  skiBumpCd?: number;
+  polePhase?: number;
+  skiJumpSq?: number;
+}
+
+interface SnowTrack {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  life: number;
+  maxLife: number;
+  width: number;
+  kind: 'sled' | 'ski';
+}
+
+interface ChairRider {
+  style: number;
+  gogglesUp: boolean;
+  goggleColor: string;
+  skiColor: string;
+  phase: number;
+  attitude: 'wave' | 'kick' | 'laugh' | 'cocoa' | 'barUp';
+  breathTimer: number;
+  blinkTimer: number;
+  reliefTimer?: number;
+}
+
+interface ChairDragState {
+  chair: ChairliftChair;
+  rider: ChairRider;
+  riderIdx: number;
+  startX: number;
+  startY: number;
+  moved: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  lastX: number;
+  lastY: number;
+  stretchRatio: number;
+  clinging: boolean;
+}
+
+interface ParachuteElf {
+  rider: ChairRider;
+  dir: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  scale: number;
+  state: 'fall' | 'parachute' | 'landed' | 'walk';
+  stateTimer: number;
+  swayAng: number;
+  swayVel: number;
+  chuteOpen: number;
+  starTimer: number;
+  walkDir: number;
+}
+
+interface ParachuteStar {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  color: string;
+  life: number;
+  maxLife: number;
+  rot: number;
+}
+
+interface ChairliftChair {
+  x: number;
+  dir: number;
+  speed: number;
+  swingAng: number;
+  swingVel: number;
+  skiSwing: number;
+  skiVel: number;
+  barOpen: number;
+  riders: ChairRider[];
+  frosted: boolean;
+  leftWheelHit: boolean;
+  rightWheelHit: boolean;
+  laughTimer: number;
+  seed: number;
+  snowCap: number;
+}
+
+interface ChairSnowDrop {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+  life: number;
+  maxLife: number;
+}
+
+interface BattleWall {
+  team: number;
+  x: number;
+  hp: number;
+  width: number;
+  height: number;
+  hitFlash: number;
+  seed: number;
+  fade: number;
 }
 
 interface TeamBattleBall {
@@ -555,6 +691,11 @@ interface ElfSnowman {
   endMode: 0 | 1 | 2;
   endProg: number;
   debrisStep?: number;
+  breakOnLand?: boolean;
+  collapsed?: boolean;
+  standingUp?: boolean;
+  collapseP?: number;
+  collapseWait?: number;
 }
 
 interface Icicle {
@@ -784,6 +925,8 @@ export class SnowEngine {
   private snowmanScale = 0;
   private snowmanRespawnDelay = 0;
   private snowmanRespawnTimer = 0;
+  private snowmanHasAppeared = false;
+  private snowmanPlowRespawnActive = false;
   private snowmanInit = false;
   private wobbleA = 0;
   private wobbleV = 0;
@@ -828,6 +971,8 @@ export class SnowEngine {
   private plowing = false;
   private plowLoop = false;
   private plowEdge = 0; // 0 = bottom, 1 = side up, 2 = top across, 3 = side down
+  private plowPassCount = 0;
+  private plowRemoveSnowman = false;
   private plowX = 0;
   private plowY = 0;
   private plowAngle = 0;
@@ -958,6 +1103,8 @@ export class SnowEngine {
   private lastAuroraColor = -1;
   private lastAuroraNightF = -1;
   private avgFrameMs = 16.6;
+  private smoothDt = 1 / 60;
+  private static readonly PARACHUTE_STAR_COLORS = ['#FDE68A', '#FFFFFF', '#FCA5A5', '#BAE6FD', '#FBBF24'];
   private flakeLayer0: Flake[] = [];
   private flakeLayer1: Flake[] = [];
   private flakeLayer2: Flake[] = [];
@@ -978,9 +1125,28 @@ export class SnowEngine {
   private elfSpeed = 1;
   private elfScale = 0.875;
   private elfCountdown = 12;
+
+  // Alpine chairlift (télésiège) across upper viewport
+  private chairliftOn = true;
+  private chairliftFreq = 2;
+  private chairliftDir = 2;
+  private chairliftActiveDir = 1;
+  private chairliftBatchLeft = 3;
+  private chairliftSpawnTimer = 2.0;
+  private chairliftRecentGaps: number[] = [];
+  private chairliftMixQueue: number[] = [];
+  private chairliftEmptyStreak = 0;
+  private chairliftWheelPhase = 0;
+  private chairliftCableBounce = 0;
+  private chairliftChairs: ChairliftChair[] = [];
+  private chairSnowDrops: ChairSnowDrop[] = [];
+  private draggingChairRider: ChairDragState | null = null;
+  private parachuteElves: ParachuteElf[] = [];
+  private parachuteStars: ParachuteStar[] = [];
   private elves: ElfActor[] = [];
   private elfBalls: ElfSnowball[] = [];
   private teamBalls: TeamBattleBall[] = [];
+  private battleWalls: BattleWall[] = [];
   private elfSnowmen: ElfSnowman[] = [];
   private frozenHoles: FrozenHole[] = [];
   private campfires: Campfire[] = [];
@@ -988,6 +1154,7 @@ export class SnowEngine {
   private nextCampfireId = 1;
   private skatingRinks: SkatingRink[] = [];
   private skateTracks: SkateTrack[] = [];
+  private snowTracks: SnowTrack[] = [];
   private nextRinkId = 1;
   private snowmanIceSlideVx = 0;
   private snowmanIceSpin = 0;
@@ -1281,7 +1448,9 @@ export class SnowEngine {
       Math.min(SNOWMAN_RESPAWN_SECONDS.length - 1, Math.floor(sp.snowman_respawn ?? 0))
     );
     this.snowmanRespawnDelay = SNOWMAN_RESPAWN_SECONDS[smRespIdx];
-    this.snowmanRespawnTimer = Math.min(this.snowmanRespawnTimer, this.snowmanRespawnDelay);
+    if (!this.snowmanPlowRespawnActive) {
+      this.snowmanRespawnTimer = Math.min(this.snowmanRespawnTimer, this.snowmanRespawnDelay);
+    }
     for (const m of this.elfSnowmen) {
       if (m.style === this.snowmanStyle) m.style = this.pickElfSnowmanStyle();
       m.size = this.snowmanSize;
@@ -1354,7 +1523,7 @@ export class SnowEngine {
     this.elvesOn = sp.elves_on;
     this.elfStyle = Math.max(0, Math.min(9, Math.floor(sp.elf_style ?? 0)));
     this.elfRandomStyle = Boolean(sp.elf_random_style ?? false);
-    this.elfMode = Math.max(0, Math.min(7, sp.elf_mode));
+    this.elfMode = Math.max(0, Math.min(9, sp.elf_mode));
     this.elfCount = Math.max(0, Math.min(6, Math.floor(sp.elf_count ?? 0)));
     this.snowSplatSize = 0.5 + Math.max(0, Math.min(100, sp.splat_size)) / 100;
     const respawnIdx = Math.max(0, Math.min(ELF_RESPAWN_SECONDS.length - 1, Math.floor(sp.elf_respawn ?? 8)));
@@ -1364,6 +1533,19 @@ export class SnowEngine {
     }
     this.elfSpeed = 0.3 + (1.4 * sp.elf_speed) / 100;
     this.elfScale = 0.25 + (1.25 * sp.elf_size) / 100;
+
+    this.chairliftOn = sp.chairlift_on ?? true;
+    this.chairliftFreq = Math.max(0, Math.min(4, Math.floor(sp.chairlift_freq ?? 2)));
+    this.chairliftDir = Math.max(0, Math.min(2, Math.floor(sp.chairlift_dir ?? 2)));
+    if (this.chairliftDir === 0) this.chairliftActiveDir = 1;
+    else if (this.chairliftDir === 1) this.chairliftActiveDir = -1;
+    if (!this.chairliftOn) {
+      this.chairliftChairs = [];
+      this.chairSnowDrops = [];
+      this.draggingChairRider = null;
+      this.parachuteElves = [];
+      this.parachuteStars = [];
+    }
 
     // Background photo
     this.dimAlpha = Math.max(0, Math.min(1, sp.dim / 100));
@@ -1588,6 +1770,71 @@ export class SnowEngine {
       return;
     }
 
+    // Interactive tap or grab on an overhead alpine chairlift seat
+    if (this.chairliftOn && this.chairliftChairs.length > 0) {
+      const chScale = Math.max(0.76, Math.min(1.18, this.elfScale * 0.92)) * this.d;
+      for (let i = this.chairliftChairs.length - 1; i >= 0; i--) {
+        const ch = this.chairliftChairs[i];
+        const cy = this.chairliftCableY(ch.x);
+        const seatY = cy + 32 * chScale;
+        const hitW = ch.riders.length === 2 ? 32 * chScale : 28 * chScale;
+        if (Math.abs(x - ch.x) <= hitW && y >= cy - 4 * chScale && y <= seatY + 26 * chScale) {
+          if (!ch.frosted && ch.riders.length > 0) {
+            // Pick closest rider on the chair so the user can either tap OR pull them off!
+            let riderIdx = 0;
+            if (ch.riders.length === 2) {
+              const localX = x - ch.x;
+              riderIdx = localX < 0 ? 0 : 1;
+            }
+            const rider = ch.riders[riderIdx];
+            const anchor = this.chairRiderWorldAnchor(ch, riderIdx, chScale);
+            this.draggingChairRider = {
+              chair: ch,
+              rider,
+              riderIdx,
+              startX: x,
+              startY: y,
+              moved: 0,
+              x: anchor.x,
+              y: anchor.y,
+              vx: 0,
+              vy: 0,
+              lastX: x,
+              lastY: y,
+              stretchRatio: 0,
+              clinging: true,
+            };
+            ch.swingVel += (x < ch.x ? 1 : -1) * 0.55;
+            this.vibratePattern([14]);
+            return;
+          }
+          // Empty frosted chair: instant tap swing + snow drop
+          const pushDir = x < ch.x ? 1 : -1;
+          ch.swingVel += pushDir * (2.6 + Math.random() * 0.9);
+          ch.skiVel += pushDir * 3.1;
+          ch.snowCap = Math.max(0, ch.snowCap - 0.55);
+          this.chairliftCableBounce = Math.max(this.chairliftCableBounce, 1.0);
+          this.emitSnowBurstAt(ch.x, seatY - 4 * chScale, 12, 82 * this.d);
+          const drops = 3 + Math.floor(Math.random() * 3);
+          for (let k = 0; k < drops; k++) {
+            if (this.chairSnowDrops.length >= 60) this.chairSnowDrops.shift();
+            this.chairSnowDrops.push({
+              x: ch.x + (Math.random() - 0.5) * 26 * chScale,
+              y: seatY + (Math.random() - 0.2) * 8 * chScale,
+              vx: ch.dir * ch.speed * 0.25 + (Math.random() - 0.5) * 32 * this.d,
+              vy: (18 + Math.random() * 35) * this.d,
+              r: (2.4 + Math.random() * 2.2) * this.d,
+              life: 0,
+              maxLife: 4.5,
+            });
+          }
+          this.burst(ch.x, seatY);
+          this.vibratePattern([22, 16, 18]);
+          return;
+        }
+      }
+    }
+
     // Interactive tap on an active fishing hole / bobber -> ripples + instant bite!
     if (this.elvesOn) {
       for (const e of this.elves) {
@@ -1657,6 +1904,10 @@ export class SnowEngine {
       const hitHalfW = 22 * this.d * e.size;
       const hitH = 54 * this.d * e.size;
       if (Math.abs(x - e.x) <= hitHalfW && y <= gy + 12 * this.d && y >= gy - hitH) {
+        if (e.mode === 7 || e.mode === 8) {
+          this.triggerElfTap(e, x, y);
+          return;
+        }
         this.draggingElf = e;
         e.dragging = true;
         e.dragOffsetX = e.x - x;
@@ -1675,7 +1926,7 @@ export class SnowEngine {
     if (this.snowmanOn) {
       for (let i = this.elfSnowmen.length - 1; i >= 0; i--) {
         const m = this.elfSnowmen[i];
-        if (m.endMode !== 0) continue;
+        if (m.endMode !== 0 || m.collapsed || m.standingUp) continue;
         const mBaseY = (m.y ?? (this.h - 4 * this.d - this.pileAt(m.x))) - (m.jumpY ?? 0);
         if (
           Math.abs(x - m.x) < 38 * this.d * this.snowmanSize &&
@@ -1705,6 +1956,41 @@ export class SnowEngine {
     this.touchX = x;
     this.touchY = y;
     if (!this.touchActive) return;
+
+    if (this.draggingChairRider) {
+      const dr = this.draggingChairRider;
+      const ch = dr.chair;
+      if (!this.chairliftChairs.includes(ch) || !ch.riders.includes(dr.rider)) {
+        this.releaseChairRiderToParachute(dr);
+        return;
+      }
+      const chScale = Math.max(0.76, Math.min(1.18, this.elfScale * 0.92)) * this.d;
+      const dx = x - dr.lastX;
+      const dy = y - dr.lastY;
+      dr.moved += Math.hypot(dx, dy);
+      dr.vx = dx * 32;
+      dr.vy = dy * 32;
+      dr.lastX = x;
+      dr.lastY = y;
+
+      const anchor = this.chairRiderWorldAnchor(ch, dr.riderIdx, chScale);
+      const dist = Math.hypot(x - anchor.x, y - anchor.y);
+      const breakDist = 114 * chScale;
+      dr.stretchRatio = Math.min(1.15, dist / Math.max(1, breakDist));
+      dr.x = x;
+      dr.y = y + 6 * chScale;
+      dr.clinging = true;
+
+      // Pulling the elf tilts and bounces the chair realistically
+      const pullTorque = Math.max(-2.6, Math.min(2.6, (x - anchor.x) / (26 * chScale)));
+      ch.swingVel += pullTorque * 0.14;
+      this.chairliftCableBounce = Math.max(this.chairliftCableBounce, Math.min(0.75, dr.stretchRatio * 0.65));
+
+      if (dr.moved > 12 * this.d && dist > breakDist) {
+        this.releaseChairRiderToParachute(dr);
+      }
+      return;
+    }
 
     if (this.draggingElf) {
       const e = this.draggingElf;
@@ -1797,13 +2083,73 @@ export class SnowEngine {
 
   public pointerUp() {
     this.touchActive = false;
+    if (this.draggingChairRider) {
+      const dr = this.draggingChairRider;
+      this.draggingChairRider = null;
+      const ch = dr.chair;
+      const chScale = Math.max(0.76, Math.min(1.18, this.elfScale * 0.92)) * this.d;
+      if (!this.chairliftChairs.includes(ch) || !ch.riders.includes(dr.rider)) {
+        this.releaseChairRiderToParachute(dr);
+        return;
+      }
+      if (dr.moved <= 10 * this.d) {
+        // Simple tap: swing + snow burst + falling snow clumps + giggle
+        const cy = this.chairliftCableY(ch.x);
+        const seatY = cy + 32 * chScale;
+        const pushDir = dr.startX < ch.x ? 1 : -1;
+        ch.swingVel += pushDir * (2.6 + Math.random() * 0.9);
+        ch.skiVel += pushDir * 3.1;
+        ch.laughTimer = 1.85;
+        ch.snowCap = Math.max(0, ch.snowCap - 0.55);
+        this.chairliftCableBounce = Math.max(this.chairliftCableBounce, 1.0);
+        this.emitSnowBurstAt(ch.x, seatY - 4 * chScale, 12, 82 * this.d);
+        const drops = 3 + Math.floor(Math.random() * 3);
+        for (let k = 0; k < drops; k++) {
+          if (this.chairSnowDrops.length >= 60) this.chairSnowDrops.shift();
+          this.chairSnowDrops.push({
+            x: ch.x + (Math.random() - 0.5) * 26 * chScale,
+            y: seatY + (Math.random() - 0.2) * 8 * chScale,
+            vx: ch.dir * ch.speed * 0.25 + (Math.random() - 0.5) * 32 * this.d,
+            vy: (18 + Math.random() * 35) * this.d,
+            r: (2.4 + Math.random() * 2.2) * this.d,
+            life: 0,
+            maxLife: 4.5,
+          });
+        }
+        this.emitFunPopups(ch.x, seatY - 22 * chScale, 5, true);
+        this.audio.playElfGiggle();
+        this.vibratePattern([22, 16, 18]);
+      } else {
+        const anchor = this.chairRiderWorldAnchor(ch, dr.riderIdx, chScale);
+        const dist = Math.hypot(dr.x - anchor.x, dr.y - 6 * chScale - anchor.y);
+        if (dist <= 68 * chScale) {
+          // Released close to seat -> climbs back onto bench relieved!
+          dr.rider.reliefTimer = 1.65;
+          ch.laughTimer = 1.05;
+          ch.swingVel += (anchor.x < dr.x ? -1 : 1) * 0.9;
+          this.chairliftCableBounce = Math.max(this.chairliftCableBounce, 0.45);
+          this.emitFunPopups(anchor.x, anchor.y - 18 * chScale, 3, true);
+          this.audio.playElfGiggle();
+          this.vibratePattern([14, 18, 12]);
+        } else {
+          // Released too far -> falls and deploys the Christmas red umbrella parachute!
+          this.releaseChairRiderToParachute(dr);
+        }
+      }
+      return;
+    }
     if (this.draggingElfSnowman) {
       const m = this.draggingElfSnowman;
       this.draggingElfSnowman = null;
       this.elfSmDragTiltTarget = 0;
       if ((m.jumpY ?? 0) > 2 * this.d) {
+        const supportY = m.y ?? (this.h - 4 * this.d - this.pileAt(m.x));
+        const currentBaseY = supportY - (m.jumpY ?? 0);
+        const onGiftNow = this.giftSurfaceYAt(m.x) !== null;
+        m.breakOnLand = !onGiftNow && currentBaseY < this.h * 0.5;
         m.jumpVy = Math.min(0, m.jumpVy ?? 0);
       } else {
+        m.breakOnLand = false;
         m.jumpY = 0;
         m.jumpVy = 0;
         this.handleElfSnowmanLand(m, 180 * this.d);
@@ -1968,6 +2314,7 @@ export class SnowEngine {
     const snowGroundY = this.h - 4 * this.d - this.pileAt(m.x);
     const giftTop = this.giftSurfaceYAt(m.x);
     if (giftTop !== null) {
+      m.breakOnLand = false;
       m.y = Math.min(snowGroundY, giftTop);
       m.vx = 0;
       if (impactVy > 150 * this.d) {
@@ -2022,6 +2369,7 @@ export class SnowEngine {
       if (hot && Math.abs(m.x - cf.x) <= fireHalfW) {
         m.x = cf.x;
         m.y = snowGroundY;
+        m.breakOnLand = false;
         m.endMode = 1;
         m.endProg = 0.25;
         m.vx = 0;
@@ -2030,6 +2378,14 @@ export class SnowEngine {
       }
     }
     m.y = snowGroundY;
+    if (m.breakOnLand) {
+      m.breakOnLand = false;
+      m.jumpVy = 0;
+      m.vx = 0;
+      this.collapseElfSnowman(m, impactVy, 0);
+      this.burst(m.x, snowGroundY - 22 * this.d);
+      return false;
+    }
     if (impactVy > 150 * this.d) {
       m.jumpVy = impactVy * 0.24;
       this.emitSnowBurstAt(m.x, snowGroundY - 4 * this.d, 5, 44 * this.d);
@@ -2151,16 +2507,9 @@ export class SnowEngine {
     return true;
   }
 
-  private collapseSnowman(impactSpeed = 0, dirHint = 0) {
-    this.collapsed = true;
-    this.standingUp = false;
-    this.collapseP = 0;
-    this.collapseWait = 0;
-    if (this.snowmanOn && this.w > 0) {
-      const sx = this.snowmanX;
-      const gy = this.snowmanY;
-      const sc = Math.max(0.5, this.snowmanScale * this.snowmanSize);
-      const energy = 1 + Math.min(0.85, impactSpeed / Math.max(1, 950 * this.d));
+  private emitSnowmanCollapseDebris(sx: number, gy: number, sc: number, impactSpeed = 0, dirHint = 0) {
+    if (this.w <= 0) return;
+    const energy = 1 + Math.min(0.85, impactSpeed / Math.max(1, 950 * this.d));
 
       // 3 snowball zones (bottom, torso, head) for spatially accurate shattering
       const zones = [
@@ -2248,6 +2597,35 @@ export class SnowEngine {
           settled: false,
         });
       }
+  }
+
+  private collapseSnowman(impactSpeed = 0, dirHint = 0) {
+    this.collapsed = true;
+    this.standingUp = false;
+    this.collapseP = 0;
+    this.collapseWait = 0;
+    if (this.snowmanOn && this.w > 0) {
+      this.emitSnowmanCollapseDebris(
+        this.snowmanX,
+        this.snowmanY,
+        Math.max(0.5, this.snowmanScale * this.snowmanSize),
+        impactSpeed,
+        dirHint
+      );
+    }
+  }
+
+  private collapseElfSnowman(m: ElfSnowman, impactSpeed = 0, dirHint = 0) {
+    m.collapsed = true;
+    m.standingUp = false;
+    m.collapseP = 0;
+    m.collapseWait = 0;
+    m.breakOnLand = false;
+    m.vx = 0;
+    m.lean = 0;
+    if (this.snowmanOn && this.w > 0) {
+      const gy = m.y ?? (this.h - 4 * this.d - this.pileAt(m.x));
+      this.emitSnowmanCollapseDebris(m.x, gy, Math.max(0.5, this.snowmanSize), impactSpeed, dirHint);
     }
   }
 
@@ -3194,6 +3572,38 @@ export class SnowEngine {
       this.wobbleV = 0;
     } else if (
       this.snowmanOn &&
+      this.elfSnowmen.some((m) => {
+        const my = m.y ?? (this.h - 4 * this.d - this.pileAt(m.x));
+        return (
+          m.endMode === 0 &&
+          m.collapsed &&
+          (m.collapseP ?? 0) >= 0.7 &&
+          Math.abs(x - m.x) < 48 * this.d * this.snowmanSize &&
+          y > my - 22 * this.d * this.snowmanSize &&
+          y < my + 8 * this.d
+        );
+      })
+    ) {
+      for (const m of this.elfSnowmen) {
+        const my = m.y ?? (this.h - 4 * this.d - this.pileAt(m.x));
+        if (
+          m.endMode === 0 &&
+          m.collapsed &&
+          (m.collapseP ?? 0) >= 0.7 &&
+          Math.abs(x - m.x) < 48 * this.d * this.snowmanSize &&
+          y > my - 22 * this.d * this.snowmanSize &&
+          y < my + 8 * this.d
+        ) {
+          m.collapsed = false;
+          m.standingUp = true;
+          m.collapseWait = 0;
+          m.vx = 0;
+          m.lean = 0;
+          break;
+        }
+      }
+    } else if (
+      this.snowmanOn &&
       !this.collapsed &&
       !this.standingUp &&
       this.snowmanScale > 0.5 &&
@@ -3283,6 +3693,38 @@ export class SnowEngine {
     this.audio.playElfGiggle();
     this.vibratePattern([28, 22, 24]);
     this.burst(e.x, gy - 20 * this.d * e.size);
+
+    // If tapping a sled duo elf, trigger a joyful sled bump hop & cheer!
+    if (e.mode === 7) {
+      const pax =
+        e.sledRole === 'passenger'
+          ? e
+          : this.elves.find((o) => o.mode === 7 && o.sledRole === 'passenger');
+      if (pax) {
+        pax.sledJumpVy = Math.max(pax.sledJumpVy ?? 0, 185 * this.d);
+        pax.sledBumpCd = 1.2;
+        const pgy = this.h - 4 * this.d - this.pileAt(pax.x);
+        this.emitSnowBurstAt(pax.x, pgy - 6 * this.d, 12, 92 * this.d);
+        this.emitFunPopups(pax.x, pgy - 42 * this.d * pax.size, 6, true);
+      }
+      this.audio.playElfGiggle();
+      this.vibratePattern([24, 18, 22]);
+      return;
+    }
+
+    // If tapping a skiing elf, trigger a playful alpine trick jump!
+    if (e.mode === 8) {
+      e.skiSubPhase = 'jump';
+      e.skiTimer = 0;
+      e.jumpVy = Math.max(e.jumpVy ?? 0, 215 * this.d);
+      e.flipTimer = 0.52;
+      e.skiBumpCd = 1.4;
+      this.emitSnowBurstAt(e.x, gy - 4 * this.d, 12, 96 * this.d);
+      this.emitFunPopups(e.x, gy - 40 * this.d * e.size, 5, true);
+      this.audio.playElfGiggle();
+      this.vibratePattern([24, 18, 22]);
+      return;
+    }
 
     // If tapping a skating elf, trigger an immediate joyful bonus pirouette spin!
     if (e.mode === 5 && e.phase === 1 && e.skateSubPhase !== 'lace' && e.skateSubPhase !== 'depart') {
@@ -3418,6 +3860,8 @@ export class SnowEngine {
     this.plowSnowLoad = 0.08 + 0.12 * this.plowRatio;
     this.plowClodAcc = 0;
     this.plowClods = [];
+    this.plowPassCount += 1;
+    this.plowRemoveSnowman = this.plowPassCount >= 3 && Math.random() < 0.5;
   }
 
   private ledgePos(i: number): [number, number] {
@@ -3617,6 +4061,13 @@ export class SnowEngine {
     });
   }
 
+  private snowSlopeAt(x: number, span: number): number {
+    const s = Math.max(4 * this.d, span);
+    const y1 = this.h - 4 * this.d - this.pileAt(x - s);
+    const y2 = this.h - 4 * this.d - this.pileAt(x + s);
+    return Math.max(-0.42, Math.min(0.42, Math.atan2(y2 - y1, s * 2)));
+  }
+
   public startElfVisit() {
     if (this.w === 0 || this.elves.length > 0) return;
     let count =
@@ -3634,8 +4085,10 @@ export class SnowEngine {
     else if (this.elfMode === 5) baseMode = 4;
     else if (this.elfMode === 6) baseMode = 5;
     else if (this.elfMode === 7) baseMode = 6;
+    else if (this.elfMode === 8) baseMode = 7;
+    else if (this.elfMode === 9) baseMode = 8;
     else {
-      const pool: number[] = canPush ? [0, 1, 2, 3, 5, 6] : [0, 1, 3, 5, 6];
+      const pool: number[] = canPush ? [0, 1, 2, 3, 5, 6, 7, 8] : [0, 1, 3, 5, 6, 7, 8];
       if (isNight) pool.push(4);
       baseMode = pool[Math.floor(Math.random() * pool.length)];
     }
@@ -3652,6 +4105,12 @@ export class SnowEngine {
     } else if (baseMode === 6) {
       // Two-team snowball fight: 2v2 or 3v3 in auto mode, always >= 2 elves
       count = this.elfCount === 0 ? (Math.random() < 0.5 ? 4 : 6) : Math.max(2, Math.min(6, this.elfCount));
+    } else if (baseMode === 7) {
+      // Duo sledding: always exactly 2 elves (passenger + puller)
+      count = 2;
+    } else if (baseMode === 8) {
+      // Alpine / cross-country skiing: 1..2 in auto mode, clamped 1..4 otherwise
+      count = this.elfCount === 0 ? 1 + Math.floor(Math.random() * 2) : Math.max(1, Math.min(4, this.elfCount));
     }
 
     let campfireId = 0;
@@ -3741,31 +4200,67 @@ export class SnowEngine {
     );
     const leftTeamCount = baseMode === 6 ? Math.ceil(count / 2) : 0;
     const rightTeamCount = baseMode === 6 ? count - leftTeamCount : 0;
-    const battleDur = 11.5 + Math.random() * 2.5;
+    const battleDur = 14.5 + Math.random() * 3.0;
+    const wallBaseScale = Math.max(0.75, Math.min(1.25, this.elfScale));
+    if (baseMode === 6) {
+      for (const teamId of [0, 1]) {
+        const wx = Math.max(
+          42 * this.d,
+          Math.min(this.w - 42 * this.d, teamId === 0 ? this.w * 0.34 : this.w * 0.66)
+        );
+        const existing = this.battleWalls.find((w) => w.team === teamId);
+        if (existing) {
+          existing.x = wx;
+          existing.hp = 0.08;
+          existing.width = 24 * this.d * wallBaseScale;
+          existing.height = 24 * this.d * wallBaseScale;
+          existing.hitFlash = 0;
+          existing.fade = 1;
+        } else {
+          this.battleWalls.push({
+            team: teamId,
+            x: wx,
+            hp: 0.08,
+            width: 24 * this.d * wallBaseScale,
+            height: 24 * this.d * wallBaseScale,
+            hitFlash: 0,
+            seed: Math.random() * 20,
+            fade: 1,
+          });
+        }
+      }
+    }
+    const sledDir = Math.random() < 0.5 ? 1 : -1;
+    const sledSharedSize = this.elfScale * (0.94 + Math.random() * 0.14);
+    const skiDir = Math.random() < 0.5 ? 1 : -1;
     for (let k = 0; k < count; k++) {
       const style = stylePool[k % stylePool.length];
       const mode =
-        baseMode === 6
-          ? 6
-          : baseMode === 5
-            ? 5
-            : baseMode === 4
-              ? 4
-              : baseMode === 2
-                ? 2
-                : baseMode === 3
-                  ? 3
-                  : count === 2 && baseMode === 1
-                    ? 1
-                    : this.elfMode === 0
-                      ? 0
-                      : this.elfMode === 1
+        baseMode === 8
+          ? 8
+          : baseMode === 7
+            ? 7
+            : baseMode === 6
+              ? 6
+              : baseMode === 5
+                ? 5
+                : baseMode === 4
+                  ? 4
+                  : baseMode === 2
+                    ? 2
+                    : baseMode === 3
+                      ? 3
+                      : count === 2 && baseMode === 1
                         ? 1
-                        : this.elfMode === 4
-                          ? 3
-                          : Math.floor(Math.random() * 2);
+                        : this.elfMode === 0
+                          ? 0
+                          : this.elfMode === 1
+                            ? 1
+                            : this.elfMode === 4
+                              ? 3
+                              : Math.floor(Math.random() * 2);
 
-      const size = this.elfScale * (0.88 + Math.random() * 0.24);
+      const size = mode === 7 ? sledSharedSize : this.elfScale * (0.88 + Math.random() * 0.24);
       let target: number;
       let enterDir: number;
       let workDir: number;
@@ -3775,7 +4270,17 @@ export class SnowEngine {
       let skateSide = -1;
       let team = 0;
 
-      if (mode === 6) {
+      if (mode === 7) {
+        enterDir = sledDir;
+        workDir = sledDir;
+        exitDir = sledDir;
+        target = sledDir > 0 ? this.w + 95 * this.d * size : -95 * this.d * size;
+      } else if (mode === 8) {
+        enterDir = skiDir;
+        workDir = skiDir;
+        exitDir = skiDir;
+        target = skiDir > 0 ? this.w + 95 * this.d * size : -95 * this.d * size;
+      } else if (mode === 6) {
         const isLeft = k < leftTeamCount;
         team = isLeft ? 0 : 1;
         const tIdx = isLeft ? k : k - leftTeamCount;
@@ -3869,8 +4374,15 @@ export class SnowEngine {
       const stagger =
         mode === 4 || mode === 3 || mode === 5 || mode === 6
           ? (mode === 6 ? (team === 0 ? k : k - leftTeamCount) : k) * 20 * this.d + Math.random() * 20 * this.d
-          : 0;
-      const startX = enterDir > 0 ? -55 * this.d * size - stagger : this.w + 55 * this.d * size + stagger;
+          : mode === 8
+            ? k * 92 * this.d * size + Math.random() * 18 * this.d
+            : 0;
+      const baseStartX =
+        enterDir > 0 ? -75 * this.d * size - stagger : this.w + 75 * this.d * size + stagger;
+      const startX =
+        mode === 7 && k === 1
+          ? baseStartX + enterDir * 44 * this.d * size
+          : baseStartX;
       const holeX = Math.max(
         28 * this.d,
         Math.min(this.w - 28 * this.d, target + workDir * 28 * this.d * size)
@@ -3884,7 +4396,7 @@ export class SnowEngine {
         size,
         style,
         mode,
-        phase: 0,
+        phase: mode === 7 || mode === 8 ? 1 : 0,
         fishSubPhase: mode === 3 ? 'drill' : undefined,
         fishHoleX: mode === 3 ? holeX : undefined,
         fishTimer: 0,
@@ -3953,12 +4465,43 @@ export class SnowEngine {
         team: mode === 6 ? team : undefined,
         battleDur: mode === 6 ? battleDur : undefined,
         battleSubPhase: mode === 6 ? 'fight' : undefined,
+        battleAction:
+          mode === 6 &&
+          ((team === 0 && k === leftTeamCount - 1) || (team === 1 && k === leftTeamCount))
+            ? 'build'
+            : 'fight',
+        battleTargetX: mode === 6 ? target : undefined,
+        battleDuckTimer: 0,
         battleCycle: mode === 6 ? Math.random() * 0.45 : 0,
         battleCycleDur: mode === 6 ? 1.05 + Math.random() * 0.5 : 1.25,
         battleBallShot: false,
         battleHitTimer: 0,
         battleDodgeCooldown: mode === 6 ? 0.8 + Math.random() * 1.4 : 0,
         battleCheerTimer: 0,
+        sledRole: mode === 7 ? (k === 0 ? 'passenger' : 'puller') : undefined,
+        sledPhase: mode === 7 ? 'pull' : undefined,
+        sledTimer: 0,
+        sledVx: mode === 7 ? enterDir * 86 * this.d * this.elfSpeed : 0,
+        sledPitch: 0,
+        sledJumpY: 0,
+        sledJumpVy: 0,
+        sledTrackAcc: 0,
+        sledPrevX: startX,
+        sledPrevY: this.h - 4 * this.d - this.pileAt(startX),
+        sledBumpCd: 1.6 + Math.random() * 1.2,
+        sledPartnerIdx: mode === 7 ? (k === 0 ? 1 : 0) : undefined,
+        sledLeapStartOffset: 44 * this.d * size,
+        skiSubPhase: mode === 8 ? 'stride' : undefined,
+        skiTimer: 0,
+        skiVx: mode === 8 ? enterDir * (98 + Math.random() * 24) * this.d * this.elfSpeed : 0,
+        skiPitch: 0,
+        skiTrackAcc: 0,
+        skiPrevX: startX,
+        skiPrevY: this.h - 4 * this.d - this.pileAt(startX),
+        skiPoleAcc: 0,
+        skiBumpCd: 1.2 + Math.random() * 1.4,
+        polePhase: Math.random() * Math.PI * 2,
+        skiJumpSq: 0,
       });
     }
   }
@@ -4142,12 +4685,14 @@ export class SnowEngine {
       this.elves = [];
       this.elfBalls = [];
       this.teamBalls = [];
+      this.battleWalls = [];
       this.elfSnowmen = [];
       this.frozenHoles = [];
       this.campfires = [];
       this.campEmbers = [];
       this.skatingRinks = [];
       this.skateTracks = [];
+      this.snowTracks = [];
       this.snowSplats = [];
       this.splatParticles = [];
       return;
@@ -4174,6 +4719,14 @@ export class SnowEngine {
       tr.life += dt;
       if (tr.life >= tr.maxLife) {
         this.skateTracks.splice(ti, 1);
+      }
+    }
+    // Fade parallel sled runner & ski tracks in the snow
+    for (let ti = this.snowTracks.length - 1; ti >= 0; ti--) {
+      const tr = this.snowTracks[ti];
+      tr.life += dt;
+      if (tr.life >= tr.maxLife) {
+        this.snowTracks.splice(ti, 1);
       }
     }
     // Update lingering frozen fishing holes slowly icing back over
@@ -4285,12 +4838,13 @@ export class SnowEngine {
       e.flipTimer = Math.max(0, (e.flipTimer ?? 0) - dt);
       e.battleHitTimer = Math.max(0, (e.battleHitTimer ?? 0) - dt);
       e.battleDodgeCooldown = Math.max(0, (e.battleDodgeCooldown ?? 0) - dt);
+      e.battleDuckTimer = Math.max(0, (e.battleDuckTimer ?? 0) - dt);
       if (e.dragging) {
         e.wigglePhase = (e.wigglePhase ?? 0) + dt * 26;
         e.stridePhase = e.wigglePhase;
         continue;
       }
-      if ((e.jumpY ?? 0) > 0 || (e.jumpVy ?? 0) !== 0) {
+      if (e.mode !== 7 && ((e.jumpY ?? 0) > 0 || (e.jumpVy ?? 0) !== 0)) {
         e.jumpVy = (e.jumpVy ?? 0) - 720 * this.d * dt;
         e.jumpY = (e.jumpY ?? 0) + e.jumpVy * dt;
         if (e.jumpY <= 0) {
@@ -5125,10 +5679,12 @@ export class SnowEngine {
             e.dir = e.exitDir;
           }
         } else if (e.mode === 6) {
-          // Mode 6: Two-team snowball fight across the screen (zero screen shake)
-          e.dir = e.team === 0 ? 1 : -1;
+          // Mode 6: Two-team snowball fight with snow walls, duck dodges & repositioning runs
+          const teamDir = e.team === 0 ? 1 : -1;
           const egy = this.h - 4 * this.d - this.pileAt(e.x);
+          const wall = this.battleWalls.find((bw) => bw.team === e.team);
           if (e.battleSubPhase === 'cheer') {
+            e.dir = teamDir;
             e.battleCheerTimer = (e.battleCheerTimer ?? 0) + dt;
             if ((e.jumpY ?? 0) <= 0.5 && Math.random() < dt * 3.8) {
               e.jumpVy = (165 + Math.random() * 55) * this.d;
@@ -5140,37 +5696,54 @@ export class SnowEngine {
               e.dir = e.exitDir;
             }
           } else {
-            if (e.timer >= (e.battleDur ?? 12.5)) {
+            if (e.timer >= (e.battleDur ?? 15.0)) {
               e.battleSubPhase = 'cheer';
+              e.battleAction = 'fight';
+              e.battleDuckTimer = 0;
               e.battleCheerTimer = 0;
               e.jumpVy = 185 * this.d;
               this.emitFunPopups(e.x, egy - 42 * this.d * e.size, 3, true);
             } else {
-              // Playful dodge hop when an opposing snowball heads close
-              if ((e.battleDodgeCooldown ?? 0) <= 0 && (e.jumpY ?? 0) <= 0.5) {
+              // Playful dodge: either crouch/duck low under incoming ball or hop over it
+              if ((e.battleDodgeCooldown ?? 0) <= 0 && (e.jumpY ?? 0) <= 0.5 && (e.battleDuckTimer ?? 0) <= 0) {
                 const danger = this.teamBalls.some(
-                  (tb) => tb.team !== e.team && Math.abs(tb.x - e.x) < 44 * this.d && tb.vx * (e.x - tb.x) > 0
+                  (tb) =>
+                    tb.team !== e.team &&
+                    Math.abs(tb.x - e.x) < 56 * this.d &&
+                    tb.vx * (e.x - tb.x) > 0 &&
+                    tb.y > egy - 56 * this.d * e.size &&
+                    tb.y < egy - 14 * this.d * e.size
                 );
-                if (danger && Math.random() < 0.45) {
-                  e.jumpVy = (155 + Math.random() * 45) * this.d;
-                  e.battleDodgeCooldown = 1.6 + Math.random() * 1.4;
+                if (danger && Math.random() < 0.62) {
+                  if (Math.random() < 0.55) {
+                    e.battleDuckTimer = 0.55 + Math.random() * 0.28;
+                    e.battleDodgeCooldown = 1.3 + Math.random() * 1.1;
+                    this.emitSnowBurstAt(e.x, egy - 1 * this.d, 3, 28 * this.d);
+                  } else {
+                    e.jumpVy = (155 + Math.random() * 45) * this.d;
+                    e.battleDodgeCooldown = 1.5 + Math.random() * 1.3;
+                  }
                 }
               }
-              if ((e.battleHitTimer ?? 0) <= 0.12) {
-                const cycDur = (e.battleCycleDur ?? 1.25) / Math.max(0.65, this.elfSpeed);
-                e.battleCycle = (e.battleCycle ?? 0) + dt / cycDur;
-                const bc = e.battleCycle;
-                if (bc >= 0.08 && bc <= 0.36) {
-                  e.scoopDustAcc += dt * 18;
-                  while (e.scoopDustAcc >= 1) {
-                    e.scoopDustAcc -= 1;
+
+              const bAction = e.battleAction ?? 'fight';
+              if (bAction === 'run') {
+                const tx = e.battleTargetX ?? e.x;
+                const moveDir = tx >= e.x ? 1 : -1;
+                e.dir = moveDir;
+                if ((e.battleDuckTimer ?? 0) <= 0) {
+                  e.stridePhase += dt * 13 * this.elfSpeed;
+                  e.x += moveDir * speed * 1.18 * dt;
+                  e.bootDustAcc += dt * 14;
+                  while (e.bootDustAcc >= 1) {
+                    e.bootDustAcc -= 1;
                     if (this.puffs.length < 340) {
                       this.puffs.push({
-                        x: e.x + e.dir * (8 + Math.random() * 5) * this.d * e.size,
-                        y: egy - 2.5 * this.d,
-                        vx: e.dir * (10 + Math.random() * 18) * this.d,
-                        vy: -(20 + Math.random() * 28) * this.d,
-                        maxLife: 0.30 + Math.random() * 0.2,
+                        x: e.x - moveDir * 4 * this.d * e.size,
+                        y: egy - 1.5 * this.d,
+                        vx: -moveDir * (14 + Math.random() * 16) * this.d,
+                        vy: -(10 + Math.random() * 16) * this.d,
+                        maxLife: 0.26 + Math.random() * 0.16,
                         r: (1.0 + Math.random() * 1.1) * this.d * e.size,
                         big: false,
                         life: 0,
@@ -5178,42 +5751,522 @@ export class SnowEngine {
                     }
                   }
                 }
-                if (!e.battleBallShot && bc >= 0.78) {
-                  const targets = this.elves.filter(
-                    (o) => o.mode === 6 && o.team !== e.team && o.phase === 1 && !o.dragging
-                  );
-                  if (targets.length > 0) {
-                    const foe = targets[Math.floor(Math.random() * targets.length)];
-                    const foeGy = this.h - 4 * this.d - this.pileAt(foe.x);
-                    const startX = e.x + e.dir * 12 * this.d * e.size;
-                    const startY = egy - 28 * this.d * e.size;
-                    const targetX = foe.x + (Math.random() - 0.5) * 18 * this.d;
-                    const targetY = foeGy - (16 + Math.random() * 18) * this.d * foe.size;
-                    const flight = Math.max(0.58, Math.min(1.12, Math.abs(targetX - startX) / Math.max(120 * this.d, this.w * 0.62) * 0.92 + Math.random() * 0.14));
-                    const gravity = 360 * this.d;
-                    e.throwAnim = 0;
-                    this.teamBalls.push({
-                      x: startX,
-                      y: startY,
-                      vx: (targetX - startX) / flight,
-                      vy: (targetY - startY - 0.5 * gravity * flight * flight) / flight,
-                      r: (4.2 + Math.random() * 1.0) * this.d * Math.max(0.75, e.size),
-                      team: e.team ?? 0,
-                      life: 0,
-                      maxLife: flight + 0.6,
-                      trailAcc: 0,
-                      seed: Math.random() * 20,
-                    });
-                  }
-                  e.battleBallShot = true;
-                }
-                if (bc >= 1) {
+                if ((moveDir > 0 && e.x >= tx) || (moveDir < 0 && e.x <= tx) || Math.abs(e.x - tx) <= 5 * this.d) {
+                  e.x = tx;
+                  e.dir = teamDir;
+                  e.battleAction = 'fight';
                   e.battleCycle = 0;
                   e.battleBallShot = false;
-                  e.battleCycleDur = 1.0 + Math.random() * 0.55;
+                }
+              } else if (bAction === 'build' && wall) {
+                const buildX = Math.max(
+                  24 * this.d,
+                  Math.min(this.w - 24 * this.d, wall.x - teamDir * (17 * this.d * e.size + wall.width * 0.2))
+                );
+                if (Math.abs(e.x - buildX) > 6 * this.d) {
+                  const moveDir = buildX >= e.x ? 1 : -1;
+                  e.dir = moveDir;
+                  e.stridePhase += dt * 12 * this.elfSpeed;
+                  e.x += moveDir * speed * 1.1 * dt;
+                } else {
+                  e.dir = teamDir;
+                  wall.hp = Math.min(1, wall.hp + dt * 0.42);
+                  e.scoopDustAcc += dt * 16;
+                  while (e.scoopDustAcc >= 1) {
+                    e.scoopDustAcc -= 1;
+                    if (this.puffs.length < 340) {
+                      this.puffs.push({
+                        x: wall.x - teamDir * (4 + Math.random() * 6) * this.d,
+                        y: egy - Math.max(4, wall.height * wall.hp * 0.65),
+                        vx: teamDir * (6 + Math.random() * 14) * this.d,
+                        vy: -(16 + Math.random() * 22) * this.d,
+                        maxLife: 0.28 + Math.random() * 0.16,
+                        r: (1.0 + Math.random() * 1.1) * this.d * e.size,
+                        big: false,
+                        life: 0,
+                      });
+                    }
+                  }
+                  if (wall.hp >= 0.98) {
+                    e.battleAction = 'fight';
+                    e.battleCycle = 0;
+                    e.battleBallShot = false;
+                    if ((e.jumpY ?? 0) <= 0.5) e.jumpVy = 95 * this.d;
+                  }
+                }
+              } else {
+                e.dir = teamDir;
+                if ((e.battleHitTimer ?? 0) <= 0.12 && (e.battleDuckTimer ?? 0) <= 0) {
+                  const cycDur = (e.battleCycleDur ?? 1.25) / Math.max(0.65, this.elfSpeed);
+                  e.battleCycle = (e.battleCycle ?? 0) + dt / cycDur;
+                  const bc = e.battleCycle;
+                  if (bc >= 0.08 && bc <= 0.36) {
+                    e.scoopDustAcc += dt * 18;
+                    while (e.scoopDustAcc >= 1) {
+                      e.scoopDustAcc -= 1;
+                      if (this.puffs.length < 340) {
+                        this.puffs.push({
+                          x: e.x + e.dir * (8 + Math.random() * 5) * this.d * e.size,
+                          y: egy - 2.5 * this.d,
+                          vx: e.dir * (10 + Math.random() * 18) * this.d,
+                          vy: -(20 + Math.random() * 28) * this.d,
+                          maxLife: 0.30 + Math.random() * 0.2,
+                          r: (1.0 + Math.random() * 1.1) * this.d * e.size,
+                          big: false,
+                          life: 0,
+                        });
+                      }
+                    }
+                  }
+                  if (!e.battleBallShot && bc >= 0.78) {
+                    const targets = this.elves.filter(
+                      (o) => o.mode === 6 && o.team !== e.team && o.phase === 1 && !o.dragging
+                    );
+                    if (targets.length > 0) {
+                      const foe = targets[Math.floor(Math.random() * targets.length)];
+                      const foeGy = this.h - 4 * this.d - this.pileAt(foe.x);
+                      const startX = e.x + e.dir * 12 * this.d * e.size;
+                      const startY = egy - 28 * this.d * e.size;
+                      const isMiss = Math.random() < 0.52;
+                      let targetX: number;
+                      let targetY: number;
+                      if (isMiss) {
+                        const throwDir = foe.x >= startX ? 1 : -1;
+                        const missType = Math.random();
+                        if (missType < 0.38) {
+                          // Short throw: lands in the snow in front of the target
+                          targetX = foe.x - throwDir * (34 + Math.random() * 44) * this.d;
+                          targetY = foeGy + (2 + Math.random() * 6) * this.d;
+                        } else if (missType < 0.72) {
+                          // Long throw: sails past the target
+                          targetX = foe.x + throwDir * (36 + Math.random() * 52) * this.d;
+                          targetY = foeGy - (8 + Math.random() * 18) * this.d * foe.size;
+                        } else {
+                          // High throw: arcs visibly over the target's head
+                          targetX = foe.x + (Math.random() - 0.5) * 26 * this.d;
+                          targetY = foeGy - (64 + Math.random() * 28) * this.d * foe.size;
+                        }
+                      } else {
+                        targetX = foe.x + (Math.random() - 0.5) * 22 * this.d;
+                        targetY = foeGy - (16 + Math.random() * 18) * this.d * foe.size;
+                      }
+                      const flight = Math.max(0.58, Math.min(1.12, Math.abs(targetX - startX) / Math.max(120 * this.d, this.w * 0.62) * 0.92 + Math.random() * 0.14));
+                      const gravity = 360 * this.d;
+                      e.throwAnim = 0;
+                      this.teamBalls.push({
+                        x: startX,
+                        y: startY,
+                        vx: (targetX - startX) / flight,
+                        vy: (targetY - startY - 0.5 * gravity * flight * flight) / flight,
+                        r: (4.2 + Math.random() * 1.0) * this.d * Math.max(0.75, e.size),
+                        team: e.team ?? 0,
+                        life: 0,
+                        maxLife: flight + (isMiss ? 1.0 : 0.6),
+                        trailAcc: 0,
+                        seed: Math.random() * 20,
+                      });
+                    }
+                    e.battleBallShot = true;
+                  }
+                  if (bc >= 1) {
+                    e.battleCycle = 0;
+                    e.battleBallShot = false;
+                    e.battleCycleDur = 1.0 + Math.random() * 0.55;
+                    const someoneBuilding = this.elves.some(
+                      (o) => o !== e && o.mode === 6 && o.team === e.team && o.battleAction === 'build'
+                    );
+                    if (wall && wall.hp < 0.52 && !someoneBuilding && Math.random() < 0.55) {
+                      e.battleAction = 'build';
+                    } else if (Math.random() < 0.45) {
+                      const zMin = e.team === 0 ? this.w * 0.08 : Math.max(this.w * 0.69, wall ? wall.x + 18 * this.d * e.size : this.w * 0.69);
+                      const zMax = e.team === 0 ? Math.min(this.w * 0.31, wall ? wall.x - 18 * this.d * e.size : this.w * 0.31) : this.w * 0.92;
+                      if (zMax > zMin + 12 * this.d) {
+                        let candX = zMin + Math.random() * (zMax - zMin);
+                        if (Math.abs(candX - e.x) < 24 * this.d) {
+                          candX = Math.abs(e.x - zMin) > Math.abs(zMax - e.x) ? zMin + 4 * this.d : zMax - 4 * this.d;
+                        }
+                        e.battleTargetX = Math.max(24 * this.d, Math.min(this.w - 24 * this.d, candX));
+                        e.battleAction = 'run';
+                      }
+                    }
+                  }
                 }
               }
             }
+          }
+        } else if (e.mode === 7) {
+          // Mode 7: Duo sledding (puller pulls sled with taut rope, leaps onto back, both glide together)
+          const es = e.size * this.d;
+          const d = this.d;
+          if (e.sledRole === 'passenger') {
+            const sledPhase = e.sledPhase ?? 'pull';
+            e.sledTimer = (e.sledTimer ?? 0) + dt;
+            e.sledBumpCd = Math.max(0, (e.sledBumpCd ?? 0) - dt);
+            const rawSlope = this.snowSlopeAt(e.x, 18 * es);
+            const slopeAlongDir = Math.sin(rawSlope) * e.dir;
+            e.sledPitch = (e.sledPitch ?? 0) + (rawSlope - (e.sledPitch ?? 0)) * Math.min(1, dt * 10);
+
+            // Sled vertical hop physics on snow crests or user tap
+            if ((e.sledJumpY ?? 0) > 0 || (e.sledJumpVy ?? 0) !== 0) {
+              e.sledJumpVy = (e.sledJumpVy ?? 0) - 660 * d * dt;
+              e.sledJumpY = (e.sledJumpY ?? 0) + (e.sledJumpVy ?? 0) * dt;
+              if ((e.sledJumpY ?? 0) <= 0) {
+                if ((e.sledJumpVy ?? 0) < -75 * d) {
+                  const lgy = this.h - 4 * d - this.pileAt(e.x);
+                  this.emitSnowBurstAt(e.x, lgy - 2 * d, 9, 72 * d);
+                }
+                e.sledJumpY = 0;
+                e.sledJumpVy = 0;
+              }
+            }
+
+            let targetVx = e.dir * 86 * d * this.elfSpeed;
+            if (sledPhase === 'pull') {
+              const pullBias = Math.max(-16 * d, slopeAlongDir * 70 * d);
+              targetVx = e.dir * Math.max(66 * d * this.elfSpeed, 88 * d * this.elfSpeed + pullBias);
+              e.sledVx = (e.sledVx ?? targetVx) + (targetVx - (e.sledVx ?? targetVx)) * Math.min(1, dt * 4.5);
+              // Transition to leap once sled clears ~38% across the screen
+              const leapCross =
+                e.dir > 0 ? e.x >= this.w * 0.36 : e.x <= this.w * 0.64;
+              if (leapCross && e.x > 16 * d && e.x < this.w - 16 * d) {
+                e.sledPhase = 'leap';
+                e.sledTimer = 0;
+                const puller = this.elves.find((o) => o.mode === 7 && o.sledRole === 'puller');
+                if (puller) {
+                  puller.sledPhase = 'leap';
+                  puller.sledTimer = 0;
+                  puller.sledLeapStartOffset = (puller.x - e.x) * e.dir;
+                  const pgy = this.h - 4 * d - this.pileAt(puller.x);
+                  this.emitSnowBurstAt(puller.x, pgy - 2 * d, 8, 68 * d);
+                }
+              }
+            } else if (sledPhase === 'leap') {
+              // Keep gliding smoothly on momentum while puller jumps aboard
+              const drag = Math.pow(0.86, dt * 3);
+              const baseSpd = Math.max(76 * d * this.elfSpeed, Math.abs(e.sledVx ?? 0) * drag);
+              e.sledVx = e.dir * baseSpd;
+              if ((e.sledTimer ?? 0) >= 0.58) {
+                e.sledPhase = 'glide';
+                e.sledTimer = 0;
+                e.sledVx = e.dir * Math.max(122 * d * this.elfSpeed, Math.abs(e.sledVx ?? 0) * 1.18);
+                e.sledJumpVy = 115 * d;
+                const lgy = this.h - 4 * d - this.pileAt(e.x);
+                this.emitSnowBurstAt(e.x - e.dir * 12 * es, lgy - 3 * d, 11, 86 * d);
+                this.emitFunPopups(e.x, lgy - 38 * es, 4, true);
+                const puller = this.elves.find((o) => o.mode === 7 && o.sledRole === 'puller');
+                if (puller) {
+                  puller.sledPhase = 'glide';
+                  puller.sledTimer = 0;
+                  puller.jumpY = 0;
+                }
+              }
+            } else {
+              // Gliding together with slope acceleration & lively minimum speed
+              const minG = 108 * d * this.elfSpeed;
+              const maxG = 212 * d * this.elfSpeed;
+              let curSpd = Math.abs(e.sledVx ?? minG);
+              curSpd += (slopeAlongDir * 220 * d + (minG * 1.12 - curSpd) * 0.48) * dt;
+              curSpd = Math.max(minG, Math.min(maxG, curSpd));
+              e.sledVx = e.dir * curSpd;
+              // Occasional joyful crest mini-hop when gliding fast
+              const aheadSlope = Math.sin(this.snowSlopeAt(e.x + e.dir * 16 * es, 14 * es)) * e.dir;
+              if (
+                (e.sledJumpY ?? 0) <= 0.5 &&
+                (e.sledBumpCd ?? 0) <= 0 &&
+                e.x > this.w * 0.14 &&
+                e.x < this.w * 0.86 &&
+                (slopeAlongDir < -0.09 && aheadSlope > 0.04 || Math.random() < dt * 0.42)
+              ) {
+                e.sledJumpVy = (128 + Math.random() * 44) * d;
+                e.sledBumpCd = 2.0 + Math.random() * 1.4;
+              }
+            }
+
+            e.x += (e.sledVx ?? 0) * dt;
+            const gy = this.h - 4 * d - this.pileAt(e.x);
+            const onGround = (e.sledJumpY ?? 0) <= 1.2 * d;
+
+            if (onGround) {
+              // Parallel steel runner tracks etched gently into snow
+              const px = e.sledPrevX ?? e.x;
+              const py = e.sledPrevY ?? gy;
+              if (Math.hypot(e.x - px, gy - py) >= 6 * d) {
+                if (this.snowTracks.length >= 260) this.snowTracks.shift();
+                if (this.snowTracks.length >= 260) this.snowTracks.shift();
+                this.snowTracks.push({
+                  x1: px,
+                  y1: py - 1.2 * d,
+                  x2: e.x,
+                  y2: gy - 1.2 * d,
+                  life: 0,
+                  maxLife: 9.5,
+                  width: 1.5 * d,
+                  kind: 'sled',
+                });
+                this.snowTracks.push({
+                  x1: px,
+                  y1: py + 1.8 * d,
+                  x2: e.x,
+                  y2: gy + 1.8 * d,
+                  life: 0,
+                  maxLife: 9.5,
+                  width: 1.7 * d,
+                  kind: 'sled',
+                });
+                e.sledPrevX = e.x;
+                e.sledPrevY = gy;
+              }
+              // Crisp powder spray kicking up from runners
+              const spdRate = Math.min(26, Math.abs(e.sledVx ?? 0) / Math.max(1, 7 * d));
+              e.bootDustAcc += dt * (sledPhase === 'glide' ? spdRate * 1.1 : spdRate * 0.55);
+              while (e.bootDustAcc >= 1) {
+                e.bootDustAcc -= 1;
+                if (this.puffs.length < 340) {
+                  this.puffs.push({
+                    x: e.x - e.dir * (16 + Math.random() * 8) * es,
+                    y: gy - 1.2 * d,
+                    vx: -e.dir * (22 + Math.random() * 44) * d,
+                    vy: -(16 + Math.random() * 34) * d,
+                    maxLife: 0.34 + Math.random() * 0.28,
+                    r: (1.1 + Math.random() * 1.6) * es,
+                    big: false,
+                    life: 0,
+                  });
+                }
+              }
+            } else {
+              e.sledPrevX = e.x;
+              e.sledPrevY = gy;
+            }
+
+            // Cleanly remove both sled partners once passenger exits opposite viewport edge
+            if (
+              (e.dir > 0 && e.x > this.w + 95 * es) ||
+              (e.dir < 0 && e.x < -95 * es)
+            ) {
+              this.elves = this.elves.filter((o) => o.mode !== 7);
+              if (this.elves.length === 0) this.elfCountdown = this.elfInterval;
+              break;
+            }
+          } else {
+            // Puller elf linked to passenger sled
+            const pax = this.elves.find((o) => o.mode === 7 && o.sledRole === 'passenger');
+            if (!pax) {
+              this.elves.splice(i, 1);
+              if (this.elves.length === 0) this.elfCountdown = this.elfInterval;
+              continue;
+            }
+            const ps = pax.sledPhase ?? 'pull';
+            e.sledPhase = ps;
+            e.dir = pax.dir;
+            e.sledPitch = pax.sledPitch ?? 0;
+            e.sledJumpY = pax.sledJumpY ?? 0;
+            if (ps === 'pull') {
+              const ropeDist = 44 * es;
+              e.x = pax.x + pax.dir * ropeDist;
+              e.stridePhase += dt * 11.8 * this.elfSpeed * Math.max(0.85, Math.abs(pax.sledVx ?? 0) / Math.max(1, 86 * d));
+              e.jumpY = 0;
+              e.bootDustAcc += dt * 14 * this.elfSpeed;
+              while (e.bootDustAcc >= 1) {
+                e.bootDustAcc -= 1;
+                if (this.puffs.length < 340) {
+                  const pgy = this.h - 4 * d - this.pileAt(e.x);
+                  this.puffs.push({
+                    x: e.x - e.dir * 5 * es + (Math.random() - 0.5) * 5 * d,
+                    y: pgy - 1.5 * d,
+                    vx: -e.dir * (18 + Math.random() * 28) * d,
+                    vy: -(16 + Math.random() * 30) * d,
+                    maxLife: 0.32 + Math.random() * 0.22,
+                    r: (1.0 + Math.random() * 1.4) * es,
+                    big: false,
+                    life: 0,
+                  });
+                }
+              }
+            } else if (ps === 'leap') {
+              const p = Math.min(1, (pax.sledTimer ?? 0) / 0.58);
+              const ease = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+              const startOff = e.sledLeapStartOffset ?? 44 * es;
+              const endOff = -10.5 * es;
+              const off = startOff + (endOff - startOff) * ease;
+              e.x = pax.x + pax.dir * off;
+              e.jumpY = Math.sin(p * Math.PI) * 36 * es;
+            } else {
+              // Seated snug at the rear of the wooden sled behind passenger!
+              e.x = pax.x - pax.dir * 10.5 * es;
+              e.jumpY = 0;
+            }
+          }
+        } else if (e.mode === 8) {
+          // Mode 8: Alpine / cross-country skiing along the snow slopes
+          const es = e.size * this.d;
+          const d = this.d;
+          e.skiTimer = (e.skiTimer ?? 0) + dt;
+          e.skiBumpCd = Math.max(0, (e.skiBumpCd ?? 0) - dt);
+          e.skiJumpSq = Math.max(0, (e.skiJumpSq ?? 0) - dt * 3.8);
+          const rawSlope = this.snowSlopeAt(e.x, 14 * es);
+          const slopeAlongDir = Math.sin(rawSlope) * e.dir;
+          e.skiPitch = (e.skiPitch ?? 0) + (rawSlope - (e.skiPitch ?? 0)) * Math.min(1, dt * 11);
+
+          let sub = e.skiSubPhase ?? 'stride';
+          const airborne = (e.jumpY ?? 0) > 1.0 * d || (e.jumpVy ?? 0) > 0;
+          if (!airborne && sub === 'jump') {
+            sub = 'stride';
+            e.skiSubPhase = 'stride';
+            e.skiTimer = 0;
+            e.skiJumpSq = 0.85;
+            const lgy = this.h - 4 * d - this.pileAt(e.x);
+            this.emitSnowBurstAt(e.x, lgy - 2 * d, 9, 76 * d);
+          } else if (!airborne) {
+            if (sub === 'stride') {
+              if (slopeAlongDir > 0.08 && (e.skiTimer ?? 0) > 0.7) {
+                e.skiSubPhase = 'tuck';
+                e.skiTimer = 0;
+              } else if ((e.skiTimer ?? 0) > 2.3 + Math.random() * 1.1) {
+                const r = Math.random();
+                if (r < 0.42) {
+                  e.skiSubPhase = 'tuck';
+                  e.skiTimer = 0;
+                } else if (r < 0.66 && (e.skiBumpCd ?? 0) <= 0 && e.x > this.w * 0.14 && e.x < this.w * 0.86) {
+                  e.skiSubPhase = 'jump';
+                  e.skiTimer = 0;
+                  e.jumpVy = (162 + Math.random() * 44) * d;
+                  e.skiBumpCd = 2.0 + Math.random() * 1.5;
+                } else if (r < 0.84 && e.x > this.w * 0.16 && e.x < this.w * 0.84) {
+                  e.skiSubPhase = 'brake';
+                  e.skiTimer = 0;
+                } else {
+                  e.skiTimer = 0;
+                }
+              }
+            } else if (sub === 'tuck') {
+              if ((e.skiTimer ?? 0) > 1.65 && slopeAlongDir < 0.05) {
+                e.skiSubPhase = 'stride';
+                e.skiTimer = 0;
+              }
+            } else if (sub === 'brake') {
+              if ((e.skiTimer ?? 0) > 0.56) {
+                e.skiSubPhase = 'stride';
+                e.skiTimer = 0;
+              }
+            }
+            sub = e.skiSubPhase ?? 'stride';
+            // Natural snow-crest mini-hop when moving briskly downhill over a ridge
+            const aheadSlope = Math.sin(this.snowSlopeAt(e.x + e.dir * 14 * es, 12 * es)) * e.dir;
+            if (
+              (e.skiBumpCd ?? 0) <= 0 &&
+              slopeAlongDir < -0.08 &&
+              aheadSlope > 0.05 &&
+              Math.abs(e.skiVx ?? 0) > 118 * d * this.elfSpeed &&
+              e.x > this.w * 0.12 &&
+              e.x < this.w * 0.88
+            ) {
+              e.skiSubPhase = 'jump';
+              e.skiTimer = 0;
+              e.jumpVy = (158 + Math.random() * 40) * d;
+              e.skiBumpCd = 1.9 + Math.random() * 1.4;
+              sub = 'jump';
+            }
+          }
+
+          const minS = 84 * d * this.elfSpeed;
+          const maxS = 218 * d * this.elfSpeed;
+          let curSpd = Math.abs(e.skiVx ?? minS * 1.2);
+          if (sub === 'tuck') {
+            curSpd += (145 * d * this.elfSpeed + slopeAlongDir * 240 * d - curSpd * 0.65) * dt;
+          } else if (sub === 'brake') {
+            curSpd -= curSpd * 1.45 * dt;
+          } else if (sub === 'jump') {
+            curSpd = Math.max(minS * 1.15, curSpd);
+          } else {
+            const strideTarget = 112 * d * this.elfSpeed + slopeAlongDir * 155 * d;
+            curSpd += (strideTarget - curSpd) * Math.min(1, dt * 3.0);
+          }
+          curSpd = Math.max(sub === 'brake' ? 56 * d * this.elfSpeed : minS, Math.min(maxS, curSpd));
+          e.skiVx = e.dir * curSpd;
+          e.x += e.skiVx * dt;
+
+          // Alternating pole-plant cadence while striding
+          const prevSin = Math.sin(e.polePhase ?? 0);
+          if (sub === 'stride') {
+            e.polePhase = (e.polePhase ?? 0) + dt * (5.8 + curSpd / Math.max(1, 38 * d)) * this.elfSpeed;
+            const curSin = Math.sin(e.polePhase);
+            if (prevSin * curSin <= 0 && !airborne && this.puffs.length < 340) {
+              const gy = this.h - 4 * d - this.pileAt(e.x);
+              this.puffs.push({
+                x: e.x - e.dir * 8 * es,
+                y: gy - 1.5 * d,
+                vx: -e.dir * (12 + Math.random() * 18) * d,
+                vy: -(12 + Math.random() * 20) * d,
+                maxLife: 0.28 + Math.random() * 0.16,
+                r: (1.0 + Math.random() * 1.1) * es,
+                big: false,
+                life: 0,
+              });
+            }
+          }
+
+          const gy = this.h - 4 * d - this.pileAt(e.x);
+          if (!airborne) {
+            // Parallel fading ski tracks on the snow surface
+            const px = e.skiPrevX ?? e.x;
+            const py = e.skiPrevY ?? gy;
+            if (Math.hypot(e.x - px, gy - py) >= 6 * d) {
+              if (this.snowTracks.length >= 260) this.snowTracks.shift();
+              if (this.snowTracks.length >= 260) this.snowTracks.shift();
+              this.snowTracks.push({
+                x1: px,
+                y1: py - 1.1 * d,
+                x2: e.x,
+                y2: gy - 1.1 * d,
+                life: 0,
+                maxLife: 9.5,
+                width: 1.45 * d,
+                kind: 'ski',
+              });
+              this.snowTracks.push({
+                x1: px,
+                y1: py + 1.5 * d,
+                x2: e.x,
+                y2: gy + 1.5 * d,
+                life: 0,
+                maxLife: 9.5,
+                width: 1.6 * d,
+                kind: 'ski',
+              });
+              e.skiPrevX = e.x;
+              e.skiPrevY = gy;
+            }
+            // Rooster-tail powder spray (heavy in tuck/brake!)
+            const sprayRate = sub === 'brake' ? 38 : sub === 'tuck' ? 28 : 10;
+            e.bootDustAcc += dt * sprayRate * this.elfSpeed;
+            while (e.bootDustAcc >= 1) {
+              e.bootDustAcc -= 1;
+              if (this.puffs.length < 340) {
+                const fwd = sub === 'brake' ? 1 : -1;
+                this.puffs.push({
+                  x: e.x + e.dir * (sub === 'brake' ? 9 : -12) * es,
+                  y: gy - 1.2 * d,
+                  vx: e.dir * fwd * (sub === 'brake' ? 36 + Math.random() * 52 : 24 + Math.random() * 42) * d,
+                  vy: -(sub === 'brake' ? 28 + Math.random() * 44 : 14 + Math.random() * 32) * d,
+                  maxLife: 0.34 + Math.random() * 0.28,
+                  r: (1.1 + Math.random() * (sub === 'tuck' || sub === 'brake' ? 2.1 : 1.3)) * es,
+                  big: false,
+                  life: 0,
+                });
+              }
+            }
+          } else {
+            e.skiPrevX = e.x;
+            e.skiPrevY = gy;
+          }
+
+          if (
+            (e.dir > 0 && e.x > this.w + 95 * es) ||
+            (e.dir < 0 && e.x < -95 * es)
+          ) {
+            this.elves.splice(i, 1);
+            if (this.elves.length === 0) this.elfCountdown = this.elfInterval;
           }
         } else {
           // Mode 2: Push the snowman randomly left/right along the ground for a random duration
@@ -5349,6 +6402,19 @@ export class SnowEngine {
       }
     }
 
+    // Update team snow walls (fade out gently after all battle elves leave)
+    const anyBattleActive = this.elves.some((el) => el.mode === 6 && el.phase < 2);
+    for (let wi = this.battleWalls.length - 1; wi >= 0; wi--) {
+      const bw = this.battleWalls[wi];
+      bw.hitFlash = Math.max(0, bw.hitFlash - dt);
+      if (anyBattleActive) {
+        bw.fade = Math.min(1, bw.fade + dt * 2.5);
+      } else {
+        bw.fade = Math.max(0, bw.fade - dt * 0.35);
+        if (bw.fade <= 0) this.battleWalls.splice(wi, 1);
+      }
+    }
+
     // Update arcing two-team battle snowballs across the screen (zero screen shake)
     for (let i = this.teamBalls.length - 1; i >= 0; i--) {
       const tb = this.teamBalls[i];
@@ -5373,17 +6439,35 @@ export class SnowEngine {
         }
       }
       let hit = false;
-      for (const e of this.elves) {
-        if (e.mode !== 6 || e.team === tb.team || e.dragging || (e.iceReact ?? 'none') === 'freeze') continue;
-        if (e.phase !== 1) continue;
-        const egy = this.h - 4 * this.d - this.pileAt(e.x) - (e.jumpY ?? 0);
-        if (Math.abs(tb.x - e.x) < 17 * this.d * e.size && tb.y >= egy - 42 * this.d * e.size && tb.y <= egy + 4 * this.d) {
-          this.emitSnowBurstAt(tb.x, tb.y, 10, 78 * this.d);
-          this.emitFunPopups(e.x, egy - 42 * this.d * e.size, 2, true);
-          e.battleHitTimer = 0.45;
-          if ((e.jumpY ?? 0) <= 0.5) e.jumpVy = 135 * this.d;
+      // Check collision against opposing team's snow wall first
+      for (const bw of this.battleWalls) {
+        if (bw.team === tb.team || bw.hp <= 0.14 || bw.fade < 0.3) continue;
+        const wgy = this.h - 4 * this.d - this.pileAt(bw.x);
+        const wTop = wgy - bw.height * Math.max(0.25, bw.hp);
+        if (Math.abs(tb.x - bw.x) <= bw.width * 0.52 + tb.r * 0.6 && tb.y >= wTop && tb.y <= wgy + 4 * this.d) {
+          this.emitSnowBurstAt(tb.x, tb.y, 9, 68 * this.d);
+          bw.hp = Math.max(0.12, bw.hp - 0.11);
+          bw.hitFlash = 0.25;
           hit = true;
           break;
+        }
+      }
+      if (!hit) {
+        for (const e of this.elves) {
+          if (e.mode !== 6 || e.team === tb.team || e.dragging || (e.iceReact ?? 'none') === 'freeze') continue;
+          if (e.phase !== 1) continue;
+          const egy = this.h - 4 * this.d - this.pileAt(e.x) - (e.jumpY ?? 0);
+          const isDucking = (e.battleDuckTimer ?? 0) > 0;
+          const topHit = egy - (isDucking ? 22 : 42) * this.d * e.size;
+          if (Math.abs(tb.x - e.x) < 17 * this.d * e.size && tb.y >= topHit && tb.y <= egy + 4 * this.d) {
+            this.emitSnowBurstAt(tb.x, tb.y, 10, 78 * this.d);
+            this.emitFunPopups(e.x, egy - 42 * this.d * e.size, 2, true);
+            e.battleHitTimer = 0.45;
+            e.battleDuckTimer = 0;
+            if ((e.jumpY ?? 0) <= 0.5) e.jumpVy = 135 * this.d;
+            hit = true;
+            break;
+          }
         }
       }
       const groundY = this.h - 4 * this.d - this.pileAt(tb.x);
@@ -5467,6 +6551,52 @@ export class SnowEngine {
         m.life += dt;
       }
       if (m.endMode === 0) {
+        if (m.collapsed) {
+          const cp = m.collapseP ?? 0;
+          if (cp < 1) {
+            m.collapseP = Math.min(1, cp + dt / 0.24);
+          } else {
+            m.collapseWait = (m.collapseWait ?? 0) + dt;
+            if (m.collapseWait >= this.collapseRebuildDelay) {
+              m.collapsed = false;
+              m.standingUp = true;
+              m.collapseWait = 0;
+            }
+          }
+          continue;
+        } else if (m.standingUp) {
+          const cp = Math.max(0, (m.collapseP ?? 0) - dt / 0.75);
+          m.collapseP = cp;
+          if (this.snowmanDebris.length < 260 && Math.random() < Math.min(1, dt * 42)) {
+            const sc = Math.max(0.5, this.snowmanSize);
+            const side = Math.random() < 0.5 ? -1 : 1;
+            const startOffset = (16 + Math.random() * 24) * this.d * sc;
+            const mgy = m.y ?? (this.h - 4 * this.d - this.pileAt(m.x));
+            this.snowmanDebris.push({
+              x: m.x + side * startOffset,
+              y: mgy - Math.random() * 14 * this.d * sc,
+              vx: -side * (24 + Math.random() * 34) * this.d,
+              vy: -(38 + Math.random() * 54) * this.d,
+              r: (0.9 + Math.random() * 1.4) * this.d,
+              kind: 'powder',
+              rot: 0,
+              vrot: 0,
+              life: 0,
+              maxLife: 0.42 + Math.random() * 0.25,
+              alpha: 0.78,
+              stretch: 1,
+              seed: Math.random() * 10,
+              bounced: false,
+              settled: false,
+            });
+          }
+          if (cp <= 0) {
+            m.collapseP = 0;
+            m.standingUp = false;
+            m.lean = 0;
+          }
+          continue;
+        }
         const snowGroundY = this.h - 4 * this.d - this.pileAt(m.x);
         if (m === this.draggingElfSnowman) {
           if (performance.now() - this.elfSmDragLastTime > 45) {
@@ -5492,6 +6622,7 @@ export class SnowEngine {
               m.jumpY = snowGroundY - m.y;
               m.y = snowGroundY;
               m.jumpVy = 0;
+              m.breakOnLand = false;
             } else {
               m.y += (targetY - m.y) * Math.min(1, 10 * dt);
             }
@@ -5658,13 +6789,12 @@ export class SnowEngine {
         rx,
         depth,
         life: 0,
-        maxLife: 13 + Math.random() * 6,
+        maxLife: 4,
         seed: Math.random() * 100,
         stubTilt: (Math.random() - 0.5) * 0.42,
         stubLen: (8 + Math.random() * 9) * this.d * Math.max(0.75, Math.min(1.35, scale)),
         stubW: (3.2 + 2.6 * wF) * this.d * Math.max(0.72, Math.min(1.25, scale)),
       });
-      this.screenShake = Math.max(this.screenShake, Math.min(0.24, 0.11 + 0.06 * scale));
     }
 
     // Translucent ice crystal shards
@@ -5742,6 +6872,26 @@ export class SnowEngine {
     this.shatterIcicle(hitX, hitY, this.stalactiteScale, iceWidth, false, len);
     this.emitSnowBurstAt(e.x, hitY, 9, 72 * this.d);
 
+    // On sled or skis, react with a playful startle bump hop instead of freezing mid-air
+    if (e.mode === 7 || e.mode === 8) {
+      if (e.mode === 7) {
+        const pax =
+          e.sledRole === 'passenger'
+            ? e
+            : this.elves.find((o) => o.mode === 7 && o.sledRole === 'passenger');
+        if (pax) {
+          pax.sledJumpVy = Math.max(pax.sledJumpVy ?? 0, 155 * this.d);
+          pax.sledBumpCd = 1.2;
+        }
+      } else {
+        e.skiSubPhase = 'jump';
+        e.skiTimer = 0;
+        e.jumpVy = Math.max(e.jumpVy ?? 0, 175 * this.d);
+      }
+      this.emitFunPopups(e.x, egy - 40 * this.d * e.size, 3, true);
+      return;
+    }
+
     const pool: Array<'dizzy' | 'flee' | 'freeze' | 'revenge'> = ['dizzy', 'flee', 'freeze', 'revenge'];
     const canStartle =
       e.phase === 1 && (e.mode === 1 || e.mode === 3 || e.mode === 4 || e.mode === 5 || e.mode === 6);
@@ -5813,6 +6963,31 @@ export class SnowEngine {
           ice.state = 2;
           ice.timer = 0;
         } else {
+          let hitElfSm: ElfSnowman | null = null;
+          let hitElfSmBaseY = 0;
+          if (this.snowmanOn) {
+            for (const m of this.elfSnowmen) {
+              if (m.endMode !== 0 || m.collapsed || m.standingUp || m === this.draggingElfSnowman) continue;
+              const mBaseY = (m.y ?? (this.h - 4 * this.d - this.pileAt(m.x))) - (m.jumpY ?? 0);
+              if (
+                Math.abs(x - m.x) < 36 * this.d * this.snowmanSize &&
+                ice.y + len >= mBaseY - 65 * this.d * this.snowmanSize &&
+                ice.y <= mBaseY + 4 * this.d
+              ) {
+                hitElfSm = m;
+                hitElfSmBaseY = mBaseY;
+                break;
+              }
+            }
+          }
+          if (hitElfSm) {
+            this.collapseElfSnowman(hitElfSm, 520 * this.d, 0);
+            this.burst(hitElfSm.x, hitElfSmBaseY - 24 * this.d);
+            this.shatterIcicle(x, hitElfSmBaseY - 42 * this.d * this.snowmanSize, this.stalactiteScale, ice.width, false, len);
+            ice.state = 2;
+            ice.timer = 0;
+            continue;
+          }
           let hitElf: ElfActor | null = null;
           for (const e of this.elves) {
             if (e.dragging || (e.iceReact ?? 'none') !== 'none') continue;
@@ -5826,10 +7001,39 @@ export class SnowEngine {
             this.handleIcicleHitElf(hitElf, x, ice.width, len);
             ice.state = 2;
             ice.timer = 0;
-          } else if (ice.y + len >= groundY) {
-            this.shatterIcicle(x, groundY, this.stalactiteScale, ice.width, true, len);
-            ice.state = 2;
-            ice.timer = 0;
+          } else {
+            let hitGiftIdx = -1;
+            for (let gi = this.gifts.length - 1; gi >= 0; gi--) {
+              const g = this.gifts[gi];
+              if (!g.landed && !g.parachute) continue;
+              const hitHalfW = Math.max(14 * this.d, g.size * 0.65);
+              if (
+                Math.abs(x - g.x) <= hitHalfW &&
+                ice.y + len >= g.y - g.size &&
+                ice.y <= g.y + 4 * this.d
+              ) {
+                hitGiftIdx = gi;
+                break;
+              }
+            }
+            if (hitGiftIdx >= 0) {
+              const [g] = this.gifts.splice(hitGiftIdx, 1);
+              const cy = g.y - g.size * 0.5;
+              this.shatterIcicle(x, cy, this.stalactiteScale, ice.width, false, len);
+              this.launchGiftFirework(g);
+              if (g.golden) {
+                this.launchGiftFirework({ ...g, x: Math.max(24 * this.d, g.x - 34 * this.d) });
+                this.launchGiftFirework({ ...g, x: Math.min(this.w - 24 * this.d, g.x + 34 * this.d) });
+                this.emitFunPopups(g.x, cy - 10 * this.d, 10, true);
+              }
+              this.burst(g.x, cy);
+              ice.state = 2;
+              ice.timer = 0;
+            } else if (ice.y + len >= groundY) {
+              this.shatterIcicle(x, groundY, this.stalactiteScale, ice.width, true, len);
+              ice.state = 2;
+              ice.timer = 0;
+            }
           }
         }
       } else if (ice.state === 2) {
@@ -6236,11 +7440,18 @@ export class SnowEngine {
 
   public step(dtRaw: number) {
     if (this.w === 0 || this.h === 0) return;
-    const dt = Math.min(0.05, Math.max(0.001, dtRaw));
-    this.avgFrameMs = this.avgFrameMs * 0.9 + Math.min(66, dt * 1000) * 0.1;
+    if (dtRaw >= 0.25) {
+      this.smoothDt = 1 / 60;
+    } else if (dtRaw > 0) {
+      const clamped = Math.min(0.05, Math.max(0.001, dtRaw));
+      this.smoothDt = this.smoothDt * 0.72 + clamped * 0.28;
+      this.avgFrameMs = this.avgFrameMs * 0.9 + Math.min(66, dtRaw * 1000) * 0.1;
+    }
+    const dt = this.smoothDt;
     this.t += dt;
 
     this.updateElves(dt);
+    this.updateChairlift(dt);
     this.updateIcicles(dt);
     this.beaconPhase += dt;
     this.updatePlowEffects(dt);
@@ -6661,14 +7872,21 @@ export class SnowEngine {
       if (this.snowmanRespawnTimer > 0) {
         this.snowmanRespawnTimer = Math.max(0, this.snowmanRespawnTimer - dt);
       }
+      const readyByPile = this.pileAt(sx) >= 6 * this.d;
+      const readyByTime = !this.snowmanHasAppeared && this.t >= 20;
+      const alreadyGrowing = this.snowmanScale > 0;
       if (
         !this.collapsed &&
         !this.standingUp &&
         this.snowmanRespawnTimer <= 0 &&
-        this.pileAt(sx) >= 6 * this.d &&
+        (readyByPile || readyByTime || alreadyGrowing || this.snowmanPlowRespawnActive) &&
         this.snowmanScale < 1
       ) {
-        this.snowmanScale = Math.min(1, this.snowmanScale + dt / 3);
+        this.snowmanScale = Math.min(1, this.snowmanScale + dt / 1.5);
+        if (this.snowmanScale >= 1) {
+          this.snowmanHasAppeared = true;
+          this.snowmanPlowRespawnActive = false;
+        }
       }
     }
 
@@ -7225,7 +8443,15 @@ export class SnowEngine {
           }
         }
 
-        if (this.collapsed && this.collapseP >= 1 && !this.rubbleOn) {
+        const canSweepCollapsed = this.collapsed && this.collapseP >= 1;
+        const canSweepStanding =
+          this.plowRemoveSnowman &&
+          this.snowmanOn &&
+          this.snowmanScale > 0.25 &&
+          !this.snowmanSinking &&
+          !this.snowmanMelted &&
+          !this.draggingSnowman;
+        if ((canSweepCollapsed || canSweepStanding) && !this.rubbleOn) {
           const rel2 = (this.snowmanX - this.plowX) * this.plowDir;
           if (rel2 < frontRel + 10 * this.d && rel2 > -44 * this.d * sS) {
             this.rubbleOn = true;
@@ -7235,7 +8461,11 @@ export class SnowEngine {
             this.collapseP = 0;
             this.collapseWait = 0;
             this.snowmanScale = 0;
-            this.snowmanRespawnTimer = this.snowmanRespawnDelay;
+            this.plowPassCount = 0;
+            this.plowRemoveSnowman = false;
+            this.snowmanPlowRespawnActive = true;
+            this.snowmanRespawnTimer =
+              this.snowmanRespawnDelay > 0 ? this.snowmanRespawnDelay : 25 + Math.random() * 20;
             for (let k = 0; k < 16; k++) {
               this.puffs.push({
                 x: this.snowmanX + (Math.random() - 0.5) * 30 * this.d,
@@ -7422,6 +8652,7 @@ export class SnowEngine {
     this.drawWaterSplashes(c);
     this.drawPuffs(c);
     this.drawSmoke(c);
+    this.drawChairlift(c);
     this.drawSantaDust(c);
     this.drawSanta(c);
     this.drawPlow(c);
@@ -11076,19 +12307,23 @@ export class SnowEngine {
     c.restore();
   }
 
-  private drawSantaOverlays(c: CanvasRenderingContext2D, u: number) {
+  private drawSantaOverlays(c: CanvasRenderingContext2D, u: number, overrideNoseX?: number, overrideNoseY?: number) {
     // Glowing red Rudolph nose & turbo sparks
     const turboBoost = this.reindeerTurboTimer > 0 ? Math.min(1, this.reindeerTurboTimer / 0.6) : 0;
     const nosePulse = 0.72 + 0.28 * Math.sin(this.t * (turboBoost > 0 ? 18 : 6));
     const sprite = this.santaPhoto;
     const noseX =
-      sprite && sprite.width > 0 && sprite.height > 0
-        ? this.santaX + this.santaDir * (64 * u * (sprite.width / sprite.height)) * 0.68
-        : this.santaX + this.santaDir * (34 + 2 * 32 + 16) * u;
+      overrideNoseX !== undefined
+        ? overrideNoseX
+        : sprite && sprite.width > 0 && sprite.height > 0
+          ? this.santaX + this.santaDir * ((-0.26 + 349.5 / 355) * (64 * u * (sprite.width / sprite.height)))
+          : this.santaX + this.santaDir * (34 + 2 * 32 + 16) * u;
     const noseY =
-      sprite && sprite.width > 0 && sprite.height > 0
-        ? this.santaFeetY - 31 * u
-        : this.santaWaveAt(this.santaX + this.santaDir * 98 * u).y - 25 * u;
+      overrideNoseY !== undefined
+        ? overrideNoseY
+        : sprite && sprite.width > 0 && sprite.height > 0
+          ? this.santaFeetY + (-0.84 + 80.5 / 138) * (64 * u)
+          : this.santaWaveAt(this.santaX + this.santaDir * 98 * u).y - 25 * u;
     const glowR = (turboBoost > 0 ? 22 : 9) * u * nosePulse;
     const nGrad = c.createRadialGradient(noseX, noseY, 0.5, noseX, noseY, Math.max(2, glowR));
     nGrad.addColorStop(0, `rgba(255, 70, 70, ${(turboBoost > 0 ? 0.95 : 0.65).toFixed(2)})`);
@@ -11339,9 +12574,10 @@ export class SnowEngine {
       const gallopBob = Math.abs(Math.sin(this.t * legSpeed)) * (this.reindeerTurboTimer > 0 ? 1.8 : 0.95) * u;
       const gallopRock = Math.sin(this.t * legSpeed) * 0.02;
 
+      const rot = this.santaPitch * this.santaDir * 0.55 + gallopRock;
       c.save();
       c.translate(this.santaX, sleighAnchorY - gallopBob);
-      c.rotate(this.santaPitch * this.santaDir * 0.55 + gallopRock);
+      c.rotate(rot);
       c.scale(this.santaDir, 1);
 
       const dx = -0.26 * sw;
@@ -11372,7 +12608,14 @@ export class SnowEngine {
         c.drawImage(sprite, dx, dy, sw, sh);
       }
       c.restore();
-      this.drawSantaOverlays(c, u);
+      const noseLx = dx + (349.5 / 355) * sw;
+      const noseLy = dy + (80.5 / 138) * sh;
+      const cosR = Math.cos(rot);
+      const sinR = Math.sin(rot);
+      const noseSx = noseLx * this.santaDir;
+      const noseX = this.santaX + noseSx * cosR - noseLy * sinR;
+      const noseY = sleighAnchorY - gallopBob + noseSx * sinR + noseLy * cosR;
+      this.drawSantaOverlays(c, u, noseX, noseY);
       return;
     }
 
@@ -12833,8 +14076,9 @@ export class SnowEngine {
             this.drawSnowman(c);
             c.restore();
           } else {
-            this.collapseP = 0;
-            this.collapsed = false;
+            this.collapseP = m.collapseP ?? 0;
+            this.collapsed = Boolean(m.collapsed);
+            this.standingUp = Boolean(m.standingUp);
             this.drawSnowman(c);
           }
         }
@@ -13229,19 +14473,230 @@ export class SnowEngine {
       drawFlag(rightX, '#2563EB', '#E2E8F0', -1);
     }
 
+    // Fading parallel sled runner & ski tracks pressed into the snow surface
+    if (this.snowTracks.length > 0) {
+      c.save();
+      c.lineCap = 'round';
+      for (const tr of this.snowTracks) {
+        const tp = tr.life / tr.maxLife;
+        const a = Math.max(0, 1 - tp);
+        if (a <= 0.02) continue;
+        // Cool shadow groove
+        c.strokeStyle =
+          this.nightF > 0.45
+            ? `rgba(88, 128, 178, ${(a * 0.46).toFixed(3)})`
+            : `rgba(116, 152, 192, ${(a * 0.40).toFixed(3)})`;
+        c.lineWidth = Math.max(0.8, tr.width);
+        c.beginPath();
+        c.moveTo(tr.x1, tr.y1);
+        c.lineTo(tr.x2, tr.y2);
+        c.stroke();
+        // Crisp sunlit rim highlight just above groove
+        c.strokeStyle = `rgba(255, 255, 255, ${(a * 0.56).toFixed(3)})`;
+        c.lineWidth = Math.max(0.6, tr.width * 0.52);
+        c.beginPath();
+        c.moveTo(tr.x1, tr.y1 - 0.9 * this.d);
+        c.lineTo(tr.x2, tr.y2 - 0.9 * this.d);
+        c.stroke();
+      }
+      c.restore();
+    }
+
+    // Draw passenger sled + rope BEFORE elves so the rope connects behind/between hands cleanly
+    for (const pax of this.elves) {
+      if (pax.mode !== 7 || pax.sledRole !== 'passenger') continue;
+      const es = pax.size * this.d;
+      const pGroundY = this.h - 4 * this.d - this.pileAt(pax.x);
+      const jumpY = pax.sledJumpY ?? 0;
+      const pitch = pax.sledPitch ?? 0;
+      const dir = pax.dir;
+      const ps = pax.sledPhase ?? 'pull';
+
+      // Soft ground contact shadow under sled (shrinks slightly during hops)
+      c.save();
+      const sScale = Math.max(0.55, 1 - jumpY / (90 * this.d));
+      c.translate(pax.x, pGroundY);
+      c.rotate(pitch);
+      c.fillStyle = `rgba(15, 34, 62, ${(0.22 * sScale).toFixed(3)})`;
+      c.beginPath();
+      c.ellipse(0, 1.5 * this.d, 25 * es * sScale, 3.0 * es * sScale, 0, 0, Math.PI * 2);
+      c.fill();
+      c.restore();
+
+      // Braided hemp rope anchor in world space (sled front curl hook)
+      const cosP = Math.cos(pitch);
+      const sinP = Math.sin(pitch);
+      const lxHook = 22.5 * es * dir;
+      const lyHook = -9.6 * es;
+      const hookX = pax.x + lxHook * cosP - lyHook * sinP;
+      const hookY = pGroundY - jumpY + lxHook * sinP + lyHook * cosP;
+
+      c.save();
+      c.lineCap = 'round';
+      if (ps === 'pull') {
+        const puller = this.elves.find((o) => o.mode === 7 && o.sledRole === 'puller');
+        if (puller) {
+          const plGy = this.h - 4 * this.d - this.pileAt(puller.x) - (puller.jumpY ?? 0);
+          const handX = puller.x - dir * 8.8 * es;
+          const handY = plGy - 20.5 * es;
+          const tensionVib = Math.sin(this.t * 36) * 0.8 * es;
+          const midX = (hookX + handX) * 0.5;
+          const midY = (hookY + handY) * 0.5 + 1.8 * es + tensionVib;
+          // Rope shadow outline
+          c.strokeStyle = '#6B4226';
+          c.lineWidth = Math.max(1.6, 2.3 * es);
+          c.beginPath();
+          c.moveTo(hookX, hookY);
+          c.quadraticCurveTo(midX, midY, handX, handY);
+          c.stroke();
+          // Braided hemp highlight dashes
+          c.strokeStyle = '#E6C79C';
+          c.lineWidth = Math.max(1.0, 1.25 * es);
+          c.setLineDash([2.8 * es, 2.4 * es]);
+          c.beginPath();
+          c.moveTo(hookX, hookY);
+          c.quadraticCurveTo(midX, midY, handX, handY);
+          c.stroke();
+          c.setLineDash([]);
+        }
+      } else {
+        // Slack draped catenary rope fluttering softly in the winter breeze
+        const flutter = Math.sin(this.t * 14 + pax.x * 0.04) * 2.2 * es;
+        const endX = hookX + dir * (ps === 'leap' ? 14 : 11) * es;
+        const endY = hookY + (ps === 'leap' ? 5.5 : 8.2) * es + flutter * 0.5;
+        const ctrlX = (hookX + endX) * 0.5 - dir * 2.5 * es;
+        const ctrlY = Math.max(hookY, endY) + 4.5 * es + flutter;
+        c.strokeStyle = '#6B4226';
+        c.lineWidth = Math.max(1.5, 2.2 * es);
+        c.beginPath();
+        c.moveTo(hookX, hookY);
+        c.quadraticCurveTo(ctrlX, ctrlY, endX, endY);
+        c.stroke();
+        c.strokeStyle = '#E6C79C';
+        c.lineWidth = Math.max(0.95, 1.2 * es);
+        c.setLineDash([2.5 * es, 2.2 * es]);
+        c.beginPath();
+        c.moveTo(hookX, hookY);
+        c.quadraticCurveTo(ctrlX, ctrlY, endX, endY);
+        c.stroke();
+        c.setLineDash([]);
+      }
+      c.restore();
+
+      // Handcrafted wooden sled with curved steel runners, slats & festive jingle bow
+      c.save();
+      c.translate(pax.x, pGroundY - jumpY);
+      c.rotate(pitch);
+      c.scale(es * dir, es);
+      // Curved dark steel runners
+      c.strokeStyle = '#475569';
+      c.lineWidth = 2.6;
+      c.lineCap = 'round';
+      c.lineJoin = 'round';
+      c.beginPath();
+      c.moveTo(-24, -1.2);
+      c.lineTo(14.5, -1.2);
+      c.quadraticCurveTo(23.5, -1.4, 24.5, -8.5);
+      c.quadraticCurveTo(24.6, -12.2, 20.6, -11.4);
+      c.stroke();
+      // Crisp metallic specular highlight along steel runner
+      c.strokeStyle = '#CBD5E1';
+      c.lineWidth = 0.9;
+      c.beginPath();
+      c.moveTo(-22.5, -2.0);
+      c.lineTo(14.0, -2.0);
+      c.quadraticCurveTo(21.6, -2.2, 22.8, -7.8);
+      c.stroke();
+      // Wooden vertical stanchion supports connecting runners to deck
+      c.strokeStyle = '#78350F';
+      c.lineWidth = 2.2;
+      for (const sx of [-17, -4, 9]) {
+        c.beginPath();
+        c.moveTo(sx, -1.8);
+        c.lineTo(sx, -8.4);
+        c.stroke();
+      }
+      // Front angled wooden support brace
+      c.beginPath();
+      c.moveTo(15, -2.0);
+      c.lineTo(20.5, -9.2);
+      c.stroke();
+      // Warm varnished oak deck slats
+      c.fillStyle = '#92400E';
+      c.beginPath();
+      c.roundRect(-24.5, -10.8, 43.0, 3.6, 1.5);
+      c.fill();
+      c.fillStyle = '#B45309';
+      c.beginPath();
+      c.roundRect(-23.5, -10.4, 41.0, 1.9, 0.9);
+      c.fill();
+      // Upper wood edge highlight + dark crossbar studs
+      c.strokeStyle = '#FCD34D';
+      c.lineWidth = 0.65;
+      c.beginPath();
+      c.moveTo(-22.8, -10.1);
+      c.lineTo(16.8, -10.1);
+      c.stroke();
+      c.fillStyle = '#451A03';
+      for (const bx of [-17, -4, 9]) {
+        c.beginPath();
+        c.arc(bx, -9.0, 0.9, 0, Math.PI * 2);
+        c.fill();
+      }
+      // Festive red & gold bow with swaying golden jingle bell tied to front curl
+      const sway = Math.sin(this.t * 14 + pax.x * 0.05) * 0.16 + (jumpY > 2 * this.d ? -0.2 : 0);
+      c.save();
+      c.translate(22.2, -9.6);
+      c.rotate(sway);
+      c.fillStyle = '#DC2626';
+      c.beginPath();
+      c.ellipse(-2.0, -1.0, 2.2, 1.2, -0.4, 0, Math.PI * 2);
+      c.ellipse(2.0, -1.0, 2.2, 1.2, 0.4, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = '#FFD166';
+      c.beginPath();
+      c.arc(0, 1.4, 1.65, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = '#FFF7D6';
+      c.beginPath();
+      c.arc(-0.5, 0.9, 0.55, 0, Math.PI * 2);
+      c.fill();
+      c.restore();
+      c.restore();
+    }
+
     for (const e of this.elves) {
       const groundY = this.h - 4 * this.d - this.pileAt(e.x);
-      const liftY = e.jumpY ?? 0;
+      const liftY = e.mode === 7 ? (e.sledRole === 'passenger' ? (e.sledJumpY ?? 0) : (e.sledPhase === 'glide' ? (e.sledJumpY ?? 0) : (e.jumpY ?? 0))) : (e.jumpY ?? 0);
       const gy = groundY - liftY;
       const iceReact = e.iceReact ?? 'none';
       const isBattling = !e.dragging && e.phase === 1 && e.mode === 6;
       const isBattleCheer = isBattling && e.battleSubPhase === 'cheer';
-      const isBattleThrow = isBattling && e.battleSubPhase !== 'cheer' && (e.battleHitTimer ?? 0) <= 0.12;
+      const isBattleDuck = isBattling && (e.battleDuckTimer ?? 0) > 0;
+      const isBattleRun = isBattling && !isBattleCheer && e.battleAction === 'run';
+      const isBattleBuild = isBattling && !isBattleCheer && e.battleAction === 'build';
+      const isBattleThrow =
+        isBattling &&
+        !isBattleCheer &&
+        !isBattleDuck &&
+        !isBattleRun &&
+        !isBattleBuild &&
+        (e.battleHitTimer ?? 0) <= 0.12;
+      const ownWall = isBattling ? this.battleWalls.find((bw) => bw.team === e.team) : undefined;
+      const isBattleBuildRun =
+        isBattleBuild &&
+        ownWall !== undefined &&
+        Math.abs(
+          e.x - (ownWall.x - (e.team === 0 ? 1 : -1) * (17 * this.d * e.size + ownWall.width * 0.2))
+        ) >
+          6 * this.d;
       const isRunning =
         Boolean(e.dragging) ||
         e.phase === 0 ||
         e.phase === 2 ||
         iceReact === 'flee' ||
+        (isBattleRun && !isBattleDuck) ||
+        isBattleBuildRun ||
         (e.phase === 1 && e.mode === 2 && e.pushSubPhase === 'approach') ||
         (e.phase === 1 && e.mode === 4 && e.campSubPhase === 'fetch');
       const isThrowing =
@@ -13399,20 +14854,51 @@ export class SnowEngine {
       c.translate(e.x, groundY);
       c.scale(e.size * this.d, e.size * this.d);
       c.fillStyle = `rgba(0, 0, 0, ${0.22 * shadowScale})`;
-      c.beginPath();
-      c.ellipse(0, 1, 13 * shadowScale, 2 * shadowScale, 0, 0, Math.PI * 2);
-      c.fill();
+      // Skip generic ground ellipse shadow for sled passenger (drawn under sled already) & rideBack puller
+      if (!(e.mode === 7 && (e.sledRole === 'passenger' || e.sledPhase === 'glide'))) {
+        c.beginPath();
+        c.ellipse(0, 1, 13 * shadowScale, 2 * shadowScale, 0, 0, Math.PI * 2);
+        c.fill();
+      }
       c.restore();
 
       c.save();
       const freezeShiver = iceReact === 'freeze' ? Math.sin(this.t * 42 + e.x) * 1.35 * e.size * this.d : 0;
-      c.translate(e.x + freezeShiver, gy);
-      let spinSX = 1;
-      if (isSkating && skatePhase === 'spin') {
-        const sp = Math.cos(e.skateSpinPhase ?? 0);
-        spinSX = Math.abs(sp) < 0.22 ? (sp < 0 ? -0.22 : 0.22) : sp;
+      const isSled = e.mode === 7;
+      const isSkiing = e.mode === 8;
+      const sledPhase = e.sledPhase ?? 'pull';
+      const isSledSeated = isSled && (e.sledRole === 'passenger' || sledPhase === 'glide');
+      const sledCheer = isSledSeated && (e.sledJumpY ?? 0) > 6 * this.d;
+      const skiPose = e.skiSubPhase ?? 'stride';
+      if (isSledSeated) {
+        // Rotate & seat elf directly onto the wooden sled deck coordinates
+        const pax =
+          e.sledRole === 'passenger'
+            ? e
+            : (this.elves.find((o) => o.mode === 7 && o.sledRole === 'passenger') ?? e);
+        const pGroundY = this.h - 4 * this.d - this.pileAt(pax.x);
+        const pJumpY = pax.sledJumpY ?? 0;
+        const pPitch = pax.sledPitch ?? 0;
+        c.translate(pax.x, pGroundY - pJumpY);
+        c.rotate(pPitch);
+        c.scale(e.size * this.d * pax.dir, e.size * this.d);
+        c.translate(e.sledRole === 'passenger' ? 4.5 : -10.5, -6.5);
+      } else {
+        c.translate(e.x + freezeShiver, gy);
+        if (isSkiing) {
+          c.rotate(e.skiPitch ?? 0);
+        }
+        let spinSX = 1;
+        if (isSkating && skatePhase === 'spin') {
+          const sp = Math.cos(e.skateSpinPhase ?? 0);
+          spinSX = Math.abs(sp) < 0.22 ? (sp < 0 ? -0.22 : 0.22) : sp;
+        }
+        c.scale(e.size * this.d * e.dir * spinSX, e.size * this.d);
+        if (isSkiing && (e.skiJumpSq ?? 0) > 0.05) {
+          const sq = (e.skiJumpSq ?? 0) * 0.16;
+          c.scale(1 + sq, 1 - sq);
+        }
       }
-      c.scale(e.size * this.d * e.dir * spinSX, e.size * this.d);
       if (e.dragging) {
         c.translate(0, -32);
         c.rotate(Math.sin(this.t * 14) * 0.14);
@@ -13451,7 +14937,19 @@ export class SnowEngine {
             ? Math.max(0, Math.min(1, e.battleCycle ?? 0))
             : Math.max(0, Math.min(1, e.actionCycle));
 
-      if (isThrowing && (iceReact === 'revenge' || isBattleThrow || e.throwCount < 4)) {
+      if (isBattleDuck) {
+        crouch = 0.96;
+        lean = 0.62;
+        lookY = 0.55;
+        holdBall = 0;
+        snowHands = 0.2;
+      } else if (isBattleBuild && !isRunning) {
+        crouch = 0.72 + Math.sin(this.t * 14) * 0.08;
+        lean = 0.64 + Math.sin(this.t * 14) * 0.06;
+        lookY = 0.62;
+        holdBall = 0;
+        snowHands = 0.95;
+      } else if (isThrowing && (iceReact === 'revenge' || isBattleThrow || e.throwCount < 4)) {
         const p = throwProg;
         if (p < 0.36) {
           // Crouch down low to scoop snow from the ground
@@ -13598,8 +15096,44 @@ export class SnowEngine {
         ? Math.max(11.5, Math.min(24, Math.abs((e.fishHoleX ?? e.x) - e.x) / Math.max(0.25, e.size * this.d) - 4.5))
         : 15;
 
+      const sledPoseArg: 'none' | 'seat' | 'pull' | 'leap' | 'rideBack' =
+        e.mode !== 7
+          ? 'none'
+          : e.sledRole === 'passenger'
+            ? 'seat'
+            : sledPhase === 'pull'
+              ? 'pull'
+              : sledPhase === 'leap'
+                ? 'leap'
+                : 'rideBack';
+      if (sledPoseArg === 'pull') {
+        lean = 0.56;
+        lookY = 0.04;
+      } else if (sledPoseArg === 'leap') {
+        lean = 0.34;
+        lookY = -0.15;
+      } else if (isSkiing) {
+        if (skiPose === 'tuck') {
+          crouch = 0.62;
+          lean = 0.75;
+          lookY = 0.08;
+        } else if (skiPose === 'jump') {
+          crouch = 0.26;
+          lean = 0.22;
+          lookY = -0.22;
+        } else if (skiPose === 'brake') {
+          crouch = 0.44;
+          lean = -0.24;
+          lookY = 0.22;
+        } else {
+          crouch = 0.2 + 0.06 * Math.abs(Math.sin(e.polePhase ?? 0));
+          lean = 0.36;
+          lookY = 0.05;
+        }
+      }
+
       drawStyledElfVector(c, e.style, {
-        running: isRunning && !isSkating,
+        running: (isRunning && !isSkating && !isSkiing) || sledPoseArg === 'pull',
         stridePhase: e.stridePhase,
         throwing: isThrowing && (iceReact === 'revenge' || isBattleThrow || e.throwCount < 4),
         throwProg,
@@ -13614,6 +15148,11 @@ export class SnowEngine {
         skates: Boolean(e.skateHasSkates),
         skating: isSkating,
         skatePose: skatePhase === 'depart' ? 'glide' : skatePhase,
+        sledPose: sledPoseArg,
+        sledCheer,
+        skiing: isSkiing,
+        skiPose,
+        polePhase: e.polePhase ?? 0,
         crouch,
         lean,
         lookY,
@@ -13634,20 +15173,6 @@ export class SnowEngine {
       }
 
       c.restore();
-
-      // Team color badge dot for two-team snowball fight
-      if (e.mode === 6) {
-        const bs = e.size * this.d;
-        c.save();
-        c.fillStyle = e.team === 0 ? '#E63946' : '#2563EB';
-        c.beginPath();
-        c.arc(e.x, gy - 47 * bs, 3.2 * bs, 0, Math.PI * 2);
-        c.fill();
-        c.strokeStyle = e.team === 0 ? '#FFD166' : '#E2E8F0';
-        c.lineWidth = Math.max(0.9, 1.1 * bs);
-        c.stroke();
-        c.restore();
-      }
 
       // Falling stalactite hit visual overlays (ice cube, orbiting dizzy stars, '!' bubble)
       if (iceReact === 'freeze') {
@@ -14146,6 +15671,93 @@ export class SnowEngine {
         c.fill();
       }
 
+      c.restore();
+    }
+
+    // Sculpted team snow walls for cover (drawn after elves so crouched elves peek over!)
+    for (const bw of this.battleWalls) {
+      if (bw.fade <= 0.01) continue;
+      const wgy = this.h - 4 * this.d - this.pileAt(bw.x);
+      const hpClamped = Math.max(0.08, Math.min(1, bw.hp));
+      const wW = bw.width;
+      const wH = Math.max(4 * this.d, bw.height * hpClamped);
+      const hw = wW * 0.5;
+      const flash = bw.hitFlash > 0 ? Math.min(1, bw.hitFlash / 0.25) : 0;
+      const shadeCol = this.nightF > 0.45 ? 'rgb(142, 174, 212)' : 'rgb(186, 212, 236)';
+      const midCol = this.nightF > 0.45 ? 'rgb(186, 212, 238)' : 'rgb(228, 240, 252)';
+      const capCol = this.nightF > 0.45 ? 'rgb(222, 236, 252)' : 'rgb(252, 254, 255)';
+      c.save();
+      c.globalAlpha = bw.fade;
+      // Soft ground contact shadow
+      c.fillStyle = 'rgba(18, 38, 66, 0.24)';
+      c.beginPath();
+      c.ellipse(bw.x, wgy + 1.5 * this.d, hw * 1.15, 2.8 * this.d, 0, 0, Math.PI * 2);
+      c.fill();
+      // Main sculpted snow wall body
+      c.fillStyle = midCol;
+      c.beginPath();
+      c.moveTo(bw.x - hw * 1.1, wgy + 1.5 * this.d);
+      c.quadraticCurveTo(bw.x - hw * 1.05, wgy - wH * 0.78, bw.x - hw * 0.72, wgy - wH * 0.94);
+      c.quadraticCurveTo(bw.x, wgy - wH * 1.12, bw.x + hw * 0.72, wgy - wH * 0.94);
+      c.quadraticCurveTo(bw.x + hw * 1.05, wgy - wH * 0.78, bw.x + hw * 1.1, wgy + 1.5 * this.d);
+      c.closePath();
+      c.fill();
+      // Subtle snow-block shaded bottom half & seams
+      c.fillStyle = shadeCol;
+      c.globalAlpha = bw.fade * 0.45;
+      c.beginPath();
+      c.moveTo(bw.x - hw * 1.08, wgy + 1.5 * this.d);
+      c.quadraticCurveTo(bw.x - hw * 0.9, wgy - wH * 0.38, bw.x, wgy - wH * 0.34);
+      c.quadraticCurveTo(bw.x + hw * 0.9, wgy - wH * 0.38, bw.x + hw * 1.08, wgy + 1.5 * this.d);
+      c.closePath();
+      c.fill();
+      if (hpClamped > 0.35) {
+        c.strokeStyle = shadeCol;
+        c.lineWidth = Math.max(0.8, 1.0 * this.d);
+        c.globalAlpha = bw.fade * 0.55;
+        c.beginPath();
+        c.moveTo(bw.x - hw * 0.78, wgy - wH * 0.46);
+        c.quadraticCurveTo(bw.x, wgy - wH * 0.54, bw.x + hw * 0.78, wgy - wH * 0.46);
+        c.moveTo(bw.x - hw * 0.1, wgy - wH * 0.48);
+        c.lineTo(bw.x - hw * 0.08, wgy + 0.5 * this.d);
+        c.moveTo(bw.x + hw * 0.34, wgy - wH * 0.85);
+        c.lineTo(bw.x + hw * 0.32, wgy - wH * 0.48);
+        c.stroke();
+      }
+      // Bright crest cap along the top edge
+      c.globalAlpha = bw.fade;
+      c.fillStyle = capCol;
+      c.beginPath();
+      c.moveTo(bw.x - hw * 0.86, wgy - wH * 0.76);
+      c.quadraticCurveTo(bw.x, wgy - wH * 1.15, bw.x + hw * 0.86, wgy - wH * 0.76);
+      c.quadraticCurveTo(bw.x, wgy - wH * 0.82, bw.x - hw * 0.86, wgy - wH * 0.76);
+      c.closePath();
+      c.fill();
+      // Tiny reserve snowballs tucked behind the team's wall edge
+      if (hpClamped > 0.25) {
+        const teamDir = bw.team === 0 ? 1 : -1;
+        const rBall = 2.8 * this.d * Math.max(0.75, Math.min(1.2, this.elfScale));
+        for (let sb = 0; sb < 2; sb++) {
+          const bx = bw.x - teamDir * (hw * 0.72 - sb * rBall * 1.65);
+          const by = wgy - rBall * 0.8;
+          c.fillStyle = shadeCol;
+          c.beginPath();
+          c.arc(bx, by + 0.5 * this.d, rBall, 0, Math.PI * 2);
+          c.fill();
+          c.fillStyle = capCol;
+          c.beginPath();
+          c.arc(bx - 0.3 * rBall, by - 0.2 * rBall, rBall * 0.82, 0, Math.PI * 2);
+          c.fill();
+        }
+      }
+      // Subtle soft white hit flash when struck by an opposing snowball
+      if (flash > 0.02) {
+        c.globalAlpha = bw.fade * flash * 0.55;
+        c.fillStyle = '#FFFFFF';
+        c.beginPath();
+        c.ellipse(bw.x, wgy - wH * 0.52, hw * 0.96, wH * 0.52, 0, 0, Math.PI * 2);
+        c.fill();
+      }
       c.restore();
     }
 
@@ -14725,5 +16337,1200 @@ export class SnowEngine {
         }
       }
     }
+  }
+
+  private chairliftAnchorY(): number {
+    return Math.max(46 * this.d, Math.min(this.h * 0.20, this.h * 0.145));
+  }
+
+  private chairliftCableY(x: number): number {
+    const anchor = this.chairliftAnchorY();
+    const sag = Math.min(26 * this.d, this.h * 0.032);
+    const leftX = 18 * this.d;
+    const rightX = Math.max(leftX + 10, this.w - 18 * this.d);
+    const u = Math.max(0, Math.min(1, (x - leftX) / (rightX - leftX)));
+    const arc = 4 * u * (1 - u);
+    const bounce = this.chairliftCableBounce * Math.sin(this.t * 20 + u * Math.PI) * 2.2 * this.d * arc;
+    return anchor + sag * arc + bounce;
+  }
+
+  private chairliftNextGap(): number {
+    let minG = 3.4;
+    let maxG = 11.2;
+    let minSep = 1.65;
+    switch (this.chairliftFreq) {
+      case 0: minG = 11.0; maxG = 26.0; minSep = 3.2; break;
+      case 1: minG = 6.5; maxG = 16.5; minSep = 2.4; break;
+      case 3: minG = 2.4; maxG = 7.2; minSep = 1.15; break;
+      case 4: minG = 1.9; maxG = 5.2; minSep = 0.85; break;
+      default: minG = 3.4; maxG = 11.2; minSep = 1.65; break;
+    }
+    const recent = this.chairliftRecentGaps;
+    let best = minG + Math.random() * (maxG - minG);
+    let bestScore = -1;
+    for (let tries = 0; tries < 16; tries++) {
+      const cand = minG + Math.random() * (maxG - minG);
+      let minDist = Infinity;
+      for (const prev of recent) {
+        const d = Math.abs(cand - prev);
+        if (d < minDist) minDist = d;
+      }
+      if (minDist >= minSep) {
+        best = cand;
+        break;
+      }
+      if (minDist > bestScore) {
+        bestScore = minDist;
+        best = cand;
+      }
+    }
+    recent.push(best);
+    if (recent.length > 3) recent.shift();
+    return best;
+  }
+
+  private refillChairliftMixQueue(lenOverride?: number): number {
+    const len = lenOverride ?? (4 + Math.floor(Math.random() * 4));
+    const maxEmpty = Math.max(1, Math.floor(len * 0.65));
+    const emptyCount = Math.floor(Math.random() * (maxEmpty + 1)); // 0 .. maxEmpty randomly!
+    const duoProb = 0.2 + Math.random() * 0.65;
+    const queue: number[] = [];
+    for (let i = 0; i < len; i++) {
+      if (i < emptyCount) {
+        queue.push(0); // empty frosted chair
+      } else {
+        queue.push(Math.random() < duoProb ? 2 : 1); // solo or duo elf riders
+      }
+    }
+    // Fisher-Yates shuffle so empty/solo/duo order is completely unpredictable
+    for (let i = queue.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = queue[i];
+      queue[i] = queue[j];
+      queue[j] = tmp;
+    }
+    this.chairliftMixQueue = queue;
+    return len;
+  }
+
+  private spawnChairliftChair() {
+    const d = this.d;
+    const dir = this.chairliftActiveDir;
+    const startX = dir > 0 ? -52 * d : this.w + 52 * d;
+    const baseSpd = (34 + Math.random() * 4) * d;
+    if (this.chairliftMixQueue.length === 0) {
+      this.refillChairliftMixQueue();
+    }
+    let slotCount = this.chairliftMixQueue.shift() ?? 1;
+    // Avoid an overly long streak of empty chairs across wave boundaries
+    if (slotCount === 0 && this.chairliftEmptyStreak >= 3) {
+      slotCount = Math.random() < 0.5 ? 2 : 1;
+    }
+    const frosted = slotCount === 0;
+    this.chairliftEmptyStreak = frosted ? this.chairliftEmptyStreak + 1 : 0;
+    const riders: ChairRider[] = [];
+    if (!frosted) {
+      const count = slotCount;
+      const gogglePalette = ['#38BDF8', '#FBBF24', '#FB7185', '#34D399', '#A78BFA'];
+      const skiPalette = ['#DC2626', '#2563EB', '#059669', '#D97706', '#7C3AED'];
+      const attitudes: Array<'wave' | 'kick' | 'laugh' | 'cocoa' | 'barUp'> =
+        count === 2
+          ? ['laugh', 'wave', 'kick', 'cocoa', 'barUp']
+          : ['wave', 'kick', 'cocoa', 'barUp'];
+      const chairAtt = attitudes[Math.floor(Math.random() * attitudes.length)];
+      const usedStyles = new Set<number>();
+      for (let k = 0; k < count; k++) {
+        let st = Math.floor(Math.random() * ELF_SPECS.length);
+        while (usedStyles.has(st) && usedStyles.size < ELF_SPECS.length) {
+          st = (st + 1) % ELF_SPECS.length;
+        }
+        usedStyles.add(st);
+        const att: ChairRider['attitude'] =
+          k === 1 && chairAtt === 'cocoa'
+            ? 'wave'
+            : k === 1 && chairAtt === 'wave'
+              ? 'kick'
+              : chairAtt;
+        riders.push({
+          style: st,
+          gogglesUp: Math.random() < 0.45,
+          goggleColor: gogglePalette[Math.floor(Math.random() * gogglePalette.length)],
+          skiColor: skiPalette[Math.floor(Math.random() * skiPalette.length)],
+          phase: Math.random() * Math.PI * 2,
+          attitude: att,
+          breathTimer: Math.random() * 3.2,
+          blinkTimer: Math.random() * 3.6,
+        });
+      }
+    }
+    this.chairliftChairs.push({
+      x: startX,
+      dir,
+      speed: baseSpd,
+      swingAng: (Math.random() - 0.5) * 0.08,
+      swingVel: 0,
+      skiSwing: 0,
+      skiVel: 0,
+      barOpen: 0,
+      riders,
+      frosted,
+      leftWheelHit: false,
+      rightWheelHit: false,
+      laughTimer: 0,
+      seed: Math.random() * 100,
+      snowCap: frosted ? 1 : 0.45,
+    });
+  }
+
+  private chairRiderWorldAnchor(ch: ChairliftChair, riderIdx: number, chScale: number): { x: number; y: number; barX: number; barY: number } {
+    const cableY = this.chairliftCableY(ch.x);
+    const isDuo = ch.riders.length === 2;
+    const slotX = isDuo ? (riderIdx === 0 ? -9.5 : 9.5) : 0;
+    const cosA = Math.cos(ch.swingAng);
+    const sinA = Math.sin(ch.swingAng);
+    const lx = slotX * chScale;
+    const ly = 30.2 * chScale;
+    const barLy = (24.5 - ch.barOpen * 12.5) * chScale;
+    return {
+      x: ch.x + lx * cosA - ly * sinA,
+      y: cableY + lx * sinA + ly * cosA,
+      barX: ch.x + lx * cosA - barLy * sinA,
+      barY: cableY + lx * sinA + barLy * cosA,
+    };
+  }
+
+  private releaseChairRiderToParachute(dr: ChairDragState) {
+    if (this.draggingChairRider === dr) {
+      this.draggingChairRider = null;
+    }
+    const ch = dr.chair;
+    const idx = ch.riders.indexOf(dr.rider);
+    if (idx !== -1) {
+      ch.riders.splice(idx, 1);
+      ch.swingVel += -Math.sign(dr.x - ch.x || ch.dir) * 1.9;
+      ch.laughTimer = 1.6;
+      this.chairliftCableBounce = Math.max(this.chairliftCableBounce, 1.0);
+      this.emitSnowBurstAt(ch.x, this.chairliftCableY(ch.x) + 28 * this.d, 8, 68 * this.d);
+    }
+    const chScale = Math.max(0.76, Math.min(1.18, this.elfScale * 0.92)) * this.d;
+    const dir = ch.dir;
+    if (this.parachuteElves.length >= 10) {
+      const dropIdx = this.parachuteElves.findIndex((p) => p.state === 'landed' || p.state === 'walk');
+      this.parachuteElves.splice(dropIdx >= 0 ? dropIdx : 0, 1);
+    }
+    this.parachuteElves.push({
+      rider: dr.rider,
+      dir,
+      x: dr.x,
+      y: dr.y,
+      vx: Math.max(-75 * this.d, Math.min(75 * this.d, dr.vx * 0.3 + dir * 18 * this.d)),
+      vy: Math.max(12 * this.d, Math.min(120 * this.d, dr.vy * 0.25 + 22 * this.d)),
+      scale: chScale,
+      state: 'fall',
+      stateTimer: 0,
+      swayAng: 0,
+      swayVel: (Math.random() - 0.5) * 1.6,
+      chuteOpen: 0,
+      starTimer: 0,
+      walkDir: dr.x < this.w * 0.5 ? -1 : 1,
+    });
+    this.audio.playElfGiggle();
+    this.vibratePattern([24, 22, 16]);
+  }
+
+  private updateChairlift(dt: number) {
+    if (!this.chairliftOn || this.w === 0) return;
+    const d = this.d;
+    this.chairliftCableBounce = Math.max(0, this.chairliftCableBounce - dt * 2.4);
+
+    // Direction handling for "Les deux" (switch only when haul line clears!)
+    if (this.chairliftDir === 2 && this.chairliftBatchLeft <= 0 && this.chairliftChairs.length === 0) {
+      this.chairliftActiveDir = -this.chairliftActiveDir;
+      this.chairliftBatchLeft = this.refillChairliftMixQueue(3 + Math.floor(Math.random() * 4));
+      this.chairliftSpawnTimer = Math.min(this.chairliftSpawnTimer, 1.5);
+    } else if (this.chairliftDir === 0) {
+      this.chairliftActiveDir = 1;
+    } else if (this.chairliftDir === 1) {
+      this.chairliftActiveDir = -1;
+    }
+
+    const canSpawn = this.chairliftDir !== 2 || this.chairliftBatchLeft > 0;
+    this.chairliftSpawnTimer -= dt;
+    if (this.chairliftSpawnTimer <= 0 && canSpawn && this.chairliftChairs.length < 7) {
+      this.spawnChairliftChair();
+      if (this.chairliftDir === 2) this.chairliftBatchLeft--;
+      this.chairliftSpawnTimer = this.chairliftNextGap();
+    }
+
+    const wheelSpeed = this.chairliftActiveDir * 2.4;
+    this.chairliftWheelPhase += dt * wheelSpeed;
+
+    const leftWheelX = 22 * d;
+    const rightWheelX = this.w - 22 * d;
+    const windTorque = Math.sin(this.t * 1.15) * 0.14 + this.snowGust * 0.008;
+
+    for (let i = this.chairliftChairs.length - 1; i >= 0; i--) {
+      const ch = this.chairliftChairs[i];
+      ch.x += ch.dir * ch.speed * dt;
+      ch.laughTimer = Math.max(0, ch.laughTimer - dt);
+
+      // Gentle pulley wheel bump when crossing side brackets
+      if (!ch.leftWheelHit && Math.abs(ch.x - leftWheelX) < 10 * d) {
+        ch.leftWheelHit = true;
+        ch.swingVel += ch.dir * 0.72;
+        ch.skiVel += ch.dir * 0.55;
+        this.chairliftCableBounce = Math.max(this.chairliftCableBounce, 0.45);
+      }
+      if (!ch.rightWheelHit && Math.abs(ch.x - rightWheelX) < 10 * d) {
+        ch.rightWheelHit = true;
+        ch.swingVel -= ch.dir * 0.72;
+        ch.skiVel -= ch.dir * 0.55;
+        this.chairliftCableBounce = Math.max(this.chairliftCableBounce, 0.45);
+      }
+
+      // Damped pendulum physics for chair + trailing independent swing for dangling skis
+      const gust = windTorque + Math.sin(this.t * 1.85 + ch.seed) * 0.08;
+      ch.swingVel += (-13.5 * ch.swingAng - 2.35 * ch.swingVel + gust) * dt;
+      ch.swingAng += ch.swingVel * dt;
+      ch.swingAng = Math.max(-0.55, Math.min(0.55, ch.swingAng));
+
+      ch.skiVel += (-18.0 * (ch.skiSwing - ch.swingAng * 0.65) - 2.8 * ch.skiVel) * dt;
+      ch.skiSwing += ch.skiVel * dt;
+      ch.skiSwing = Math.max(-0.62, Math.min(0.62, ch.skiSwing));
+
+      // Safety bar smoothly raises mid-ride for 'barUp' riders
+      const prog = ch.dir > 0 ? ch.x / Math.max(1, this.w) : 1 - ch.x / Math.max(1, this.w);
+      const wantsBarUp = ch.riders.some((r) => r.attitude === 'barUp') && prog > 0.44 && prog < 0.78;
+      ch.barOpen += ((wantsBarUp ? 1 : 0) - ch.barOpen) * Math.min(1, dt * 3.5);
+
+      for (const r of ch.riders) {
+        r.breathTimer = (r.breathTimer + dt) % 3.4;
+        r.blinkTimer = (r.blinkTimer + dt) % 3.7;
+        if (r.reliefTimer && r.reliefTimer > 0) {
+          r.reliefTimer = Math.max(0, r.reliefTimer - dt);
+        }
+      }
+
+      if ((ch.dir > 0 && ch.x > this.w + 72 * d) || (ch.dir < 0 && ch.x < -72 * d)) {
+        if (this.draggingChairRider && this.draggingChairRider.chair === ch) {
+          this.releaseChairRiderToParachute(this.draggingChairRider);
+        }
+        this.chairliftChairs.splice(i, 1);
+      }
+    }
+
+    // If user is clinging onto a rider while the chair moves past break radius, detach gracefully
+    if (this.draggingChairRider) {
+      const dr = this.draggingChairRider;
+      const chScale = Math.max(0.76, Math.min(1.18, this.elfScale * 0.92)) * d;
+      const anchor = this.chairRiderWorldAnchor(dr.chair, dr.riderIdx, chScale);
+      const dist = Math.hypot(dr.x - anchor.x, dr.y - 6 * chScale - anchor.y);
+      if (dr.moved > 12 * d && dist > 120 * chScale) {
+        this.releaseChairRiderToParachute(dr);
+      }
+    }
+
+    // Update falling snow clumps shaken loose from tapped chairs
+    for (let i = this.chairSnowDrops.length - 1; i >= 0; i--) {
+      const sd = this.chairSnowDrops[i];
+      sd.life += dt;
+      sd.vy += 260 * d * dt;
+      sd.vx += Math.sin(this.t * 4 + i) * 14 * d * dt;
+      sd.x += sd.vx * dt;
+      sd.y += sd.vy * dt;
+      const gy = this.h - 4 * d - this.pileAt(sd.x);
+      if (sd.y >= gy || sd.life >= sd.maxLife) {
+        if (sd.y >= gy) this.emitSnowBurstAt(sd.x, gy - 2 * d, 5, 42 * d);
+        this.chairSnowDrops.splice(i, 1);
+      }
+    }
+
+    // Update elves parachuting down under their festive red Christmas umbrella!
+    const starColors = SnowEngine.PARACHUTE_STAR_COLORS;
+    for (let i = this.parachuteElves.length - 1; i >= 0; i--) {
+      const pe = this.parachuteElves[i];
+      pe.stateTimer += dt;
+      pe.rider.breathTimer = (pe.rider.breathTimer + dt) % 3.4;
+      pe.rider.blinkTimer = (pe.rider.blinkTimer + dt) % 3.7;
+      const gy = this.h - 4 * d - this.pileAt(pe.x) - 6 * pe.scale;
+
+      if (pe.state === 'fall') {
+        pe.vy += 320 * d * dt;
+        pe.vx *= Math.max(0, 1 - 1.5 * dt);
+        pe.x += pe.vx * dt;
+        pe.y += pe.vy * dt;
+        pe.swayAng = Math.sin(this.t * 10 + pe.rider.phase) * 0.25;
+        if (pe.stateTimer >= 0.42 || gy - pe.y < 110 * d) {
+          pe.state = 'parachute';
+          pe.stateTimer = 0;
+          pe.vy = Math.min(pe.vy, 68 * d);
+          // Festive star pop when the red umbrella springs open!
+          for (let k = 0; k < 10 && this.parachuteStars.length < 90; k++) {
+            const ang = (k / 10) * Math.PI * 2 + Math.random() * 0.4;
+            const spd = (24 + Math.random() * 44) * d;
+            this.parachuteStars.push({
+              x: pe.x,
+              y: pe.y - 26 * pe.scale,
+              vx: Math.cos(ang) * spd,
+              vy: Math.sin(ang) * spd - 14 * d,
+              size: (2.8 + Math.random() * 2.2) * d,
+              color: starColors[k % starColors.length],
+              life: 0,
+              maxLife: 0.9 + Math.random() * 0.5,
+              rot: Math.random() * Math.PI * 2,
+            });
+          }
+          this.audio.playElfGiggle();
+        }
+      } else if (pe.state === 'parachute') {
+        pe.chuteOpen += (1 - pe.chuteOpen) * Math.min(1, dt * 8.5);
+        const wind = this.snowGust * 0.35 + Math.sin(this.t * 1.4 + pe.rider.phase) * 14 * d;
+        pe.vx += (wind - pe.vx) * Math.min(1, dt * 1.8);
+        const targetVy = (52 + Math.sin(this.t * 2.6 + pe.rider.phase) * 7) * d;
+        pe.vy += (targetVy - pe.vy) * Math.min(1, dt * 3.8);
+        pe.x = Math.max(22 * d, Math.min(this.w - 22 * d, pe.x + pe.vx * dt));
+        pe.y += pe.vy * dt;
+
+        // Pendulum sway under umbrella
+        pe.swayVel += (-9.5 * pe.swayAng - 2.0 * pe.swayVel + (pe.vx / (42 * d)) * 0.45 + Math.sin(this.t * 2.2 + pe.rider.phase) * 0.25) * dt;
+        pe.swayAng = Math.max(-0.42, Math.min(0.42, pe.swayAng + pe.swayVel * dt));
+
+        // Sparkling star trail floating behind the parachute!
+        pe.starTimer -= dt;
+        if (pe.starTimer <= 0 && this.parachuteStars.length < 90) {
+          pe.starTimer = 0.08 + Math.random() * 0.05;
+          this.parachuteStars.push({
+            x: pe.x + (Math.random() - 0.5) * 28 * pe.scale,
+            y: pe.y - (26 + Math.random() * 14) * pe.scale,
+            vx: -pe.vx * 0.2 + (Math.random() - 0.5) * 18 * d,
+            vy: (-12 - Math.random() * 18) * d,
+            size: (2.2 + Math.random() * 2.3) * d,
+            color: starColors[Math.floor(Math.random() * starColors.length)],
+            life: 0,
+            maxLife: 0.95 + Math.random() * 0.55,
+            rot: Math.random() * Math.PI * 2,
+          });
+        }
+      } else if (pe.state === 'landed') {
+        pe.y = gy;
+        pe.chuteOpen = Math.max(0, pe.chuteOpen - dt * 2.2);
+        pe.swayAng *= Math.max(0, 1 - dt * 8);
+        if (pe.stateTimer >= 0.95) {
+          pe.state = 'walk';
+          pe.stateTimer = 0;
+          pe.dir = pe.walkDir;
+        }
+      } else {
+        // Cheerfully glide off-screen on skis!
+        pe.chuteOpen = Math.max(0, pe.chuteOpen - dt * 4);
+        pe.x += pe.walkDir * 58 * d * dt;
+        pe.y = this.h - 4 * d - this.pileAt(pe.x) - 6 * pe.scale;
+        if (pe.x < -55 * d || pe.x > this.w + 55 * d) {
+          this.parachuteElves.splice(i, 1);
+        }
+        continue;
+      }
+
+      if ((pe.state === 'fall' || pe.state === 'parachute') && pe.y >= gy) {
+        pe.y = gy;
+        pe.vy = 0;
+        pe.state = 'landed';
+        pe.stateTimer = 0;
+        this.emitSnowBurstAt(pe.x, gy + 2 * d, 10, 58 * d);
+        this.emitFunPopups(pe.x, gy - 26 * pe.scale, 4, true);
+        this.vibratePattern([16]);
+      }
+    }
+
+    // Update twinkling parachute trail stars
+    for (let i = this.parachuteStars.length - 1; i >= 0; i--) {
+      const st = this.parachuteStars[i];
+      st.life += dt;
+      st.x += st.vx * dt;
+      st.y += st.vy * dt;
+      st.vy += 12 * d * dt;
+      st.rot += 2.2 * dt;
+      if (st.life >= st.maxLife) {
+        this.parachuteStars.splice(i, 1);
+      }
+    }
+  }
+
+  private drawChairlift(c: CanvasRenderingContext2D) {
+    if (!this.chairliftOn || this.w === 0) return;
+    const d = this.d;
+    const anchorY = this.chairliftAnchorY();
+    const chScale = Math.max(0.76, Math.min(1.18, this.elfScale * 0.92)) * d;
+    const nightF = this.nightF;
+    this.ensurePerfSprites();
+
+    // 1. Curved steel haul cable crossing the upper sky (exact quadratic fast path at rest)
+    const sag = Math.min(26 * d, this.h * 0.032);
+    const leftX = 18 * d;
+    const rightX = Math.max(leftX + 10, this.w - 18 * d);
+    c.save();
+    c.lineCap = 'round';
+    for (let pass = 0; pass < 2; pass++) {
+      const yOff = pass === 0 ? 0 : -0.7 * d;
+      if (pass === 0) {
+        c.strokeStyle = nightF > 0.45 ? 'rgba(51, 65, 85, 0.88)' : 'rgba(30, 41, 59, 0.72)';
+        c.lineWidth = Math.max(1.3, 1.85 * d);
+      } else {
+        c.strokeStyle = nightF > 0.45 ? 'rgba(186, 214, 245, 0.34)' : 'rgba(255, 255, 255, 0.45)';
+        c.lineWidth = Math.max(0.6, 0.8 * d);
+      }
+      c.beginPath();
+      if (this.chairliftCableBounce < 0.008) {
+        c.moveTo(0, anchorY + yOff);
+        c.lineTo(leftX, anchorY + yOff);
+        c.quadraticCurveTo((leftX + rightX) * 0.5, anchorY + sag * 2 + yOff, rightX, anchorY + yOff);
+        c.lineTo(this.w, anchorY + yOff);
+      } else {
+        const steps = 18;
+        c.moveTo(0, anchorY + yOff);
+        for (let s = 0; s <= steps; s++) {
+          const px = leftX + (s / steps) * (rightX - leftX);
+          c.lineTo(px, this.chairliftCableY(px) + yOff);
+        }
+        c.lineTo(this.w, anchorY + yOff);
+      }
+      c.stroke();
+    }
+
+    // 2. Discreet side alpine steel mounting brackets + spinning pulley wheels + night lamps
+    for (const side of [-1, 1]) {
+      const isLeft = side < 0;
+      const edgeX = isLeft ? 0 : this.w;
+      const wheelX = isLeft ? 22 * d : this.w - 22 * d;
+      const braceY = anchorY + 18 * d;
+      c.strokeStyle = nightF > 0.45 ? '#334155' : '#475569';
+      c.lineWidth = Math.max(2.2, 3.0 * d);
+      c.beginPath();
+      c.moveTo(edgeX, anchorY - 5 * d);
+      c.lineTo(wheelX + side * 6 * d, anchorY - 5 * d);
+      c.moveTo(edgeX, braceY);
+      c.lineTo(wheelX - side * 2 * d, anchorY - 4 * d);
+      c.stroke();
+
+      // Sheave housing bar & 3 spinning pulley wheels
+      c.strokeStyle = '#64748B';
+      c.lineWidth = Math.max(1.2, 1.6 * d);
+      c.beginPath();
+      c.moveTo(wheelX - 9 * d, anchorY - 2.5 * d);
+      c.lineTo(wheelX + 9 * d, anchorY - 2.5 * d);
+      c.stroke();
+      for (const ox of [-7 * d, 0, 7 * d]) {
+        const wx = wheelX + ox;
+        const wy = this.chairliftCableY(wx) - 2.6 * d;
+        c.fillStyle = '#1E293B';
+        c.beginPath();
+        c.arc(wx, wy, 2.8 * d, 0, Math.PI * 2);
+        c.fill();
+        c.strokeStyle = '#94A3B8';
+        c.lineWidth = 0.8 * d;
+        c.stroke();
+        const spokeA = this.chairliftWheelPhase;
+        c.beginPath();
+        c.moveTo(wx + Math.cos(spokeA) * 2.1 * d, wy + Math.sin(spokeA) * 2.1 * d);
+        c.lineTo(wx - Math.cos(spokeA) * 2.1 * d, wy - Math.sin(spokeA) * 2.1 * d);
+        c.stroke();
+      }
+
+      // Warm amber night lamp atop each alpine pylon bracket
+      const lampX = wheelX + side * 4 * d;
+      const lampY = anchorY - 8.5 * d;
+      if (nightF > 0.35 && this.softGoldGlow) {
+        const gr = 18 * d;
+        c.globalAlpha = Math.min(0.85, nightF * 0.72 * (0.9 + 0.1 * Math.sin(this.t * 4.2 + side)));
+        c.drawImage(this.softGoldGlow, lampX - gr, lampY - gr, gr * 2, gr * 2);
+        c.globalAlpha = 1;
+      }
+      c.fillStyle = nightF > 0.35 ? '#FFE590' : '#94A3B8';
+      c.beginPath();
+      c.arc(lampX, lampY, 2.3 * d, 0, Math.PI * 2);
+      c.fill();
+    }
+    c.restore();
+
+    // 3. Draw each hanging chairlift seat with riders, dangling skis, goggles, cocoa & safety bar
+    for (const ch of this.chairliftChairs) {
+      const cableY = this.chairliftCableY(ch.x);
+      const isDuo = ch.riders.length === 2;
+      const benchW = isDuo ? 44 : 28;
+      const dir = ch.dir;
+      const swing = ch.swingAng;
+
+      c.save();
+      c.translate(ch.x, cableY);
+      c.rotate(swing);
+      c.scale(chScale, chScale);
+
+      // Steel grip clamp riding the haul cable
+      c.fillStyle = '#334155';
+      c.beginPath();
+      c.roundRect(-4.5, -3.2, 9, 5.2, 1.8);
+      c.fill();
+      c.fillStyle = '#94A3B8';
+      c.beginPath();
+      c.arc(0, -0.8, 1.4, 0, Math.PI * 2);
+      c.fill();
+
+      // Tiny warm night LED accent on hanger clamp
+      if (nightF > 0.4) {
+        if (this.softGoldGlow) {
+          c.save();
+          c.globalAlpha = nightF * 0.52;
+          c.drawImage(this.softGoldGlow, -10, -2, 20, 20);
+          c.restore();
+        }
+        c.fillStyle = '#FFE590';
+        c.beginPath();
+        c.arc(0, 7.5, 1.5, 0, Math.PI * 2);
+        c.fill();
+      }
+
+      // Curved J-bar suspension hanger arm down to bench
+      c.strokeStyle = '#334155';
+      c.lineWidth = 2.4;
+      c.lineCap = 'round';
+      c.lineJoin = 'round';
+      c.beginPath();
+      c.moveTo(0, 1.5);
+      c.lineTo(0, 14);
+      c.quadraticCurveTo(-dir * 11, 18, -dir * 8, 30);
+      c.lineTo(0, 32);
+      c.stroke();
+
+      // Slatted wooden chair backrest
+      c.fillStyle = '#1E293B';
+      c.fillRect(-benchW * 0.5, 17, benchW, 13);
+      c.fillStyle = '#B45309';
+      c.beginPath();
+      c.roundRect(-benchW * 0.48, 17.8, benchW * 0.96, 4.2, 1.2);
+      c.roundRect(-benchW * 0.48, 23.2, benchW * 0.96, 4.2, 1.2);
+      c.fill();
+      c.strokeStyle = '#FDE68A';
+      c.lineWidth = 0.55;
+      c.beginPath();
+      c.moveTo(-benchW * 0.46, 18.2);
+      c.lineTo(benchW * 0.46, 18.2);
+      c.stroke();
+
+      // Subtle snow dusting along top of backrest
+      if (ch.snowCap > 0.08) {
+        c.fillStyle = `rgba(244, 249, 255, ${(0.88 * Math.min(1, ch.snowCap)).toFixed(2)})`;
+        c.beginPath();
+        c.roundRect(-benchW * 0.48, 15.6, benchW * 0.96, ch.frosted ? 3.8 : 2.3, 1.6);
+        c.fill();
+      }
+
+      // Draw dangling skis behind bench edge FIRST so seat & boots sit naturally in front
+      const drawRiderSkis = (rx: number, rider: ChairRider, idx: number) => {
+        const kickOff =
+          rider.attitude === 'kick' || ch.laughTimer > 0
+            ? Math.sin(this.t * (ch.laughTimer > 0 ? 11 : 4.2) + rider.phase + idx * 1.4) * 0.24
+            : 0;
+        const skiAng = ch.skiSwing - swing * 0.5 + kickOff;
+        c.save();
+        c.translate(rx, 35.5);
+        c.rotate(skiAng);
+        for (const ox of [-2.4, 2.4]) {
+          c.save();
+          c.translate(ox, 0);
+          c.rotate(dir * 0.08);
+          c.strokeStyle = rider.skiColor;
+          c.lineWidth = 2.0;
+          c.lineCap = 'round';
+          c.beginPath();
+          c.moveTo(-1, -1);
+          c.lineTo(dir * 8, 13);
+          c.quadraticCurveTo(dir * 10.5, 16.5, dir * 13.5, 14.5);
+          c.stroke();
+          c.strokeStyle = 'rgba(255,255,255,0.65)';
+          c.lineWidth = 0.65;
+          c.beginPath();
+          c.moveTo(0, 1);
+          c.lineTo(dir * 7, 11.5);
+          c.stroke();
+          c.restore();
+        }
+        c.restore();
+      };
+
+      if (!ch.frosted) {
+        ch.riders.forEach((rider, idx) => {
+          if (this.draggingChairRider && this.draggingChairRider.rider === rider) return;
+          const rx = isDuo ? (idx === 0 ? -9.5 : 9.5) : 0;
+          drawRiderSkis(rx, rider, idx);
+        });
+      }
+
+      // Wooden bench seat slat
+      c.fillStyle = '#92400E';
+      c.beginPath();
+      c.roundRect(-benchW * 0.5, 30.2, benchW, 4.4, 1.6);
+      c.fill();
+      c.fillStyle = '#D97706';
+      c.beginPath();
+      c.roundRect(-benchW * 0.48, 30.4, benchW * 0.96, 1.8, 0.8);
+      c.fill();
+
+      // Empty frosted chair: thicker cozy snow blanket + tiny crystal icicle
+      if (ch.frosted) {
+        c.fillStyle = 'rgba(235, 245, 255, 0.94)';
+        c.beginPath();
+        c.roundRect(-benchW * 0.46, 27.2, benchW * 0.92, 4.0, 2.0);
+        c.fill();
+        c.fillStyle = 'rgba(186, 230, 253, 0.85)';
+        c.beginPath();
+        c.moveTo(-6, 34.4);
+        c.lineTo(-3.5, 34.4);
+        c.lineTo(-4.8, 41.2);
+        c.closePath();
+        c.moveTo(7, 34.4);
+        c.lineTo(9.2, 34.4);
+        c.lineTo(8.1, 39.2);
+        c.closePath();
+        c.fill();
+      } else {
+        // Draw cute seated elf riders with goggles, scarves, breath vapor, cocoa & attitudes!
+        ch.riders.forEach((rider, idx) => {
+          if (this.draggingChairRider && this.draggingChairRider.rider === rider) return;
+          const spec = ELF_SPECS[rider.style % ELF_SPECS.length];
+          const rx = isDuo ? (idx === 0 ? -9.5 : 9.5) : 0;
+          const laughing = ch.laughTimer > 0 || rider.attitude === 'laugh' || (rider.reliefTimer ?? 0) > 0;
+          const giggleBob = laughing ? Math.abs(Math.sin(this.t * 14 + idx)) * 1.4 : 0;
+          const kickOff =
+            rider.attitude === 'kick' || ch.laughTimer > 0
+              ? Math.sin(this.t * (ch.laughTimer > 0 ? 11 : 4.2) + rider.phase + idx * 1.4) * 2.4
+              : 0;
+
+          c.save();
+          c.translate(rx, 30.2 - giggleBob);
+
+          // Dangling boots under bench front edge
+          c.fillStyle = spec.boots;
+          c.beginPath();
+          c.roundRect(-4.6 + kickOff * 0.4, 2.8, 4.2, 4.6, 1.6);
+          c.roundRect(0.6 - kickOff * 0.4, 2.8, 4.2, 4.6, 1.6);
+          c.fill();
+          c.fillStyle = '#FFFFFF';
+          c.fillRect(-4.5 + kickOff * 0.4, 2.4, 4.0, 1.3);
+          c.fillRect(0.7 - kickOff * 0.4, 2.4, 4.0, 1.3);
+
+          // Ski poles tucked diagonally beside the rider
+          c.strokeStyle = '#475569';
+          c.lineWidth = 1.0;
+          c.beginPath();
+          c.moveTo(dir * 5.8, -10.5);
+          c.lineTo(dir * 8.2, 12);
+          c.stroke();
+          c.fillStyle = '#0F172A';
+          c.beginPath();
+          c.arc(dir * 7.8, 9.8, 1.4, 0, Math.PI * 2);
+          c.fill();
+
+          // Seated tunic torso
+          c.fillStyle = spec.tunic;
+          c.beginPath();
+          c.roundRect(-6.0, -10.5, 12.0, 11.4, 3.6);
+          c.fill();
+          c.fillStyle = spec.belt;
+          c.fillRect(-6.0, -3.5, 12.0, 2.2);
+          c.fillStyle = spec.buckle;
+          c.fillRect(-1.5, -3.7, 3.0, 2.6);
+
+          // Fluttering striped winter scarf whipping behind in the chair breeze
+          const sWave = Math.sin(this.t * 8.5 + rider.phase) * 2.4;
+          c.strokeStyle = spec.scarf;
+          c.lineWidth = 2.8;
+          c.lineCap = 'round';
+          c.beginPath();
+          c.moveTo(0, -10.4);
+          c.quadraticCurveTo(-dir * 6.5, -10.2 + sWave * 0.5, -dir * 12.5, -7.2 + sWave);
+          c.stroke();
+          c.fillStyle = spec.scarfStripe;
+          c.beginPath();
+          c.arc(-dir * 6.8, -9.8 + sWave * 0.4, 1.1, 0, Math.PI * 2);
+          c.fill();
+
+          // Head & rosy cheeks
+          c.fillStyle = spec.skin;
+          c.beginPath();
+          c.arc(0, -15.4, 5.4, 0, Math.PI * 2);
+          c.fill();
+          c.fillStyle = 'rgba(244, 114, 134, 0.48)';
+          c.beginPath();
+          c.arc(-2.6, -14.2, 1.1, 0, Math.PI * 2);
+          c.arc(2.6, -14.2, 1.1, 0, Math.PI * 2);
+          c.fill();
+
+          // Eyes (happy curved arcs when laughing or blinking)
+          const happyEyes = laughing || rider.blinkTimer < 0.14;
+          if (rider.gogglesUp) {
+            for (const ex of [-1.8, 1.8]) {
+              if (happyEyes) {
+                c.strokeStyle = '#1E293B';
+                c.lineWidth = 0.9;
+                c.beginPath();
+                c.arc(ex, -15.8, 1.0, Math.PI, Math.PI * 2);
+                c.stroke();
+              } else {
+                c.fillStyle = '#1E293B';
+                c.beginPath();
+                c.arc(ex, -15.9, 0.95, 0, Math.PI * 2);
+                c.fill();
+              }
+            }
+          }
+
+          // Smile
+          c.strokeStyle = '#7C2D12';
+          c.lineWidth = 0.85;
+          c.beginPath();
+          c.arc(0, -13.8, laughing ? 1.8 : 1.3, 0.12 * Math.PI, 0.88 * Math.PI);
+          c.stroke();
+
+          // Pointed winter hat + fluffy fur brim + bouncing pom-pom
+          const pomSw = Math.sin(this.t * 6.5 + rider.phase) * 1.4;
+          c.fillStyle = spec.hat;
+          c.beginPath();
+          c.moveTo(-5.8, -18.4);
+          c.lineTo(5.8, -18.4);
+          c.quadraticCurveTo(2.0, -24.5, -dir * (3.2 + pomSw), -27.2);
+          c.quadraticCurveTo(-3.6, -24.2, -5.8, -18.4);
+          c.closePath();
+          c.fill();
+          c.fillStyle = spec.trim;
+          c.beginPath();
+          c.roundRect(-6.2, -19.8, 12.4, 2.4, 1.2);
+          c.fill();
+          c.beginPath();
+          c.arc(-dir * (3.2 + pomSw), -27.4, 1.75, 0, Math.PI * 2);
+          c.fill();
+
+          // Colorful alpine ski goggles (either over eyes or pushed up on hat brim!)
+          const gY = rider.gogglesUp ? -20.2 : -15.8;
+          c.strokeStyle = '#0F172A';
+          c.lineWidth = 1.1;
+          c.fillStyle = rider.goggleColor;
+          c.beginPath();
+          c.roundRect(-4.6, gY - 2.0, 9.2, 3.8, 1.6);
+          c.fill();
+          c.stroke();
+          // Glossy lens reflection (golden glint at night!)
+          c.strokeStyle = nightF > 0.45 ? 'rgba(255, 229, 144, 0.92)' : 'rgba(255, 255, 255, 0.85)';
+          c.lineWidth = 0.95;
+          c.beginPath();
+          c.moveTo(-3.1, gY + 0.9);
+          c.lineTo(-1.0, gY - 1.2);
+          c.moveTo(1.1, gY + 0.9);
+          c.lineTo(2.8, gY - 1.0);
+          c.stroke();
+
+          // Attitude props: waving arm OR steaming mug of hot chocolate!
+          if (rider.attitude === 'wave' || ch.laughTimer > 0) {
+            const wAng = Math.sin(this.t * 14 + idx) * 0.42;
+            c.save();
+            c.translate(dir * 5.2, -8.5);
+            c.rotate(-dir * 2.25 + wAng);
+            c.strokeStyle = spec.tunic;
+            c.lineWidth = 2.8;
+            c.lineCap = 'round';
+            c.beginPath();
+            c.moveTo(0, 0);
+            c.lineTo(0, 7.2);
+            c.stroke();
+            c.fillStyle = spec.belt;
+            c.beginPath();
+            c.arc(0, 7.6, 1.8, 0, Math.PI * 2);
+            c.fill();
+            c.restore();
+          } else if (rider.attitude === 'cocoa') {
+            // Cozy red mug of steaming hot chocolate held close
+            c.fillStyle = '#DC2626';
+            c.beginPath();
+            c.roundRect(dir * 2.2 - 2.1, -9.2, 4.4, 4.6, 0.9);
+            c.fill();
+            c.fillStyle = '#FFFFFF';
+            c.beginPath();
+            c.ellipse(dir * 2.2 + 0.1, -9.2, 2.0, 0.7, 0, 0, Math.PI * 2);
+            c.fill();
+            // Delicate curling steam wisps
+            c.strokeStyle = 'rgba(255, 255, 255, 0.62)';
+            c.lineWidth = 0.7;
+            for (let s = 0; s < 2; s++) {
+              const st = (this.t * 1.6 + s * 0.5 + rider.phase) % 1;
+              c.beginPath();
+              c.moveTo(dir * 2.2 + (s - 0.5) * 1.4, -10.2 - st * 4.5);
+              c.lineTo(dir * 2.2 + (s - 0.5) * 1.4 + Math.sin(st * 6) * 1.2, -13.0 - st * 5.2);
+              c.stroke();
+            }
+          }
+
+          // Cold winter breath vapor puff
+          if (rider.breathTimer < 0.9) {
+            const bp = rider.breathTimer / 0.9;
+            c.fillStyle = `rgba(225, 244, 255, ${(Math.sin(bp * Math.PI) * 0.42).toFixed(3)})`;
+            c.beginPath();
+            c.arc(dir * (5.2 + bp * 4.5), -14.2 - bp * 3.0, 1.4 + bp * 1.6, 0, Math.PI * 2);
+            c.fill();
+          }
+          c.restore();
+        });
+      }
+
+      // Protective front steel safety bar (smoothly rises mid-ride for 'barUp' riders!)
+      const barY = 24.5 - ch.barOpen * 12.5;
+      c.strokeStyle = nightF > 0.45 ? '#CBD5E1' : '#334155';
+      c.lineWidth = 1.65;
+      c.beginPath();
+      c.moveTo(-benchW * 0.5, 19);
+      c.lineTo(-benchW * 0.5, barY);
+      c.lineTo(benchW * 0.5, barY);
+      c.lineTo(benchW * 0.5, 19);
+      c.stroke();
+      if (nightF > 0.45) {
+        c.strokeStyle = 'rgba(255, 229, 144, 0.52)';
+        c.lineWidth = 0.7;
+        c.beginPath();
+        c.moveTo(-benchW * 0.45, barY - 0.6);
+        c.lineTo(benchW * 0.45, barY - 0.6);
+        c.stroke();
+      }
+
+      c.restore();
+    }
+
+    // 4. Falling snow clumps dropped when tapping a chairlift seat
+    if (this.chairSnowDrops.length > 0) {
+      c.save();
+      c.fillStyle = 'rgba(244, 249, 255, 0.94)';
+      for (const sd of this.chairSnowDrops) {
+        c.beginPath();
+        c.arc(sd.x, sd.y, sd.r, 0, Math.PI * 2);
+        c.fill();
+      }
+      c.restore();
+    }
+
+    // 5. Elf clinging desperately with one hand to the safety bar while pulled!
+    if (this.draggingChairRider) {
+      const dr = this.draggingChairRider;
+      const ch = dr.chair;
+      const chScale = Math.max(0.76, Math.min(1.18, this.elfScale * 0.92)) * d;
+      const anchor = this.chairRiderWorldAnchor(ch, dr.riderIdx, chScale);
+      const spec = ELF_SPECS[dr.rider.style % ELF_SPECS.length];
+
+      // Stretched arm & gloved hand clinging tightly to the chairlift safety bar
+      c.save();
+      c.strokeStyle = spec.tunic;
+      c.lineWidth = 3.2 * chScale;
+      c.lineCap = 'round';
+      c.beginPath();
+      c.moveTo(dr.x, dr.y - 9 * chScale);
+      c.lineTo(anchor.barX, anchor.barY);
+      c.stroke();
+      c.fillStyle = spec.belt;
+      c.beginPath();
+      c.arc(anchor.barX, anchor.barY, 2.3 * chScale, 0, Math.PI * 2);
+      c.fill();
+
+      // Dangling body leaning under the clinging arm with furiously kicking skis!
+      const hangAng = Math.max(-0.55, Math.min(0.55, (dr.x - anchor.barX) / Math.max(18 * chScale, Math.abs(dr.y - anchor.barY) + 18 * chScale)));
+      this.drawDetachedChairElf(c, dr.rider, dr.x, dr.y, ch.dir, chScale, hangAng * 0.65, true, 0, false);
+      c.restore();
+    }
+
+    // 6. Sparkle star trail behind Christmas umbrella parachutes
+    if (this.parachuteStars.length > 0) {
+      c.save();
+      for (const st of this.parachuteStars) {
+        const a = Math.max(0, 1 - st.life / st.maxLife);
+        c.save();
+        c.translate(st.x, st.y);
+        c.rotate(st.rot);
+        c.globalAlpha = a * 0.95;
+        c.fillStyle = st.color;
+        c.beginPath();
+        const r = st.size * (0.65 + 0.35 * Math.sin(this.t * 14 + st.rot));
+        for (let p = 0; p < 8; p++) {
+          const rad = p % 2 === 0 ? r : r * 0.38;
+          const ang = (p / 8) * Math.PI * 2;
+          if (p === 0) c.moveTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
+          else c.lineTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
+        }
+        c.closePath();
+        c.fill();
+        c.restore();
+      }
+      c.restore();
+    }
+
+    // 7. Elves falling & gently parachuting down under their festive red Christmas umbrella!
+    for (const pe of this.parachuteElves) {
+      this.drawDetachedChairElf(
+        c,
+        pe.rider,
+        pe.x,
+        pe.y,
+        pe.dir,
+        pe.scale,
+        pe.swayAng,
+        pe.state === 'fall',
+        pe.chuteOpen,
+        pe.state === 'landed' || pe.state === 'walk'
+      );
+    }
+  }
+
+  private drawDetachedChairElf(
+    c: CanvasRenderingContext2D,
+    rider: ChairRider,
+    x: number,
+    y: number,
+    dir: number,
+    sc: number,
+    tiltAng: number,
+    panicking: boolean,
+    chuteOpen: number,
+    onGround: boolean
+  ) {
+    const spec = ELF_SPECS[rider.style % ELF_SPECS.length];
+    const nightF = this.nightF;
+    const dSign = dir >= 0 ? 1 : -1;
+
+    c.save();
+    c.translate(x, y);
+    c.rotate(tiltAng);
+    c.scale(sc, sc);
+
+    // 1. Mini red Christmas umbrella / parachute (smoothly expands in mid-air!)
+    if (chuteOpen > 0.04) {
+      const open = Math.min(1.08, chuteOpen);
+      const canopyY = -36;
+      const canopyR = 20 * open;
+      const canopyH = 13 * open;
+
+      // Wooden J-handle & slender shaft held up by the elf's hand
+      c.strokeStyle = '#78350F';
+      c.lineWidth = 1.6;
+      c.lineCap = 'round';
+      c.beginPath();
+      c.moveTo(0, -10);
+      c.lineTo(0, canopyY - canopyH - 2);
+      c.stroke();
+
+      // Night golden ambient glow halo at umbrella peak
+      if (nightF > 0.35 && this.softGoldGlow) {
+        c.save();
+        c.globalAlpha = nightF * 0.42 * open;
+        c.drawImage(this.softGoldGlow, -26, canopyY - canopyH - 20, 52, 52);
+        c.restore();
+      }
+
+      // Red scalloped velvet dome with snow-white candy stripes
+      c.fillStyle = '#DC2626';
+      c.beginPath();
+      c.moveTo(-canopyR, canopyY);
+      c.quadraticCurveTo(-canopyR * 0.85, canopyY - canopyH * 1.15, 0, canopyY - canopyH);
+      c.quadraticCurveTo(canopyR * 0.85, canopyY - canopyH * 1.15, canopyR, canopyY);
+      for (let s = 3; s >= 0; s--) {
+        const x1 = -canopyR + (s + 0.5) * (canopyR * 0.5);
+        const x0 = -canopyR + s * (canopyR * 0.5);
+        c.quadraticCurveTo(x1, canopyY - 3.6 * open, x0, canopyY);
+      }
+      c.closePath();
+      c.fill();
+
+      // Alternating crisp white festive panels
+      c.fillStyle = '#F8FAFC';
+      c.beginPath();
+      c.moveTo(-canopyR * 0.48, canopyY - 1.2 * open);
+      c.quadraticCurveTo(-canopyR * 0.36, canopyY - canopyH * 0.9, 0, canopyY - canopyH);
+      c.quadraticCurveTo(canopyR * 0.36, canopyY - canopyH * 0.9, canopyR * 0.48, canopyY - 1.2 * open);
+      c.quadraticCurveTo(0, canopyY - 4.2 * open, -canopyR * 0.48, canopyY - 1.2 * open);
+      c.closePath();
+      c.fill();
+
+      // Gold trim scallops & finial spire
+      c.strokeStyle = '#FBBF24';
+      c.lineWidth = 1.0;
+      c.beginPath();
+      c.moveTo(-canopyR, canopyY);
+      c.lineTo(canopyR, canopyY);
+      c.stroke();
+      c.fillStyle = '#FDE68A';
+      c.beginPath();
+      c.arc(0, canopyY - canopyH - 2.4, 2.0, 0, Math.PI * 2);
+      c.fill();
+
+      // Fluttering golden ribbons from umbrella edges
+      c.strokeStyle = '#FBBF24';
+      c.lineWidth = 0.85;
+      for (const side of [-1, 1]) {
+        const rw = Math.sin(this.t * 9 + side + rider.phase) * 2.5;
+        c.beginPath();
+        c.moveTo(side * canopyR * 0.82, canopyY);
+        c.quadraticCurveTo(side * canopyR * 0.82 + rw, canopyY + 6, side * canopyR * 0.72 - rw, canopyY + 12);
+        c.stroke();
+      }
+    }
+
+    // 2. Frantically kicking skis (or flat skis when landed/gliding!)
+    const kickRate = panicking ? 17 : onGround ? 5 : 4;
+    const kickAmp = panicking ? 0.42 : onGround ? 0.04 : 0.14;
+    const kickAng = Math.sin(this.t * kickRate + rider.phase) * kickAmp;
+    for (const ox of [-2.6, 2.6]) {
+      c.save();
+      c.translate(ox, 5.5);
+      c.rotate(onGround ? 0 : (ox < 0 ? kickAng : -kickAng));
+      c.strokeStyle = rider.skiColor;
+      c.lineWidth = 2.0;
+      c.lineCap = 'round';
+      c.beginPath();
+      if (onGround) {
+        c.moveTo(-dSign * 9, 0.5);
+        c.lineTo(dSign * 8, 0.5);
+        c.quadraticCurveTo(dSign * 11, 0.2, dSign * 12.5, -2.5);
+      } else {
+        c.moveTo(-dSign * 4, -2);
+        c.lineTo(dSign * 6, 8);
+        c.quadraticCurveTo(dSign * 8.5, 10.5, dSign * 11, 9);
+      }
+      c.stroke();
+      c.restore();
+    }
+
+    // 3. Boots
+    const legShift = panicking ? Math.sin(this.t * 17 + rider.phase) * 2.6 : 0;
+    c.fillStyle = spec.boots;
+    c.beginPath();
+    c.roundRect(-4.6 + legShift * 0.5, 1.0, 4.2, 4.8, 1.6);
+    c.roundRect(0.6 - legShift * 0.5, 1.0, 4.2, 4.8, 1.6);
+    c.fill();
+
+    // 4. Tunic torso & belt
+    c.fillStyle = spec.tunic;
+    c.beginPath();
+    c.roundRect(-6.0, -10.5, 12.0, 11.4, 3.6);
+    c.fill();
+    c.fillStyle = spec.belt;
+    c.fillRect(-6.0, -3.5, 12.0, 2.2);
+    c.fillStyle = spec.buckle;
+    c.fillRect(-1.5, -3.7, 3.0, 2.6);
+
+    // 5. Fluttering scarf streaming upward in fall or behind on ground
+    const sWave = Math.sin(this.t * 12 + rider.phase) * 3.0;
+    c.strokeStyle = spec.scarf;
+    c.lineWidth = 2.8;
+    c.lineCap = 'round';
+    c.beginPath();
+    c.moveTo(0, -10.2);
+    if (!onGround) {
+      c.quadraticCurveTo(-dSign * 6, -15 + sWave * 0.4, -dSign * 10, -21 + sWave);
+    } else {
+      c.quadraticCurveTo(-dSign * 6.5, -10 + sWave * 0.4, -dSign * 12.5, -7.5 + sWave);
+    }
+    c.stroke();
+
+    // 6. Raised arm holding umbrella handle OR waving frantically while falling/clinging!
+    if (chuteOpen > 0.06) {
+      c.strokeStyle = spec.tunic;
+      c.lineWidth = 2.8;
+      c.beginPath();
+      c.moveTo(2.5, -9.2);
+      c.lineTo(0, -13.5);
+      c.stroke();
+      c.fillStyle = spec.belt;
+      c.beginPath();
+      c.arc(0, -13.5, 1.7, 0, Math.PI * 2);
+      c.fill();
+    } else if (panicking) {
+      const wAng = Math.sin(this.t * 19 + rider.phase) * 0.55;
+      c.save();
+      c.translate(-dSign * 5.2, -8.5);
+      c.rotate(dSign * 2.25 + wAng);
+      c.strokeStyle = spec.tunic;
+      c.lineWidth = 2.8;
+      c.beginPath();
+      c.moveTo(0, 0);
+      c.lineTo(0, 7.6);
+      c.stroke();
+      c.fillStyle = spec.belt;
+      c.beginPath();
+      c.arc(0, 7.8, 1.8, 0, Math.PI * 2);
+      c.fill();
+      c.restore();
+    }
+
+    // 7. Head, rosy cheeks, eyes & expression
+    c.fillStyle = spec.skin;
+    c.beginPath();
+    c.arc(0, -15.4, 5.4, 0, Math.PI * 2);
+    c.fill();
+    c.fillStyle = 'rgba(244, 114, 134, 0.48)';
+    c.beginPath();
+    c.arc(-2.6, -14.2, 1.1, 0, Math.PI * 2);
+    c.arc(2.6, -14.2, 1.1, 0, Math.PI * 2);
+    c.fill();
+    if (rider.gogglesUp) {
+      c.fillStyle = '#1E293B';
+      for (const ex of [-1.8, 1.8]) {
+        c.beginPath();
+        c.arc(ex, -15.8, panicking ? 1.15 : 0.9, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+    if (panicking) {
+      // Surprised cute "O" mouth while hanging/falling!
+      c.fillStyle = '#7C2D12';
+      c.beginPath();
+      c.arc(0, -13.1, 1.35, 0, Math.PI * 2);
+      c.fill();
+    } else {
+      c.strokeStyle = '#7C2D12';
+      c.lineWidth = 0.85;
+      c.beginPath();
+      c.arc(0, -13.8, 1.6, 0.12 * Math.PI, 0.88 * Math.PI);
+      c.stroke();
+    }
+
+    // 8. Pointed winter hat + goggles
+    const pomSw = Math.sin(this.t * 8 + rider.phase) * 1.6;
+    c.fillStyle = spec.hat;
+    c.beginPath();
+    c.moveTo(-5.8, -18.4);
+    c.lineTo(5.8, -18.4);
+    c.quadraticCurveTo(2.0, -24.5, -dSign * (3.2 + pomSw), -27.2);
+    c.quadraticCurveTo(-3.6, -24.2, -5.8, -18.4);
+    c.closePath();
+    c.fill();
+    c.fillStyle = spec.trim;
+    c.beginPath();
+    c.roundRect(-6.2, -19.8, 12.4, 2.4, 1.2);
+    c.fill();
+    c.beginPath();
+    c.arc(-dSign * (3.2 + pomSw), -27.4, 1.75, 0, Math.PI * 2);
+    c.fill();
+
+    const gY = rider.gogglesUp ? -20.2 : -15.8;
+    c.strokeStyle = '#0F172A';
+    c.lineWidth = 1.1;
+    c.fillStyle = rider.goggleColor;
+    c.beginPath();
+    c.roundRect(-4.6, gY - 2.0, 9.2, 3.8, 1.6);
+    c.fill();
+    c.stroke();
+    c.strokeStyle = nightF > 0.45 ? 'rgba(255, 229, 144, 0.92)' : 'rgba(255, 255, 255, 0.85)';
+    c.lineWidth = 0.95;
+    c.beginPath();
+    c.moveTo(-3.1, gY + 0.9);
+    c.lineTo(-1.0, gY - 1.2);
+    c.moveTo(1.1, gY + 0.9);
+    c.lineTo(2.8, gY - 1.0);
+    c.stroke();
+
+    c.restore();
   }
 }
