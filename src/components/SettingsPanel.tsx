@@ -25,187 +25,13 @@ interface SettingsPanelProps {
   onTrigger: (key: keyof CozyTriggers) => void;
   onTestVibration: () => void;
   isSnowmanStanding: () => boolean;
+  onSantaPreviewChange?: (active: boolean) => void;
   onClose: () => void;
   toast: string | null;
   showToast: (msg: string) => void;
 }
 
 type TabId = 'ambiance' | 'personnages' | 'effets' | 'export';
-
-interface PresetDef {
-  id: string;
-  label: string;
-  emoji: string;
-  desc: string;
-  patch: Partial<CozySettings>;
-}
-
-const PRESETS: PresetDef[] = [
-  {
-    id: 'douce_nuit',
-    label: 'Douce nuit',
-    emoji: '🌙',
-    desc: 'Aurores, neige calme & étoiles',
-    patch: {
-      scene: 6,
-      cycle_on: false,
-      sim_hour: 23,
-      snow_on: true,
-      snow_realistic: true,
-      flake_size: 1,
-      flake_style: 3,
-      density: 35,
-      speed: 35,
-      accum: 35,
-      maxpile: 35,
-      stars_on: true,
-      stars_night: true,
-      stars_freq: 2,
-      stars_speed: 40,
-      stalactites_on: true,
-      stalactite_count: 4,
-      stalactite_opacity: 55,
-      ledge_on: false,
-      tap_plow_on: true,
-      plowfreq: 1,
-      santa_on: true,
-      bell_on: true,
-      santa_freq: 1,
-      santa_gifts: 4,
-      snowman_on: true,
-      elves_on: false,
-      sounds_on: false,
-      vib_bell_on: true,
-      vib_firework_on: true,
-      tilt_snow: true,
-      tilt_man: true,
-      tilt_ledge: true,
-    },
-  },
-  {
-    id: 'blizzard',
-    label: 'Blizzard festif',
-    emoji: '🌨️',
-    desc: 'Tempête & toute la bande active',
-    patch: {
-      scene: 2,
-      cycle_on: false,
-      sim_hour: 21,
-      snow_on: true,
-      snow_realistic: true,
-      flake_size: 2,
-      flake_style: 3,
-      density: 95,
-      speed: 85,
-      accum: 85,
-      maxpile: 75,
-      stars_on: true,
-      stars_night: false,
-      stars_freq: 3,
-      stars_speed: 75,
-      stalactites_on: true,
-      stalactite_count: 9,
-      stalactite_size: 70,
-      stalactite_opacity: 80,
-      tap_plow_on: true,
-      plowfreq: 4,
-      plow_wake: true,
-      santa_on: true,
-      bell_on: true,
-      santa_freq: 3,
-      santa_gifts: 8,
-      snowman_on: true,
-      elves_on: true,
-      elf_mode: 3,
-      elf_count: 3,
-      elf_random_style: true,
-      elf_respawn: 5,
-      elf_interval: 3,
-      sounds_on: false,
-      vib_bell_on: true,
-      vib_firework_on: true,
-      tilt_snow: true,
-      tilt_man: true,
-      tilt_ledge: true,
-    },
-  },
-  {
-    id: 'epure',
-    label: 'Épuré',
-    emoji: '✨',
-    desc: 'Neige douce & bonhomme seul',
-    patch: {
-      scene: 0,
-      cycle_on: true,
-      sim_hour: 0,
-      snow_on: true,
-      snow_realistic: true,
-      flake_size: 0,
-      flake_style: 0,
-      density: 28,
-      speed: 30,
-      accum: 20,
-      maxpile: 20,
-      stars_on: false,
-      stalactites_on: false,
-      ledge_on: false,
-      tap_plow_on: false,
-      plowfreq: 0,
-      santa_on: false,
-      bell_on: false,
-      snowman_on: true,
-      elves_on: false,
-      sounds_on: false,
-      vib_bell_on: false,
-      vib_firework_on: false,
-    },
-  },
-  {
-    id: 'tout',
-    label: 'Tout activé',
-    emoji: '🎄',
-    desc: 'Magie complète sur tout l’écran',
-    patch: {
-      cycle_on: true,
-      sim_hour: 0,
-      snow_on: true,
-      snow_realistic: true,
-      flake_size: 1,
-      flake_style: 3,
-      density: 60,
-      speed: 50,
-      accum: 55,
-      maxpile: 45,
-      stars_on: true,
-      stars_night: false,
-      stars_freq: 2,
-      stalactites_on: true,
-      stalactite_count: 6,
-      stalactite_opacity: 65,
-      ledge_on: true,
-      tap_plow_on: true,
-      plowfreq: 3,
-      plow_wake: true,
-      santa_on: true,
-      bell_on: true,
-      santa_freq: 2,
-      santa_gifts: 6,
-      snowman_on: true,
-      elves_on: true,
-      elf_mode: 3,
-      elf_count: 0,
-      elf_random_style: true,
-      elf_respawn: 7,
-      elf_interval: 6,
-      sounds_on: false,
-      vib_bell_on: true,
-      vib_firework_on: true,
-      tilt_snow: true,
-      tilt_man: true,
-      tilt_ledge: true,
-    },
-  },
-];
 
 interface TabDef {
   id: TabId;
@@ -371,6 +197,7 @@ const Card: React.FC<{
   status?: string;
   statusActive?: boolean;
   dimBodyWhenOff?: boolean;
+  transparentChrome?: boolean;
   children: React.ReactNode;
 }> = ({
   title,
@@ -381,6 +208,7 @@ const Card: React.FC<{
   status,
   statusActive,
   dimBodyWhenOff = true,
+  transparentChrome = false,
   children,
 }) => {
   const isOff = switchChecked === false;
@@ -388,26 +216,35 @@ const Card: React.FC<{
 
   return (
     <div
-      className="mb-3 rounded-[20px] transition-[background-color,border-color,box-shadow] duration-200"
+      className="mb-3 rounded-[20px] transition-[background-color,border-color,box-shadow,opacity] duration-200"
       style={{
-        background: open
-          ? 'linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.065) 100%)'
-          : isOff
-            ? 'rgba(255, 255, 255, 0.04)'
-            : 'rgba(255, 255, 255, 0.075)',
-        border: `1px solid ${
-          open
-            ? 'rgba(255, 217, 125, 0.48)'
+        background: transparentChrome
+          ? 'transparent'
+          : open
+            ? 'linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.065) 100%)'
             : isOff
-              ? 'rgba(248, 113, 113, 0.24)'
-              : 'rgba(255, 217, 125, 0.2)'
-        }`,
-        boxShadow: open
-          ? '0 10px 26px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.12)'
-          : '0 4px 12px rgba(0, 0, 0, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.06)',
+              ? 'rgba(255, 255, 255, 0.04)'
+              : 'rgba(255, 255, 255, 0.075)',
+        border: transparentChrome
+          ? '1px solid transparent'
+          : `1px solid ${
+              open
+                ? 'rgba(255, 217, 125, 0.48)'
+                : isOff
+                  ? 'rgba(248, 113, 113, 0.24)'
+                  : 'rgba(255, 217, 125, 0.2)'
+            }`,
+        boxShadow: transparentChrome
+          ? 'none'
+          : open
+            ? '0 10px 26px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.12)'
+            : '0 4px 12px rgba(0, 0, 0, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.06)',
       }}
     >
-      <div className="flex w-full items-center justify-between gap-2 px-4 py-3.5">
+      <div
+        className="flex w-full items-center justify-between gap-2 px-4 py-3.5 transition-opacity duration-150"
+        style={{ opacity: transparentChrome ? 0.08 : 1 }}
+      >
         <button
           type="button"
           aria-expanded={open}
@@ -467,7 +304,12 @@ const Card: React.FC<{
       </div>
       <div className="cozy-accordion-grid" data-open={open ? 'true' : 'false'}>
         <div className="cozy-accordion-inner">
-          <div className="border-t border-white/10 px-4 pt-3 pb-4">
+          <div
+            className="px-4 pt-3 pb-4 transition-[border-color] duration-150"
+            style={{
+              borderTop: transparentChrome ? '1px solid transparent' : '1px solid rgba(255,255,255,0.1)',
+            }}
+          >
             {bodyDimmed && (
               <p className="mb-2.5 rounded-[12px] border border-white/10 bg-black/25 px-3 py-2 text-[12px] text-[#BDD1C8]">
                 Désactivé — active l&apos;interrupteur sur le titre pour ajuster ces réglages.
@@ -515,12 +357,68 @@ const SliderRow: React.FC<{
   max: number;
   format?: (v: number) => string;
   onChange: (val: number) => void;
-}> = ({ label, value, min = 0, max, format, onChange }) => {
+  onDragStateChange?: (dragging: boolean) => void;
+  previewDimmed?: boolean;
+  previewActive?: boolean;
+}> = ({
+  label,
+  value,
+  min = 0,
+  max,
+  format,
+  onChange,
+  onDragStateChange,
+  previewDimmed = false,
+  previewActive = false,
+}) => {
   const [dragging, setDragging] = useState(false);
+  const draggingRef = useRef(false);
+  const cbRef = useRef(onDragStateChange);
+  cbRef.current = onDragStateChange;
+
+  const setDrag = (next: boolean) => {
+    if (draggingRef.current === next) return;
+    draggingRef.current = next;
+    setDragging(next);
+    cbRef.current?.(next);
+  };
+
+  useEffect(() => {
+    if (!dragging) return;
+    const end = () => setDrag(false);
+    window.addEventListener('pointerup', end, { capture: true });
+    window.addEventListener('pointercancel', end, { capture: true });
+    window.addEventListener('mouseup', end, { capture: true });
+    window.addEventListener('touchend', end, { capture: true });
+    return () => {
+      window.removeEventListener('pointerup', end, { capture: true });
+      window.removeEventListener('pointercancel', end, { capture: true });
+      window.removeEventListener('mouseup', end, { capture: true });
+      window.removeEventListener('touchend', end, { capture: true });
+    };
+  }, [dragging]);
+
+  useEffect(() => {
+    return () => {
+      if (draggingRef.current) {
+        draggingRef.current = false;
+        cbRef.current?.(false);
+      }
+    };
+  }, []);
+
   const display = format ? format(value) : `${value} %`;
   const pct = ((value - min) / Math.max(1, max - min)) * 100;
   return (
-    <div className="mt-3 mb-1.5 rounded-[12px] px-1 py-0.5 transition-colors hover:bg-white/[0.03]">
+    <div
+      className="mt-3 mb-1.5 rounded-[14px] px-2 py-1.5 transition-all duration-150 hover:bg-white/[0.03]"
+      style={{
+        opacity: previewDimmed ? 0.08 : 1,
+        backgroundColor: previewActive ? 'rgba(8, 25, 23, 0.84)' : undefined,
+        border: previewActive ? '1px solid rgba(255, 217, 125, 0.5)' : '1px solid transparent',
+        boxShadow: previewActive ? '0 8px 24px rgba(0, 0, 0, 0.45)' : undefined,
+      }}
+    >
       <div className="mb-1.5 flex items-center justify-between gap-2 text-[13.5px] text-[#E9F2EE]">
         <span className="truncate">{label}</span>
         <span
@@ -540,10 +438,12 @@ const SliderRow: React.FC<{
         min={min}
         max={max}
         value={value}
-        onPointerDown={() => setDragging(true)}
-        onPointerUp={() => setDragging(false)}
-        onPointerCancel={() => setDragging(false)}
-        onBlur={() => setDragging(false)}
+        onPointerDown={() => setDrag(true)}
+        onPointerUp={() => setDrag(false)}
+        onPointerCancel={() => setDrag(false)}
+        onMouseUp={() => setDrag(false)}
+        onTouchEnd={() => setDrag(false)}
+        onBlur={() => setDrag(false)}
         onChange={(e) => onChange(Number(e.target.value))}
         className="cozy-slider w-full cursor-pointer"
         style={{
@@ -746,6 +646,254 @@ const HorizontalPreviewCarousel: React.FC<{
   </div>
 );
 
+const PhotoCropModal: React.FC<{
+  src: string;
+  onCancel: () => void;
+  onConfirm: (croppedDataUrl: string) => void;
+}> = ({ src, onCancel, onConfirm }) => {
+  const [nat, setNat] = useState<{ w: number; h: number } | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const [panX, setPanX] = useState(0);
+  const [panY, setPanY] = useState(0);
+  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+
+  const screenAspect = Math.max(
+    0.42,
+    Math.min(2.2, (typeof window !== 'undefined' ? window.innerWidth : 1080) / Math.max(1, typeof window !== 'undefined' ? window.innerHeight : 1920))
+  );
+  const maxBoxW = 330;
+  const maxBoxH = 310;
+  let frameW = maxBoxW;
+  let frameH = frameW / screenAspect;
+  if (frameH > maxBoxH) {
+    frameH = maxBoxH;
+    frameW = frameH * screenAspect;
+  }
+
+  const coverScale = nat ? Math.max(frameW / nat.w, frameH / nat.h) : 1;
+  const drawW = nat ? nat.w * coverScale * zoom : frameW;
+  const drawH = nat ? nat.h * coverScale * zoom : frameH;
+  const maxPanX = Math.max(0, (drawW - frameW) * 0.5);
+  const maxPanY = Math.max(0, (drawH - frameH) * 0.5);
+
+  const clampPan = (x: number, y: number, z = zoom) => {
+    if (!nat) return { x: 0, y: 0 };
+    const dw = nat.w * coverScale * z;
+    const dh = nat.h * coverScale * z;
+    const mx = Math.max(0, (dw - frameW) * 0.5);
+    const my = Math.max(0, (dh - frameH) * 0.5);
+    return {
+      x: Math.max(-mx, Math.min(mx, x)),
+      y: Math.max(-my, Math.min(my, y)),
+    };
+  };
+
+  useEffect(() => {
+    const c = clampPan(panX, panY, zoom);
+    if (c.x !== panX) setPanX(c.x);
+    if (c.y !== panY) setPanY(c.y);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [zoom, nat]);
+
+  const nudge = (dxFrac: number, dyFrac: number) => {
+    const stepX = Math.max(16, maxPanX * 0.25) * dxFrac;
+    const stepY = Math.max(16, maxPanY * 0.25) * dyFrac;
+    const c = clampPan(panX + stepX, panY + stepY);
+    setPanX(c.x);
+    setPanY(c.y);
+  };
+
+  const applyCrop = () => {
+    const img = imgRef.current;
+    if (!img || !nat) return;
+    const outMaxSide = 1920;
+    const outW = screenAspect >= 1 ? outMaxSide : Math.round(outMaxSide * screenAspect);
+    const outH = screenAspect >= 1 ? Math.round(outMaxSide / screenAspect) : outMaxSide;
+    const canvas = document.createElement('canvas');
+    canvas.width = outW;
+    canvas.height = outH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
+    const scaleToNat = 1 / (coverScale * zoom);
+    const srcW = frameW * scaleToNat;
+    const srcH = frameH * scaleToNat;
+    const srcX = Math.max(0, Math.min(nat.w - srcW, (nat.w - srcW) * 0.5 - panX * scaleToNat));
+    const srcY = Math.max(0, Math.min(nat.h - srcH, (nat.h - srcH) * 0.5 - panY * scaleToNat));
+    ctx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, outW, outH);
+    onConfirm(canvas.toDataURL('image/jpeg', 0.9));
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-md"
+      style={{ backgroundColor: 'rgba(4, 12, 14, 0.82)' }}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div
+        className="flex w-full max-w-[390px] flex-col gap-3 rounded-[24px] p-4 shadow-2xl"
+        style={{
+          background: 'linear-gradient(180deg, rgba(14, 42, 37, 0.97) 0%, rgba(8, 24, 23, 0.98) 100%)',
+          border: '1px solid rgba(255, 217, 125, 0.42)',
+        }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-[16px] font-bold text-[#FFE39A]">✂️ Recadrer le fond d&apos;écran</h2>
+            <p className="text-[11.5px] text-[#9FBAB0]">Glisse la photo ou utilise les flèches pour la décaler</p>
+          </div>
+          <button
+            type="button"
+            onClick={onCancel}
+            aria-label="Annuler le recadrage"
+            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-white/10 text-[#FFE39A] hover:bg-white/20"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="flex justify-center">
+          <div
+            className="relative touch-none overflow-hidden rounded-[16px] bg-black/60 shadow-inner select-none"
+            style={{
+              width: frameW,
+              height: frameH,
+              border: '1.5px solid rgba(255, 217, 125, 0.65)',
+              cursor: dragRef.current ? 'grabbing' : 'grab',
+            }}
+            onPointerDown={(e) => {
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // ignore
+              }
+              dragRef.current = { startX: e.clientX, startY: e.clientY, origX: panX, origY: panY };
+            }}
+            onPointerMove={(e) => {
+              if (!dragRef.current) return;
+              const nx = dragRef.current.origX + (e.clientX - dragRef.current.startX);
+              const ny = dragRef.current.origY + (e.clientY - dragRef.current.startY);
+              const c = clampPan(nx, ny);
+              setPanX(c.x);
+              setPanY(c.y);
+            }}
+            onPointerUp={(e) => {
+              dragRef.current = null;
+              try {
+                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                }
+              } catch {
+                // ignore
+              }
+            }}
+            onPointerCancel={() => {
+              dragRef.current = null;
+            }}
+          >
+            <img
+              ref={imgRef}
+              src={src}
+              alt="Aperçu du recadrage"
+              draggable={false}
+              onLoad={(e) => {
+                const el = e.currentTarget;
+                setNat({ w: el.naturalWidth || 1, h: el.naturalHeight || 1 });
+              }}
+              style={{
+                position: 'absolute',
+                left: '50%',
+                top: '50%',
+                width: drawW,
+                height: drawH,
+                maxWidth: 'none',
+                maxHeight: 'none',
+                transform: `translate(calc(-50% + ${panX}px), calc(-50% + ${panY}px))`,
+                pointerEvents: 'none',
+              }}
+            />
+            {/* Subtle rule-of-thirds overlay */}
+            <div className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3">
+              {Array.from({ length: 9 }).map((_, idx) => (
+                <div key={idx} className="border border-white/15" />
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="rounded-[14px] bg-black/25 px-3 py-2">
+          <div className="mb-1 flex items-center justify-between text-[12px] text-[#DCEAE4]">
+            <span>Zoom</span>
+            <span className="font-bold text-[#FFE39A] tabular-nums">{Math.round(zoom * 100)} %</span>
+          </div>
+          <input
+            type="range"
+            min={100}
+            max={300}
+            value={Math.round(zoom * 100)}
+            onChange={(e) => setZoom(Number(e.target.value) / 100)}
+            className="cozy-slider w-full cursor-pointer"
+            style={{
+              background: `linear-gradient(to right, #F4B844 0%, #FFE39A ${((zoom - 1) / 2) * 100}%, rgba(255,255,255,0.16) ${((zoom - 1) / 2) * 100}%, rgba(255,255,255,0.16) 100%)`,
+            }}
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-center gap-1.5">
+          {[
+            { label: '← Gauche', dx: 1, dy: 0 },
+            { label: 'Droite →', dx: -1, dy: 0 },
+            { label: '↑ Haut', dx: 0, dy: 1 },
+            { label: '↓ Bas', dx: 0, dy: -1 },
+          ].map((btn) => (
+            <button
+              key={btn.label}
+              type="button"
+              onClick={() => nudge(btn.dx, btn.dy)}
+              className="cursor-pointer rounded-full border border-white/15 bg-white/10 px-2.5 py-1 text-[11.5px] font-semibold text-[#E9F2EE] transition hover:bg-white/20 active:scale-95"
+            >
+              {btn.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => {
+              setZoom(1);
+              setPanX(0);
+              setPanY(0);
+            }}
+            className="cursor-pointer rounded-full border border-[#FFD97D]/40 bg-[#FFD97D]/15 px-2.5 py-1 text-[11.5px] font-semibold text-[#FFE39A] transition hover:bg-[#FFD97D]/25 active:scale-95"
+          >
+            Centrer
+          </button>
+        </div>
+
+        <div className="mt-1 flex gap-2">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="flex-1 cursor-pointer rounded-[14px] border border-white/15 bg-white/10 py-2.5 text-[13px] font-bold text-[#E9F2EE] transition hover:bg-white/15 active:scale-[0.98]"
+          >
+            Annuler
+          </button>
+          <button
+            type="button"
+            disabled={!nat}
+            onClick={applyCrop}
+            className="flex-1 cursor-pointer rounded-[14px] py-2.5 text-[13px] font-bold text-[#0B211A] shadow-lg transition hover:brightness-110 active:scale-[0.98] disabled:opacity-50"
+            style={{ background: 'linear-gradient(135deg, #FFE39A 0%, #F0B43E 100%)' }}
+          >
+            Appliquer le fond
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   settings,
   onUpdate,
@@ -753,6 +901,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onTrigger,
   onTestVibration,
   isSnowmanStanding,
+  onSantaPreviewChange,
   onClose,
   toast,
   showToast,
@@ -761,7 +910,18 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [activeTab, setActiveTab] = useState<TabId>('ambiance');
   const [openSection, setOpenSection] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [activePreset, setActivePreset] = useState<string | null>(null);
+  const [pendingCropUrl, setPendingCropUrl] = useState<string | null>(null);
+  const [activePreviewSlider, setActivePreviewSlider] = useState<
+    null | 'santa_height' | 'bell_x' | 'bell_y' | 'bell_cord' | 'stalactite_size' | 'stalactite_opacity'
+  >(null);
+  const previewActive = activePreviewSlider !== null;
+
+  useEffect(() => {
+    onSantaPreviewChange?.(activePreviewSlider === 'santa_height');
+    return () => {
+      onSantaPreviewChange?.(false);
+    };
+  }, [activePreviewSlider, onSantaPreviewChange]);
 
   const normalizedQuery = normalizeSearch(searchQuery);
   const isSearching = normalizedQuery.length > 0;
@@ -792,19 +952,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   };
 
   const handleUpdate = <K extends keyof CozySettings>(key: K, value: CozySettings[K]) => {
-    setActivePreset(null);
     onUpdate(key, value);
   };
 
   const handleUpdateMany = (patch: Partial<CozySettings>) => {
-    setActivePreset(null);
     onUpdateMany(patch);
-  };
-
-  const applyPreset = (preset: PresetDef) => {
-    setActivePreset(preset.id);
-    onUpdateMany(preset.patch);
-    showToast(`Ambiance « ${preset.label} » appliquée`);
   };
 
   const toggleStarColor = (idx: number) => {
@@ -854,8 +1006,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     reader.onload = () => {
       const result = reader.result;
       if (typeof result === 'string') {
-        handleUpdateMany({ bgDataUrl: result, hasbg: true });
-        showToast('Photo enregistrée');
+        setPendingCropUrl(result);
       }
     };
     reader.onerror = () => showToast('Impossible de lire cette photo');
@@ -906,32 +1057,49 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
   return (
     <div
-      className="cozy-backdrop-in fixed inset-0 z-30 flex justify-end backdrop-blur-[2px]"
-      style={{ backgroundColor: 'rgba(4, 12, 14, 0.42)' }}
+      className={`cozy-backdrop-in fixed inset-0 z-30 flex justify-end transition-all duration-200 ${
+        previewActive ? '' : 'backdrop-blur-[2px]'
+      }`}
+      style={{ backgroundColor: previewActive ? 'rgba(4, 12, 14, 0.0)' : 'rgba(4, 12, 14, 0.42)' }}
       onClick={onClose}
     >
       <div
-        className="cozy-panel-in relative flex h-full w-full max-w-[440px] flex-col border-l border-[#FFD97D]/20 shadow-2xl backdrop-blur-xl"
+        className={`cozy-panel-in relative flex h-full w-full max-w-[440px] flex-col transition-all duration-200 ${
+          previewActive ? '' : 'border-l border-[#FFD97D]/20 shadow-2xl backdrop-blur-xl'
+        }`}
         style={{
-          background:
-            'radial-gradient(ellipse at 85% 0%, rgba(255, 217, 125, 0.14) 0%, transparent 45%), radial-gradient(ellipse at 0% 30%, rgba(16, 185, 129, 0.1) 0%, transparent 50%), linear-gradient(180deg, rgba(11, 35, 31, 0.9) 0%, rgba(7, 21, 22, 0.94) 100%)',
-          boxShadow: '-18px 0 50px rgba(0, 0, 0, 0.5)',
+          background: previewActive
+            ? 'transparent'
+            : 'radial-gradient(ellipse at 85% 0%, rgba(255, 217, 125, 0.14) 0%, transparent 45%), radial-gradient(ellipse at 0% 30%, rgba(16, 185, 129, 0.1) 0%, transparent 50%), linear-gradient(180deg, rgba(11, 35, 31, 0.9) 0%, rgba(7, 21, 22, 0.94) 100%)',
+          boxShadow: previewActive ? 'none' : '-18px 0 50px rgba(0, 0, 0, 0.5)',
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Top bar: title + close + presets + search + 4 tabs */}
+        {/* Top bar: logo + title + close + search + 4 tabs */}
         <div
-          className="shrink-0 border-b border-white/10 px-4 pt-3.5 pb-2.5"
-          style={{ backgroundColor: 'rgba(8, 25, 23, 0.65)' }}
+          className="shrink-0 border-b border-white/10 px-4 pt-3.5 pb-2.5 transition-opacity duration-150"
+          style={{
+            backgroundColor: previewActive ? 'transparent' : 'rgba(8, 25, 23, 0.65)',
+            borderColor: previewActive ? 'transparent' : undefined,
+            opacity: previewActive ? 0.05 : 1,
+          }}
         >
           <div className="mb-3 flex items-center justify-between gap-2">
-            <div>
-              <h1 className="text-[20px] font-bold leading-tight tracking-[-0.01em] text-[#FFE39A]">
-                🎄 Cozy Neige
-              </h1>
-              <p className="text-[11.5px] text-[#9FBAB0]">
-                Ambiance &amp; réglages du fond d&apos;écran
-              </p>
+            <div className="flex items-center gap-2.5">
+              <img
+                src="/assets/cozy_neige_logo.png"
+                alt="Cozy Neige"
+                referrerPolicy="no-referrer"
+                className="h-10 w-10 shrink-0 rounded-xl shadow-md ring-1 ring-[#FFD97D]/45"
+              />
+              <div>
+                <h1 className="text-[20px] font-bold leading-tight tracking-[-0.01em] text-[#FFE39A]">
+                  Cozy Neige
+                </h1>
+                <p className="text-[11.5px] text-[#9FBAB0]">
+                  Ambiance &amp; réglages du fond d&apos;écran
+                </p>
+              </div>
             </div>
             <button
               type="button"
@@ -945,58 +1113,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             >
               <X className="h-4.5 w-4.5" />
             </button>
-          </div>
-
-          {/* 1-click presets */}
-          <div className="mb-2.5 grid grid-cols-2 gap-1.5">
-            {PRESETS.map((preset) => {
-              const selected = activePreset === preset.id;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => applyPreset(preset)}
-                  className={`cozy-action-btn flex cursor-pointer items-center gap-2 rounded-[14px] px-2.5 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFD97D]/70 ${
-                    selected ? 'cozy-pulse-once' : ''
-                  }`}
-                  style={{
-                    background: selected
-                      ? 'linear-gradient(135deg, rgba(255, 217, 125, 0.28) 0%, rgba(16, 185, 129, 0.14) 100%)'
-                      : 'rgba(255, 255, 255, 0.065)',
-                    border: `1px solid ${
-                      selected ? 'rgba(255, 217, 125, 0.72)' : 'rgba(255, 255, 255, 0.11)'
-                    }`,
-                    boxShadow: selected
-                      ? '0 4px 16px rgba(255, 217, 125, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.2)'
-                      : 'inset 0 1px 0 rgba(255, 255, 255, 0.05)',
-                  }}
-                >
-                  <span className="text-[16px] leading-none">{preset.emoji}</span>
-                  <span className="min-w-0 flex-1">
-                    <span
-                      className="block truncate text-[12px] font-bold leading-tight"
-                      style={{ color: selected ? '#FFE39A' : '#F1F6F4' }}
-                    >
-                      {preset.label}
-                    </span>
-                    <span className="block truncate text-[10px] text-[#9FBAB0]">
-                      {preset.desc}
-                    </span>
-                  </span>
-                  {selected && (
-                    <span
-                      className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full"
-                      style={{
-                        background: 'linear-gradient(135deg, #FFE39A 0%, #F0B43E 100%)',
-                        color: '#0B211A',
-                      }}
-                    >
-                      <Check className="h-3 w-3 stroke-[3]" />
-                    </span>
-                  )}
-                </button>
-              );
-            })}
           </div>
 
           {/* Search bar */}
@@ -1401,6 +1517,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               switchChecked={settings.santa_on}
               onSwitchChange={(v) => handleUpdate('santa_on', v)}
               dimBodyWhenOff={false}
+              transparentChrome={previewActive}
             >
               <div
                 aria-disabled={!settings.santa_on}
@@ -1408,98 +1525,123 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   !settings.santa_on ? 'pointer-events-none select-none opacity-40' : ''
                 }
               >
-                {!settings.santa_on && (
-                  <p className="mb-2 rounded-[12px] border border-white/10 bg-black/20 px-3 py-1.5 text-[12px] text-[#C8D6CE]">
-                    Traîneau désactivé — active l&apos;interrupteur du titre pour régler le Père Noël.
-                  </p>
-                )}
-                <SettingImage src="/assets/arrival_1.png" alt="Le Père Noël" />
-                <SliderRow
-                  label="Fréquence de passage"
-                  value={settings.santa_freq}
-                  max={3}
-                  format={freqLabel4}
-                  onChange={(v) => handleUpdate('santa_freq', v)}
-                />
-                <SliderRow
-                  label="Vitesse du traîneau"
-                  value={settings.santa_speed}
-                  max={100}
-                  format={(v) => `${100 + 2 * v} dp/s`}
-                  onChange={(v) => handleUpdate('santa_speed', v)}
-                />
+                <div className="transition-opacity duration-150" style={{ opacity: previewActive ? 0.06 : 1 }}>
+                  {!settings.santa_on && (
+                    <p className="mb-2 rounded-[12px] border border-white/10 bg-black/20 px-3 py-1.5 text-[12px] text-[#C8D6CE]">
+                      Traîneau désactivé — active l&apos;interrupteur du titre pour régler le Père Noël.
+                    </p>
+                  )}
+                  <SettingImage src="/assets/arrival_1.png" alt="Le Père Noël" />
+                  <SliderRow
+                    label="Fréquence de passage"
+                    value={settings.santa_freq}
+                    max={3}
+                    format={freqLabel4}
+                    onChange={(v) => handleUpdate('santa_freq', v)}
+                  />
+                  <SliderRow
+                    label="Vitesse du traîneau"
+                    value={settings.santa_speed}
+                    max={100}
+                    format={(v) => `${100 + 2 * v} dp/s`}
+                    onChange={(v) => handleUpdate('santa_speed', v)}
+                  />
+                </div>
                 <SliderRow
                   label="Hauteur du passage"
                   value={settings.santa_height}
                   max={100}
                   format={(v) => `${5 + Math.floor((55 * v) / 100)} % de l’écran`}
                   onChange={(v) => handleUpdate('santa_height', v)}
+                  onDragStateChange={(d) => setActivePreviewSlider(d ? 'santa_height' : null)}
+                  previewDimmed={previewActive && activePreviewSlider !== 'santa_height'}
+                  previewActive={activePreviewSlider === 'santa_height'}
                 />
-                <SliderRow
-                  label="Nombre de cadeaux"
-                  value={settings.santa_gifts}
-                  min={1}
-                  max={10}
-                  format={(v) => `${v}`}
-                  onChange={(v) => handleUpdate('santa_gifts', v)}
-                />
-                <ActionButton
-                  label="Faire passer le traîneau maintenant"
-                  color="#C62828"
-                  onClick={() => {
-                    onTrigger('call_santa');
-                    showToast('Le traîneau passe dans le ciel !');
-                  }}
-                />
+                <div className="transition-opacity duration-150" style={{ opacity: previewActive ? 0.06 : 1 }}>
+                  <SliderRow
+                    label="Nombre de cadeaux"
+                    value={settings.santa_gifts}
+                    min={1}
+                    max={10}
+                    format={(v) => `${v}`}
+                    onChange={(v) => handleUpdate('santa_gifts', v)}
+                  />
+                  <ActionButton
+                    label="Faire passer le traîneau maintenant"
+                    color="#C62828"
+                    onClick={() => {
+                      onTrigger('call_santa');
+                      showToast('Le traîneau passe dans le ciel !');
+                    }}
+                  />
+                </div>
               </div>
 
-              <div className="my-3 border-t border-white/15 pt-2">
-                <ToggleRow
-                  label="Cloche / boule interactive"
-                  checked={settings.bell_on}
-                  onChange={(v) => handleUpdate('bell_on', v)}
-                />
+              <div
+                className="my-3 pt-2 transition-[border-color] duration-150"
+                style={{ borderTop: previewActive ? '1px solid transparent' : '1px solid rgba(255,255,255,0.15)' }}
+              >
+                <div className="transition-opacity duration-150" style={{ opacity: previewActive ? 0.06 : 1 }}>
+                  <ToggleRow
+                    label="Cloche / boule interactive"
+                    checked={settings.bell_on}
+                    onChange={(v) => handleUpdate('bell_on', v)}
+                  />
+                </div>
                 <div
                   aria-disabled={!settings.bell_on}
                   className={
                     !settings.bell_on ? 'pointer-events-none select-none opacity-40' : ''
                   }
                 >
-                  <p className="mt-1.5 mb-1 text-[14px] text-[#F3F7F4]">
-                    Cloches, grelots (10) &amp; boules de Noël (5)
-                  </p>
-                  <HorizontalPreviewCarousel
-                    kind="bell"
-                    options={BELL_STYLE_OPTIONS}
-                    value={settings.bell_style}
-                    onChange={(v) => handleUpdate('bell_style', v)}
-                  />
+                  <div className="transition-opacity duration-150" style={{ opacity: previewActive ? 0.06 : 1 }}>
+                    <p className="mt-1.5 mb-1 text-[14px] text-[#F3F7F4]">
+                      Cloches, grelots (10) &amp; boules de Noël (5)
+                    </p>
+                    <HorizontalPreviewCarousel
+                      kind="bell"
+                      options={BELL_STYLE_OPTIONS}
+                      value={settings.bell_style}
+                      onChange={(v) => handleUpdate('bell_style', v)}
+                    />
+                  </div>
                   <SliderRow
                     label="Position horizontale (gauche ↔ droite)"
                     value={settings.bell_x}
                     max={100}
                     onChange={(v) => handleUpdate('bell_x', v)}
+                    onDragStateChange={(d) => setActivePreviewSlider(d ? 'bell_x' : null)}
+                    previewDimmed={previewActive && activePreviewSlider !== 'bell_x'}
+                    previewActive={activePreviewSlider === 'bell_x'}
                   />
                   <SliderRow
                     label="Hauteur sur l'écran (haut ↔ bas)"
                     value={settings.bell_y}
                     max={90}
                     onChange={(v) => handleUpdate('bell_y', v)}
+                    onDragStateChange={(d) => setActivePreviewSlider(d ? 'bell_y' : null)}
+                    previewDimmed={previewActive && activePreviewSlider !== 'bell_y'}
+                    previewActive={activePreviewSlider === 'bell_y'}
                   />
                   <SliderRow
                     label="Longueur de la ficelle"
                     value={settings.bell_cord}
                     max={100}
                     onChange={(v) => handleUpdate('bell_cord', v)}
+                    onDragStateChange={(d) => setActivePreviewSlider(d ? 'bell_cord' : null)}
+                    previewDimmed={previewActive && activePreviewSlider !== 'bell_cord'}
+                    previewActive={activePreviewSlider === 'bell_cord'}
                   />
                 </div>
               </div>
-              <Note>
-                Le Père Noël traverse le ciel en traîneau avec ses rennes et laisse tomber des cadeaux.
-                Appuie sur la cloche ou la boule à neige à l&apos;endroit choisi sur l&apos;écran pour
-                lancer son passage, ou sur un cadeau au sol pour le faire exploser en feu
-                d&apos;artifice multicolore !
-              </Note>
+              <div className="transition-opacity duration-150" style={{ opacity: previewActive ? 0.06 : 1 }}>
+                <Note>
+                  Le Père Noël traverse le ciel en traîneau avec ses rennes et laisse tomber des cadeaux.
+                  Appuie sur la cloche ou la boule à neige à l&apos;endroit choisi sur l&apos;écran pour
+                  lancer son passage, ou sur un cadeau au sol pour le faire exploser en feu
+                  d&apos;artifice multicolore !
+                </Note>
+              </div>
             </Card>
           )}
 
@@ -1595,7 +1737,16 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 Action des lutins
               </p>
               <ChoiceGrid
-                options={['Boules de neige', 'Bonhomme de neige', 'Pousser bonhomme', 'Au hasard']}
+                options={[
+                  'Boules de neige',
+                  'Bonhomme de neige',
+                  'Pousser bonhomme',
+                  'Au hasard',
+                  'Pêche sur glace',
+                  'Feu de camp',
+                  'Patin à glace',
+                  'Bataille (2 équipes)',
+                ]}
                 value={settings.elf_mode}
                 cols={2}
                 onChange={(v) => handleUpdate('elf_mode', v)}
@@ -1651,9 +1802,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               />
               <Note>
                 Les lutins peuvent lancer des boules de neige, construire un bonhomme de neige
-                classique différent du tien ou pousser le bonhomme de neige un peu à droite et à
-                gauche au sol avant de repartir. À deux, deux
-                modèles différents s&apos;entraident !
+                classique différent du tien, pousser le bonhomme, pêcher sur glace, préparer un feu
+                de camp ou faire du patin à glace avec pirouettes et dérapages. À plusieurs, ils
+                se coordonnent et interagissent avec le bonhomme de neige !
               </Note>
             </Card>
           )}
@@ -1668,47 +1819,58 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               onToggle={() => toggleSection('stalactites')}
               switchChecked={settings.stalactites_on}
               onSwitchChange={(v) => handleUpdate('stalactites_on', v)}
+              transparentChrome={previewActive}
             >
-              <p className="mt-1 mb-1 text-[14px] text-[#F3F7F4]">
-                Style des stalactites
-              </p>
-              <ChoiceGrid
-                options={STALACTITE_STYLE_OPTIONS}
-                value={settings.stalactite_style}
-                cols={2}
-                onChange={(v) => handleUpdate('stalactite_style', v)}
-              />
-              <SliderRow
-                label="Quantité de stalactites"
-                value={settings.stalactite_count}
-                max={12}
-                format={(v) => `${2 + v}`}
-                onChange={(v) => handleUpdate('stalactite_count', v)}
-              />
+              <div className="transition-opacity duration-150" style={{ opacity: previewActive ? 0.06 : 1 }}>
+                <p className="mt-1 mb-1 text-[14px] text-[#F3F7F4]">
+                  Style des stalactites
+                </p>
+                <ChoiceGrid
+                  options={STALACTITE_STYLE_OPTIONS}
+                  value={settings.stalactite_style}
+                  cols={2}
+                  onChange={(v) => handleUpdate('stalactite_style', v)}
+                />
+                <SliderRow
+                  label="Quantité de stalactites"
+                  value={settings.stalactite_count}
+                  max={12}
+                  format={(v) => `${2 + v}`}
+                  onChange={(v) => handleUpdate('stalactite_count', v)}
+                />
+              </div>
               <SliderRow
                 label="Taille des stalactites"
                 value={settings.stalactite_size}
                 max={100}
                 format={(v) => `${50 + v} %`}
                 onChange={(v) => handleUpdate('stalactite_size', v)}
+                onDragStateChange={(d) => setActivePreviewSlider(d ? 'stalactite_size' : null)}
+                previewDimmed={previewActive && activePreviewSlider !== 'stalactite_size'}
+                previewActive={activePreviewSlider === 'stalactite_size'}
               />
               <SliderRow
                 label="Transparence des stalactites"
                 value={settings.stalactite_opacity}
                 max={100}
                 onChange={(v) => handleUpdate('stalactite_opacity', v)}
+                onDragStateChange={(d) => setActivePreviewSlider(d ? 'stalactite_opacity' : null)}
+                previewDimmed={previewActive && activePreviewSlider !== 'stalactite_opacity'}
+                previewActive={activePreviewSlider === 'stalactite_opacity'}
               />
-              <SliderRow
-                label="Délai de régénération"
-                value={settings.stalactite_regen}
-                max={115}
-                format={(v) => `${5 + v} s`}
-                onChange={(v) => handleUpdate('stalactite_regen', v)}
-              />
-              <Note>
-                Touche ou glisse sur une stalactite pour la faire tomber : elle se brise en éclats de
-                glace sur le sol.
-              </Note>
+              <div className="transition-opacity duration-150" style={{ opacity: previewActive ? 0.06 : 1 }}>
+                <SliderRow
+                  label="Délai de régénération"
+                  value={settings.stalactite_regen}
+                  max={115}
+                  format={(v) => `${5 + v} s`}
+                  onChange={(v) => handleUpdate('stalactite_regen', v)}
+                />
+                <Note>
+                  Touche ou glisse sur une stalactite pour la faire tomber : elle se brise en éclats de
+                  glace sur le sol.
+                </Note>
+              </div>
             </Card>
           )}
 
@@ -2130,6 +2292,17 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           >
             {toast}
           </div>
+        )}
+        {pendingCropUrl && (
+          <PhotoCropModal
+            src={pendingCropUrl}
+            onCancel={() => setPendingCropUrl(null)}
+            onConfirm={(croppedDataUrl) => {
+              setPendingCropUrl(null);
+              handleUpdateMany({ bgDataUrl: croppedDataUrl, hasbg: true });
+              showToast('Photo recadrée et enregistrée');
+            }}
+          />
         )}
       </div>
     </div>

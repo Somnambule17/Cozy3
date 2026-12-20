@@ -1,6 +1,7 @@
 package app.cozy.snow
 
 import android.app.Activity
+import android.app.Dialog
 import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Context
@@ -10,14 +11,17 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioAttributes
 import android.media.AudioFormat
@@ -30,8 +34,10 @@ import android.os.Vibrator
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -55,6 +61,11 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 class MainActivity : Activity() {
+
+    companion object {
+        // Ensures the Christmas launch animation plays ONLY on the first cold open
+        private var hasPlayedLaunchSplash = false
+    }
 
     private val pickCode = 42
     private val cGold = Color.parseColor("#FFD166")
@@ -95,6 +106,24 @@ class MainActivity : Activity() {
     private var activeTab = "ambiance"
     private var searchQuery = ""
     private var refreshVisibilityFn: (() -> Unit)? = null
+    private var previewKind: String? = null
+    private var previewOverlay: View? = null
+    private var mainScrollRef: ScrollView? = null
+    private val santaPreviewBmp: Bitmap? by lazy {
+        try {
+            BitmapFactory.decodeResource(resources, R.drawable.arrival_1)
+        } catch (e: Throwable) {
+            null
+        }
+    }
+    private val appLogoBmp: Bitmap? by lazy {
+        try {
+            val resId = resources.getIdentifier("cozy_neige_logo", "drawable", packageName)
+            if (resId != 0) BitmapFactory.decodeResource(resources, resId) else null
+        } catch (e: Throwable) {
+            null
+        }
+    }
 
     private data class CardEntry(
         val id: String,
@@ -317,7 +346,10 @@ class MainActivity : Activity() {
 
     private fun slider(
         card: LinearLayout, title: String, key: String, def: Int, maxV: Int,
-        onChanged: (() -> Unit)? = null, fmt: (Int) -> String
+        onChanged: (() -> Unit)? = null,
+        onDragStart: (() -> Unit)? = null,
+        onDragEnd: (() -> Unit)? = null,
+        fmt: (Int) -> String
     ) {
         val sp = getSharedPreferences("cozy", MODE_PRIVATE)
         val label = TextView(this)
@@ -339,9 +371,13 @@ class MainActivity : Activity() {
                 }
             }
 
-            override fun onStartTrackingTouch(bar: SeekBar?) {}
+            override fun onStartTrackingTouch(bar: SeekBar?) {
+                onDragStart?.invoke()
+            }
 
-            override fun onStopTrackingTouch(bar: SeekBar?) {}
+            override fun onStopTrackingTouch(bar: SeekBar?) {
+                onDragEnd?.invoke()
+            }
         })
         uiRefreshers.add {
             val v = sp.getInt(key, def).coerceIn(0, maxV)
@@ -1075,82 +1111,38 @@ class MainActivity : Activity() {
         )
 
         val scroll = ScrollView(this)
+        mainScrollRef = scroll
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
         col.setPadding(dp(16), dp(46), dp(16), dp(40))
 
+        val headerRow = LinearLayout(this)
+        headerRow.orientation = LinearLayout.HORIZONTAL
+        headerRow.gravity = Gravity.CENTER
+        val logoBmp = appLogoBmp
+        if (logoBmp != null) {
+            val logoView = ImageView(this)
+            logoView.setImageBitmap(logoBmp)
+            logoView.scaleType = ImageView.ScaleType.FIT_CENTER
+            val llp = LinearLayout.LayoutParams(dp(44), dp(44))
+            llp.rightMargin = dp(10)
+            headerRow.addView(logoView, llp)
+        }
         val title = TextView(this)
-        title.text = "🎄 Cozy Neige 🎄"
+        title.text = "Cozy Neige"
         title.textSize = 27f
         title.gravity = Gravity.CENTER
         title.setTextColor(cGold)
         title.setTypeface(null, Typeface.BOLD)
-        col.addView(title, lp(0, 2))
+        headerRow.addView(title)
+        col.addView(headerRow, lp(0, 4))
 
         val sub = TextView(this)
         sub.text = "Les réglages de ton fond d'écran de Noël"
         sub.textSize = 13f
         sub.gravity = Gravity.CENTER
         sub.setTextColor(cSub)
-        col.addView(sub, lp(0, 10))
-
-        // Préréglages en 1 clic
-        val presetScroll = HorizontalScrollView(this)
-        presetScroll.isHorizontalScrollBarEnabled = false
-        val presetRow = LinearLayout(this)
-        presetRow.orientation = LinearLayout.HORIZONTAL
-        fun applyPreset(label: String, applyFn: (android.content.SharedPreferences.Editor) -> Unit) {
-            val ed = sp.edit()
-            applyFn(ed)
-            ed.putLong("stamp", System.currentTimeMillis()).apply()
-            uiRefreshers.forEach { it() }
-            refreshVisibilityFn?.invoke()
-            Toast.makeText(this, "Ambiance « $label » appliquée", Toast.LENGTH_SHORT).show()
-        }
-        fun addPresetChip(label: String, bg: String, applyFn: (android.content.SharedPreferences.Editor) -> Unit) {
-            val b = Button(this)
-            b.text = label
-            b.isAllCaps = false
-            b.textSize = 12f
-            b.setTextColor(Color.WHITE)
-            b.setTypeface(null, Typeface.BOLD)
-            b.background = shape(Color.parseColor(bg), 16, Color.parseColor("#55FFD166"), 1)
-            b.stateListAnimator = null
-            b.setPadding(dp(12), dp(7), dp(12), dp(7))
-            b.setOnClickListener { applyPreset(label, applyFn) }
-            val plp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            plp.setMargins(0, 0, dp(7), 0)
-            presetRow.addView(b, plp)
-        }
-        addPresetChip("🌙 Douce nuit", "#1E3A5F") { ed ->
-            ed.putBoolean("snow_on", true).putInt("density", 60).putInt("speed", 55)
-            ed.putBoolean("stars_on", true).putInt("stars_freq", 2).putBoolean("sounds_on", false)
-            ed.putBoolean("elves_on", false).putBoolean("santa_on", true)
-            ed.putBoolean("stalactites_on", true).putBoolean("ledge_on", false)
-        }
-        addPresetChip("❄️ Blizzard festif", "#1E4D45") { ed ->
-            ed.putBoolean("snow_on", true).putInt("density", 100).putInt("speed", 95)
-            ed.putBoolean("snow_realistic", true).putBoolean("stars_on", true).putInt("stars_freq", 3)
-            ed.putBoolean("elves_on", true).putBoolean("santa_on", true)
-            ed.putInt("elf_count", 3).putBoolean("elf_random_style", true).putInt("elf_respawn", 5)
-            ed.putBoolean("stalactites_on", true).putBoolean("ledge_on", true).putBoolean("tap_plow_on", true)
-        }
-        addPresetChip("✨ Épuré", "#2E3A42") { ed ->
-            ed.putBoolean("snow_on", true).putInt("density", 50).putInt("speed", 55)
-            ed.putBoolean("stars_on", false).putBoolean("sounds_on", false)
-            ed.putBoolean("elves_on", false).putBoolean("santa_on", false)
-            ed.putBoolean("stalactites_on", false).putBoolean("ledge_on", false).putBoolean("tap_plow_on", false)
-        }
-        addPresetChip("🎉 Tout activé", "#6B21A8") { ed ->
-            ed.putBoolean("snow_on", true).putBoolean("snow_realistic", true).putBoolean("stars_on", true)
-            ed.putBoolean("sounds_on", false).putBoolean("vib_bell_on", true).putBoolean("vib_firework_on", true)
-            ed.putBoolean("elves_on", true).putBoolean("santa_on", true)
-            ed.putInt("elf_count", 0).putBoolean("elf_random_style", true).putInt("elf_respawn", 7)
-            ed.putBoolean("bell_on", true).putBoolean("snowman_on", true).putBoolean("stalactites_on", true)
-            ed.putBoolean("ledge_on", true).putBoolean("tap_plow_on", true)
-        }
-        presetScroll.addView(presetRow)
-        col.addView(presetScroll, lp(0, 10))
+        col.addView(sub, lp(0, 12))
 
         // Barre de recherche en direct
         val searchBox = EditText(this)
@@ -1333,6 +1325,18 @@ class MainActivity : Activity() {
         multiColorGrid(cStars, "stars_colors", "0,1,2")
         note(cStars, "Elles apparaissent sur la nuit étoilée ou sur une photo sombre.")
 
+        val startPreview: (String) -> Unit = { kind ->
+            previewKind = kind
+            mainScrollRef?.animate()?.alpha(0.14f)?.setDuration(140)?.start()
+            previewOverlay?.visibility = View.VISIBLE
+            previewOverlay?.invalidate()
+        }
+        val stopPreview: () -> Unit = {
+            previewKind = null
+            mainScrollRef?.animate()?.alpha(1f)?.setDuration(160)?.start()
+            previewOverlay?.visibility = View.GONE
+        }
+
         // Stalactites (fenetre separee)
         val cStalactites = card(col, "stalactites", "effets", "🧊 Les stalactites", "glacons glace haut ecran transparence", false, "stalactites_on", true)
         val stLbl = TextView(this)
@@ -1348,8 +1352,18 @@ class MainActivity : Activity() {
             2
         )
         slider(cStalactites, "Quantité de stalactites", "stalactite_count", 5, 12) { (2 + it).toString() }
-        slider(cStalactites, "Taille des stalactites", "stalactite_size", 50, 100) { (50 + it).toString() + " %" }
-        slider(cStalactites, "Transparence des stalactites", "stalactite_opacity", 65, 100) { "$it %" }
+        slider(
+            cStalactites, "Taille des stalactites", "stalactite_size", 50, 100,
+            onChanged = { previewOverlay?.invalidate() },
+            onDragStart = { startPreview("stalactites") },
+            onDragEnd = stopPreview
+        ) { (50 + it).toString() + " %" }
+        slider(
+            cStalactites, "Transparence des stalactites", "stalactite_opacity", 65, 100,
+            onChanged = { previewOverlay?.invalidate() },
+            onDragStart = { startPreview("stalactites") },
+            onDragEnd = stopPreview
+        ) { "$it %" }
         slider(cStalactites, "Délai de régénération", "stalactite_regen", 25, 115) { (5 + it).toString() + " s" }
         note(cStalactites, "Touche les stalactites en haut de l'écran pour les faire tomber et éclater en cristaux au sol.")
 
@@ -1426,7 +1440,7 @@ class MainActivity : Activity() {
             0, 72
         ) { cv, idx, pw, ph -> renderElfPreview(cv, idx, pw, ph) }
         toggle(cElves, "Modèle aléatoire à chaque passage", "elf_random_style", false)
-        choiceGrid(cElves, "elf_mode", arrayOf("Boules de neige", "Bonhomme de neige", "Pousser bonhomme", "Au hasard"), 3, 2)
+        choiceGrid(cElves, "elf_mode", arrayOf("Boules de neige", "Bonhomme de neige", "Pousser bonhomme", "Au hasard", "Pêche sur glace", "Feu de camp", "Patin à glace", "Bataille (2 équipes)"), 3, 2)
         slider(cElves, "Nombre de lutins par animation", "elf_count", 0, 6) {
             when (it) {
                 0 -> "Aléatoire (1–2)"
@@ -1443,7 +1457,7 @@ class MainActivity : Activity() {
             sp.edit().putLong("call_elves", System.currentTimeMillis()).apply()
             Toast.makeText(this, "Retourne sur l'écran d'accueil pour les voir", Toast.LENGTH_SHORT).show()
         }
-        note(cElves, "Ils s'accroupissent pour ramasser la neige, lancent vers plusieurs endroits de l'écran avec impacts et paquets glissants, sculptent un bonhomme de neige classique différent du tien ou poussent le bonhomme !")
+        note(cElves, "Ils lancent des boules de neige, sculptent un bonhomme, poussent le bonhomme, pêchent sur glace, font un feu de camp ou patinent sur glace avec pirouettes, dérapages et glissades du bonhomme !")
 
         // Pere Noel & 15 Cloches / Grelots / Boules
         val cSanta = card(col, "santa", "persos", "🎅 Le Père Noël & cloche", "pere noel traineau rennes cadeaux cloche boule", false, "santa_on", true)
@@ -1477,9 +1491,24 @@ class MainActivity : Activity() {
             0,
             68
         ) { cv, idx, pw, ph -> renderBellPreview(cv, idx, pw, ph) }
-        slider(cSanta, "Position horizontale (gauche ↔ droite)", "bell_x", 11, 100) { "$it %" }
-        slider(cSanta, "Hauteur sur l'écran (haut ↔ bas)", "bell_y", 0, 90) { "$it %" }
-        slider(cSanta, "Longueur de la ficelle", "bell_cord", 18, 100) { "$it %" }
+        slider(
+            cSanta, "Position horizontale (gauche ↔ droite)", "bell_x", 11, 100,
+            onChanged = { previewOverlay?.invalidate() },
+            onDragStart = { startPreview("bell") },
+            onDragEnd = stopPreview
+        ) { "$it %" }
+        slider(
+            cSanta, "Hauteur sur l'écran (haut ↔ bas)", "bell_y", 0, 90,
+            onChanged = { previewOverlay?.invalidate() },
+            onDragStart = { startPreview("bell") },
+            onDragEnd = stopPreview
+        ) { "$it %" }
+        slider(
+            cSanta, "Longueur de la ficelle", "bell_cord", 18, 100,
+            onChanged = { previewOverlay?.invalidate() },
+            onDragStart = { startPreview("bell") },
+            onDragEnd = stopPreview
+        ) { "$it %" }
         slider(cSanta, "Fréquence de passage", "santa_freq", 1, 3) {
             when (it) {
                 0 -> "rare (~15 min)"
@@ -1489,7 +1518,12 @@ class MainActivity : Activity() {
             }
         }
         slider(cSanta, "Vitesse du traîneau", "santa_speed", 40, 100) { (100 + 2 * it).toString() + " dp/s" }
-        slider(cSanta, "Hauteur du passage", "santa_height", 10, 100) { (5 + 55 * it / 100).toString() + " % de l’écran" }
+        slider(
+            cSanta, "Hauteur du passage", "santa_height", 10, 100,
+            onChanged = { previewOverlay?.invalidate() },
+            onDragStart = { startPreview("santa") },
+            onDragEnd = stopPreview
+        ) { (5 + 55 * it / 100).toString() + " % de l’écran" }
         slider(cSanta, "Nombre de cadeaux", "santa_gifts", 4, 10) { it.toString() }
         button(cSanta, "Faire passer le traîneau maintenant", cRed) {
             sp.edit().putLong("call_santa", System.currentTimeMillis()).apply()
@@ -1559,7 +1593,372 @@ class MainActivity : Activity() {
             scroll,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
+
+        val overlay = object : View(this) {
+            private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+            private val rf = RectF()
+            private val dash = DashPathEffect(floatArrayOf(dp(7).toFloat(), dp(6).toFloat()), 0f)
+
+            override fun onDraw(c: Canvas) {
+                val kind = previewKind ?: return
+                val vw = width.toFloat()
+                val vh = height.toFloat()
+                if (vw <= 0f || vh <= 0f) return
+                val d = resources.displayMetrics.density
+
+                if (kind == "santa") {
+                    val hVal = sp.getInt("santa_height", 10).coerceIn(0, 100)
+                    val ratio = 0.05f + 0.55f * hVal / 100f
+                    val py = vh * ratio
+                    val px = vw * 0.5f
+
+                    p.style = Paint.Style.STROKE
+                    p.strokeWidth = max(1f, 1.4f * d)
+                    p.color = Color.argb(175, 255, 217, 125)
+                    p.pathEffect = dash
+                    c.drawLine(dp(16).toFloat(), py, vw - dp(16).toFloat(), py, p)
+                    p.pathEffect = null
+
+                    val sprite = santaPreviewBmp
+                    if (sprite != null && sprite.height > 0) {
+                        val sh = 66f * d
+                        val sw = sh * sprite.width.toFloat() / sprite.height.toFloat()
+                        rf.set(px - sw * 0.5f, py - sh * 0.84f, px + sw * 0.5f, py + sh * 0.16f)
+                        p.style = Paint.Style.FILL
+                        p.alpha = 255
+                        c.drawBitmap(sprite, null, rf, p)
+                    } else {
+                        p.style = Paint.Style.FILL
+                        p.color = cRed
+                        rf.set(px - 36f * d, py - 18f * d, px + 36f * d, py + 2f * d)
+                        c.drawRoundRect(rf, 6f * d, 6f * d, p)
+                    }
+
+                    val txt = "Traîneau : ${(ratio * 100f).toInt()} %"
+                    p.style = Paint.Style.FILL
+                    p.textSize = 13f * d
+                    p.typeface = Typeface.DEFAULT_BOLD
+                    p.textAlign = Paint.Align.CENTER
+                    val tw = p.measureText(txt)
+                    val bw = tw + 22f * d
+                    val bh = 28f * d
+                    val by = if (py > bh + 52f * d) py - 62f * d else py + 18f * d
+                    rf.set(px - bw * 0.5f, by, px + bw * 0.5f, by + bh)
+                    p.color = Color.argb(220, 10, 28, 26)
+                    c.drawRoundRect(rf, bh * 0.5f, bh * 0.5f, p)
+                    p.style = Paint.Style.STROKE
+                    p.strokeWidth = 1.2f * d
+                    p.color = Color.argb(190, 255, 217, 125)
+                    c.drawRoundRect(rf, bh * 0.5f, bh * 0.5f, p)
+                    p.style = Paint.Style.FILL
+                    p.color = Color.parseColor("#FFE39A")
+                    c.drawText(txt, px, by + bh * 0.66f, p)
+                } else if (kind == "bell") {
+                    val bxVal = sp.getInt("bell_x", 11).coerceIn(0, 100)
+                    val byVal = sp.getInt("bell_y", 0).coerceIn(0, 90)
+                    val bcVal = sp.getInt("bell_cord", 18).coerceIn(0, 100)
+                    val bStyle = sp.getInt("bell_style", 0).coerceIn(0, 14)
+
+                    val marginX = 24f * d
+                    val usableW = max(20f * d, vw - 2f * marginX)
+                    val ax = marginX + usableW * (bxVal / 100f)
+                    val ay = (vh * (byVal / 100f)).coerceIn(0f, max(0f, vh - 56f * d))
+                    val maxCord = max(18f * d, vh * 0.55f)
+                    val rawCord = 14f * d + (maxCord - 14f * d) * Math.pow((bcVal / 100f).toDouble(), 1.35).toFloat()
+                    val cordLen = min(rawCord, max(12f * d, vh - ay - 42f * d))
+
+                    // Subtle crosshair guide
+                    p.style = Paint.Style.STROKE
+                    p.strokeWidth = 1.1f * d
+                    p.color = Color.argb(130, 255, 217, 125)
+                    p.pathEffect = dash
+                    c.drawLine(ax, 0f, ax, vh, p)
+                    c.drawLine(0f, ay + cordLen, vw, ay + cordLen, p)
+                    p.pathEffect = null
+
+                    // Cord line
+                    p.color = cGold
+                    p.strokeWidth = 2.2f * d
+                    c.drawLine(ax, ay, ax, ay + cordLen, p)
+                    p.style = Paint.Style.FILL
+                    c.drawCircle(ax, ay, 4f * d, p)
+
+                    // Render live bell/bauble preview at the exact cord tip
+                    val bSize = (54f * d).toInt()
+                    c.save()
+                    c.translate(ax - bSize * 0.5f, ay + cordLen - bSize * 0.14f)
+                    renderBellPreview(c, bStyle, bSize, bSize)
+                    c.restore()
+                } else if (kind == "stalactites") {
+                    val count = 2 + sp.getInt("stalactite_count", 5).coerceIn(0, 12)
+                    val szVal = sp.getInt("stalactite_size", 50).coerceIn(0, 100)
+                    val opVal = sp.getInt("stalactite_opacity", 65).coerceIn(0, 100)
+                    val scale = 0.5f + szVal / 100f
+                    val alphaF = (1f - opVal / 100f).coerceIn(0.05f, 1f)
+                    val alphaInt = (alphaF * 255f).toInt().coerceIn(14, 255)
+
+                    // Frost shelf strip along top edge
+                    p.style = Paint.Style.FILL
+                    p.color = Color.argb((alphaInt * 0.72f).toInt(), 218, 240, 255)
+                    c.drawRect(0f, 0f, vw, 7f * d, p)
+
+                    val step = vw / (count + 1f)
+                    val icePath = Path()
+                    for (i in 1..count) {
+                        val cx = step * i + ((i * 37) % 13 - 6) * d
+                        val seed = ((i * 73 + 19) % 100) / 100f
+                        val icLen = (24f + 46f * seed) * d * scale
+                        val hw = (5.2f + 4.8f * seed) * d * (0.72f + 0.28f * scale)
+                        icePath.reset()
+                        icePath.moveTo(cx - hw, 0f)
+                        icePath.lineTo(cx + hw, 0f)
+                        icePath.lineTo(cx + hw * 0.35f, icLen * 0.62f)
+                        icePath.lineTo(cx, icLen)
+                        icePath.lineTo(cx - hw * 0.32f, icLen * 0.60f)
+                        icePath.close()
+                        p.color = Color.argb((alphaInt * 0.85f).toInt(), 182, 224, 250)
+                        c.drawPath(icePath, p)
+
+                        // Specular ice highlight ridge
+                        p.color = Color.argb((alphaInt * 0.92f).toInt(), 245, 252, 255)
+                        icePath.reset()
+                        icePath.moveTo(cx - hw * 0.45f, 0f)
+                        icePath.lineTo(cx - hw * 0.05f, 0f)
+                        icePath.lineTo(cx - hw * 0.04f, icLen * 0.82f)
+                        icePath.close()
+                        c.drawPath(icePath, p)
+
+                        p.style = Paint.Style.STROKE
+                        p.strokeWidth = 0.9f * d
+                        p.color = Color.argb((alphaInt * 0.75f).toInt(), 230, 248, 255)
+                        c.drawLine(cx, icLen, cx - hw, 0f, p)
+                        p.style = Paint.Style.FILL
+                    }
+
+                    // Frosted gold badge below stalactites
+                    val txt = "Taille ${50 + szVal} %  •  Transparence $opVal %"
+                    p.textSize = 13f * d
+                    p.typeface = Typeface.DEFAULT_BOLD
+                    p.textAlign = Paint.Align.CENTER
+                    val bw = p.measureText(txt) + 26f * d
+                    val bh = 28f * d
+                    val by = min(vh * 0.32f, max(96f * d, 78f * d * scale + 18f * d))
+                    rf.set(vw * 0.5f - bw * 0.5f, by, vw * 0.5f + bw * 0.5f, by + bh)
+                    p.color = Color.argb(220, 10, 28, 26)
+                    c.drawRoundRect(rf, bh * 0.5f, bh * 0.5f, p)
+                    p.style = Paint.Style.STROKE
+                    p.strokeWidth = 1.2f * d
+                    p.color = Color.argb(190, 255, 217, 125)
+                    c.drawRoundRect(rf, bh * 0.5f, bh * 0.5f, p)
+                    p.style = Paint.Style.FILL
+                    p.color = Color.parseColor("#FFE39A")
+                    c.drawText(txt, vw * 0.5f, by + bh * 0.66f, p)
+                }
+            }
+        }
+        overlay.visibility = View.GONE
+        overlay.isClickable = false
+        overlay.isFocusable = false
+        previewOverlay = overlay
+        root.addView(
+            overlay,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+
+        // First cold-start Christmas launch animation (never replays when resumed from background)
+        if (!hasPlayedLaunchSplash) {
+            hasPlayedLaunchSplash = true
+            val splash = createChristmasSplashView(root)
+            root.addView(
+                splash,
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            )
+        }
         setContentView(root)
+    }
+
+    private fun createChristmasSplashView(root: FrameLayout): View {
+        val d = resources.displayMetrics.density
+        val startMs = android.os.SystemClock.uptimeMillis()
+        val totalMs = 2450f
+        val logoBmp = appLogoBmp
+        val snowX = FloatArray(34) { Random.nextFloat() }
+        val snowY = FloatArray(34) { Random.nextFloat() }
+        val snowR = FloatArray(34) { (1.4f + Random.nextFloat() * 2.6f) * d }
+        val snowV = FloatArray(34) { 0.14f + Random.nextFloat() * 0.22f }
+        val snowSway = FloatArray(34) { Random.nextFloat() * 6.283f }
+        val starX = FloatArray(26) { Random.nextFloat() }
+        val starY = FloatArray(26) { 0.06f + Random.nextFloat() * 0.62f }
+        val starPhase = FloatArray(26) { Random.nextFloat() * 6.283f }
+
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val rf = RectF()
+        val path = Path()
+        var bgGrad: LinearGradient? = null
+        var lastH = 0
+        var dismissed = false
+
+        val view = object : View(this) {
+            override fun onDraw(c: Canvas) {
+                super.onDraw(c)
+                if (dismissed) return
+                val vw = width.toFloat()
+                val vh = height.toFloat()
+                if (vw <= 1f || vh <= 1f) {
+                    postInvalidateOnAnimation()
+                    return
+                }
+                val elapsed = (android.os.SystemClock.uptimeMillis() - startMs).toFloat()
+                val prog = (elapsed / totalMs).coerceIn(0f, 1f)
+                val sec = elapsed / 1000f
+
+                // Smooth fade out during final 22%
+                val masterAlpha = if (prog > 0.78f) ((1f - prog) / 0.22f).coerceIn(0f, 1f) else 1f
+                if (masterAlpha <= 0.01f) {
+                    dismissed = true
+                    post { root.removeView(this) }
+                    return
+                }
+
+                // Deep winter night sky gradient (cached per height)
+                if (bgGrad == null || lastH != height) {
+                    lastH = height
+                    bgGrad = LinearGradient(
+                        0f, 0f, 0f, vh,
+                        intArrayOf(Color.parseColor("#061326"), Color.parseColor("#0E2D38"), Color.parseColor("#0B2420")),
+                        floatArrayOf(0f, 0.56f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                p.shader = bgGrad
+                p.alpha = (masterAlpha * 255f).toInt()
+                c.drawRect(0f, 0f, vw, vh, p)
+                p.shader = null
+
+                // Soft aurora ribbons undulating gently
+                p.style = Paint.Style.FILL
+                val auroraA = (masterAlpha * (42f + 16f * sin(sec * 2.2f))).toInt().coerceIn(0, 255)
+                p.color = Color.argb(auroraA, 52, 211, 153)
+                path.reset()
+                path.moveTo(0f, vh * 0.28f)
+                path.quadTo(vw * 0.3f, vh * (0.14f + 0.03f * sin(sec * 1.4f)), vw * 0.65f, vh * 0.26f)
+                path.quadTo(vw * 0.85f, vh * (0.31f - 0.02f * sin(sec * 1.9f)), vw, vh * 0.19f)
+                path.lineTo(vw, vh * 0.42f)
+                path.lineTo(0f, vh * 0.44f)
+                path.close()
+                c.drawPath(path, p)
+
+                val auroraGoldA = (masterAlpha * (28f + 12f * cos(sec * 1.8f))).toInt().coerceIn(0, 255)
+                p.color = Color.argb(auroraGoldA, 255, 217, 125)
+                path.reset()
+                path.moveTo(0f, vh * 0.34f)
+                path.quadTo(vw * 0.5f, vh * (0.20f + 0.025f * cos(sec * 1.3f)), vw, vh * 0.30f)
+                path.lineTo(vw, vh * 0.48f)
+                path.lineTo(0f, vh * 0.48f)
+                path.close()
+                c.drawPath(path, p)
+
+                // Twinkling stars
+                for (i in starX.indices) {
+                    val tw = 0.4f + 0.6f * (0.5f + 0.5f * sin(sec * 3.8f + starPhase[i]))
+                    p.color = Color.argb((masterAlpha * tw * 220f).toInt(), 255, 244, 210)
+                    c.drawCircle(starX[i] * vw, starY[i] * vh, (1.1f + tw * 1.2f) * d, p)
+                }
+
+                // Distant Santa silhouette glide across the top sky
+                val sleighX = -40f * d + (vw + 80f * d) * (prog * 1.15f)
+                val sleighY = vh * 0.19f - sin(prog * PI.toFloat()) * 16f * d
+                p.color = Color.argb((masterAlpha * 175f).toInt(), 255, 224, 150)
+                rf.set(sleighX - 18f * d, sleighY - 3f * d, sleighX + 10f * d, sleighY + 4f * d)
+                c.drawRoundRect(rf, 3f * d, 3f * d, p)
+                c.drawCircle(sleighX - 4f * d, sleighY - 6f * d, 3.6f * d, p)
+                // Reindeer + sparkle dust
+                for (ri in 1..2) {
+                    val rx = sleighX + 16f * d * ri
+                    val ry = sleighY + sin(sec * 9f + ri) * 2.2f * d
+                    rf.set(rx - 4.5f * d, ry - 2.6f * d, rx + 4.5f * d, ry + 2.6f * d)
+                    c.drawOval(rf, p)
+                }
+                for (ti in 1..4) {
+                    p.color = Color.argb((masterAlpha * (140f - ti * 28f)).toInt(), 255, 232, 160)
+                    c.drawCircle(sleighX - 16f * d - ti * 11f * d, sleighY + sin(sec * 7f + ti) * 3f * d, (2.2f - ti * 0.3f) * d, p)
+                }
+
+                // Glowing halo rings around the centered logo
+                val cx = vw * 0.5f
+                val cy = vh * 0.44f
+                val popP = (elapsed / 650f).coerceIn(0f, 1f)
+                val inv = 1f - popP
+                val easeOutBack = 1f + 2.4f * inv * inv * inv + 1.4f * inv * inv * -1f
+                val scale = (0.55f + 0.45f * easeOutBack.coerceIn(0f, 1.12f)) * (1f + if (prog > 0.78f) (prog - 0.78f) * 0.35f else 0f)
+                val logoSize = min(vw * 0.44f, 178f * d) * scale
+
+                val ringPulse = 1f + 0.08f * sin(sec * 3.2f)
+                p.color = Color.argb((masterAlpha * 42f).toInt(), 255, 221, 130)
+                c.drawCircle(cx, cy, logoSize * 0.68f * ringPulse, p)
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = 1.8f * d
+                p.color = Color.argb((masterAlpha * 145f).toInt(), 255, 221, 130)
+                c.drawCircle(cx, cy, logoSize * 0.60f * ringPulse, p)
+                p.style = Paint.Style.FILL
+
+                if (logoBmp != null) {
+                    rf.set(cx - logoSize * 0.5f, cy - logoSize * 0.5f, cx + logoSize * 0.5f, cy + logoSize * 0.5f)
+                    p.alpha = (masterAlpha * popP * 255f).toInt().coerceIn(0, 255)
+                    c.drawBitmap(logoBmp, null, rf, p)
+                    p.alpha = (masterAlpha * 255f).toInt()
+                } else {
+                    // Clean snow globe fallback if PNG asset is missing
+                    p.color = Color.argb((masterAlpha * 240f).toInt(), 230, 244, 255)
+                    c.drawCircle(cx, cy, logoSize * 0.36f, p)
+                    p.color = Color.argb((masterAlpha * 240f).toInt(), 198, 40, 40)
+                    c.drawCircle(cx, cy - logoSize * 0.14f, logoSize * 0.11f, p)
+                }
+
+                // Title & subtitle reveal
+                val textAlpha = ((elapsed - 260f) / 480f).coerceIn(0f, 1f) * masterAlpha
+                val textSlide = (1f - ((elapsed - 260f) / 480f).coerceIn(0f, 1f)) * 18f * d
+                p.textAlign = Paint.Align.CENTER
+                p.typeface = Typeface.DEFAULT_BOLD
+                p.textSize = 31f * d
+                p.color = Color.argb((textAlpha * 255f).toInt(), 255, 227, 154)
+                c.drawText("Cozy Neige", cx, cy + logoSize * 0.5f + 46f * d + textSlide, p)
+
+                p.typeface = Typeface.DEFAULT
+                p.textSize = 14f * d
+                p.color = Color.argb((textAlpha * 215f).toInt(), 195, 220, 212)
+                c.drawText("Magie d’hiver & de Noël", cx, cy + logoSize * 0.5f + 70f * d + textSlide, p)
+
+                // Soft snowy hills at bottom
+                p.color = Color.argb((masterAlpha * 245f).toInt(), 234, 244, 255)
+                path.reset()
+                path.moveTo(0f, vh * 0.88f)
+                path.quadTo(vw * 0.28f, vh * 0.82f, vw * 0.58f, vh * 0.89f)
+                path.quadTo(vw * 0.82f, vh * 0.84f, vw, vh * 0.90f)
+                path.lineTo(vw, vh)
+                path.lineTo(0f, vh)
+                path.close()
+                c.drawPath(path, p)
+
+                // Drifting snowflakes in foreground
+                for (i in snowX.indices) {
+                    val fy = ((snowY[i] + sec * snowV[i]) % 1.08f) - 0.04f
+                    val fx = snowX[i] + sin(sec * 1.8f + snowSway[i]) * 0.025f
+                    p.color = Color.argb((masterAlpha * (145f + (i % 3) * 35f)).toInt(), 255, 255, 255)
+                    c.drawCircle(fx * vw, fy * vh, snowR[i], p)
+                }
+
+                postInvalidateOnAnimation()
+            }
+        }
+        view.isClickable = true
+        view.setOnClickListener {
+            if (!dismissed) {
+                dismissed = true
+                root.removeView(view)
+            }
+        }
+        return view
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -1570,9 +1969,9 @@ class MainActivity : Activity() {
     }
 
     private fun importPhoto(uri: Uri) {
-        Toast.makeText(this, "Import de la photo...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Chargement de la photo...", Toast.LENGTH_SHORT).show()
         Thread {
-            var ok = false
+            var loaded: Bitmap? = null
             try {
                 val dm = resources.displayMetrics
                 val maxSide = max(dm.widthPixels, dm.heightPixels) * 3 / 2
@@ -1600,32 +1999,282 @@ class MainActivity : Activity() {
                         }
                     } catch (e: Exception) {
                     }
-                    val bmp: Bitmap = if (rot != 0) {
+                    loaded = if (rot != 0) {
                         val m = Matrix()
                         m.postRotate(rot.toFloat())
                         Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
                     } else {
                         src
                     }
-                    FileOutputStream(File(filesDir, "bg.jpg")).use {
-                        bmp.compress(Bitmap.CompressFormat.JPEG, 92, it)
-                    }
-                    ok = true
                 }
             } catch (e: Throwable) {
-                ok = false
+                loaded = null
             }
+            val finalBmp = loaded
             runOnUiThread {
-                if (ok) {
-                    getSharedPreferences("cozy", MODE_PRIVATE).edit()
-                        .putBoolean("hasbg", true)
-                        .putLong("stamp", System.currentTimeMillis())
-                        .apply()
-                    Toast.makeText(this, "Photo enregistrée", Toast.LENGTH_SHORT).show()
+                if (finalBmp != null) {
+                    showPhotoCropDialog(finalBmp)
                 } else {
                     Toast.makeText(this, "Impossible de lire cette photo", Toast.LENGTH_LONG).show()
                 }
             }
         }.start()
+    }
+
+    private fun showPhotoCropDialog(bmp: Bitmap) {
+        val dm = resources.displayMetrics
+        val screenAspect = (dm.widthPixels.toFloat() / max(1, dm.heightPixels).toFloat()).coerceIn(0.42f, 2.2f)
+        val maxFrameW = min((dm.widthPixels * 0.78f).toInt(), dp(300))
+        val maxFrameH = min((dm.heightPixels * 0.48f).toInt(), dp(340))
+        var frameW = maxFrameW
+        var frameH = (frameW / screenAspect).toInt()
+        if (frameH > maxFrameH) {
+            frameH = maxFrameH
+            frameW = (frameH * screenAspect).toInt()
+        }
+
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val card = LinearLayout(this)
+        card.orientation = LinearLayout.VERTICAL
+        card.background = shape(Color.parseColor("#F50C2622"), 22, Color.parseColor("#88FFD166"), 2)
+        card.setPadding(dp(16), dp(14), dp(16), dp(14))
+
+        val header = TextView(this)
+        header.text = "✂️ Recadrer le fond d'écran"
+        header.textSize = 17f
+        header.setTypeface(null, Typeface.BOLD)
+        header.setTextColor(cGold)
+        header.gravity = Gravity.CENTER
+        card.addView(header, lp(0, 2))
+
+        val hint = TextView(this)
+        hint.text = "Glisse la photo ou utilise les flèches pour la décaler"
+        hint.textSize = 12f
+        hint.setTextColor(cSub)
+        hint.gravity = Gravity.CENTER
+        card.addView(hint, lp(0, 10))
+
+        var zoom = 1f
+        var panX = 0f
+        var panY = 0f
+        val coverScale = max(frameW.toFloat() / bmp.width.toFloat(), frameH.toFloat() / bmp.height.toFloat())
+
+        fun clampPan() {
+            val dw = bmp.width * coverScale * zoom
+            val dh = bmp.height * coverScale * zoom
+            val mx = max(0f, (dw - frameW) * 0.5f)
+            val my = max(0f, (dh - frameH) * 0.5f)
+            panX = panX.coerceIn(-mx, mx)
+            panY = panY.coerceIn(-my, my)
+        }
+
+        val cropView = object : View(this) {
+            private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+            private val dst = RectF()
+            private var lastX = 0f
+            private var lastY = 0f
+
+            override fun onDraw(c: Canvas) {
+                clampPan()
+                val dw = bmp.width * coverScale * zoom
+                val dh = bmp.height * coverScale * zoom
+                val cx = width * 0.5f + panX
+                val cy = height * 0.5f + panY
+                c.fillColorOrBlack()
+                dst.set(cx - dw * 0.5f, cy - dh * 0.5f, cx + dw * 0.5f, cy + dh * 0.5f)
+                c.drawBitmap(bmp, null, dst, p)
+
+                // Rule-of-thirds overlay
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = 1f * resources.displayMetrics.density
+                p.color = Color.argb(72, 255, 255, 255)
+                c.drawLine(width / 3f, 0f, width / 3f, height.toFloat(), p)
+                c.drawLine(width * 2f / 3f, 0f, width * 2f / 3f, height.toFloat(), p)
+                c.drawLine(0f, height / 3f, width.toFloat(), height / 3f, p)
+                c.drawLine(0f, height * 2f / 3f, width.toFloat(), height * 2f / 3f, p)
+
+                // Gold frame border
+                p.strokeWidth = 2f * resources.displayMetrics.density
+                p.color = Color.argb(190, 255, 217, 125)
+                c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), p)
+                p.style = Paint.Style.FILL
+            }
+
+            private fun Canvas.fillColorOrBlack() {
+                drawColor(Color.BLACK)
+            }
+
+            override fun onTouchEvent(ev: MotionEvent): Boolean {
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        lastX = ev.x
+                        lastY = ev.y
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        panX += ev.x - lastX
+                        panY += ev.y - lastY
+                        lastX = ev.x
+                        lastY = ev.y
+                        clampPan()
+                        invalidate()
+                        return true
+                    }
+                }
+                return super.onTouchEvent(ev)
+            }
+        }
+        val frameLp = LinearLayout.LayoutParams(frameW, frameH)
+        frameLp.gravity = Gravity.CENTER_HORIZONTAL
+        frameLp.bottomMargin = dp(10)
+        card.addView(cropView, frameLp)
+
+        val zoomLbl = TextView(this)
+        zoomLbl.text = "Zoom : 100 %"
+        zoomLbl.textSize = 13f
+        zoomLbl.setTextColor(cText)
+        card.addView(zoomLbl, lp(2, 2))
+
+        val zoomSeek = SeekBar(this)
+        zoomSeek.max = 200
+        zoomSeek.progress = 0
+        zoomSeek.progressTintList = ColorStateList.valueOf(cGold)
+        zoomSeek.thumbTintList = ColorStateList.valueOf(cGold)
+        zoomSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar?, p: Int, fromUser: Boolean) {
+                zoom = 1f + p / 100f
+                zoomLbl.text = "Zoom : ${(100 + p)} %"
+                clampPan()
+                cropView.invalidate()
+            }
+            override fun onStartTrackingTouch(bar: SeekBar?) {}
+            override fun onStopTrackingTouch(bar: SeekBar?) {}
+        })
+        card.addView(zoomSeek, lp(0, 8))
+
+        val nudgeRow = LinearLayout(this)
+        nudgeRow.orientation = LinearLayout.HORIZONTAL
+        nudgeRow.gravity = Gravity.CENTER
+        fun addNudge(label: String, dx: Float, dy: Float, reset: Boolean = false) {
+            val b = Button(this)
+            b.text = label
+            b.isAllCaps = false
+            b.textSize = 12f
+            b.setTextColor(if (reset) cGold else cText)
+            b.background = shape(
+                if (reset) Color.parseColor("#33FFD166") else Color.parseColor("#22FFFFFF"),
+                14,
+                Color.parseColor("#44FFFFFF"),
+                1
+            )
+            b.stateListAnimator = null
+            b.setPadding(dp(8), dp(6), dp(8), dp(6))
+            b.setOnClickListener {
+                if (reset) {
+                    zoom = 1f
+                    panX = 0f
+                    panY = 0f
+                    zoomSeek.progress = 0
+                } else {
+                    val dw = bmp.width * coverScale * zoom
+                    val dh = bmp.height * coverScale * zoom
+                    val stepX = max(14f, (dw - frameW) * 0.125f)
+                    val stepY = max(14f, (dh - frameH) * 0.125f)
+                    panX += dx * stepX
+                    panY += dy * stepY
+                    clampPan()
+                }
+                cropView.invalidate()
+            }
+            val blp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            blp.leftMargin = dp(3)
+            blp.rightMargin = dp(3)
+            nudgeRow.addView(b, blp)
+        }
+        addNudge("←", 1f, 0f)
+        addNudge("→", -1f, 0f)
+        addNudge("↑", 0f, 1f)
+        addNudge("↓", 0f, -1f)
+        addNudge("Centrer", 0f, 0f, true)
+        card.addView(nudgeRow, lp(0, 12))
+
+        val actions = LinearLayout(this)
+        actions.orientation = LinearLayout.HORIZONTAL
+        val cancelBtn = Button(this)
+        cancelBtn.text = "Annuler"
+        cancelBtn.isAllCaps = false
+        cancelBtn.setTextColor(cText)
+        cancelBtn.background = shape(Color.parseColor("#26FFFFFF"), 14, Color.parseColor("#44FFFFFF"), 1)
+        cancelBtn.stateListAnimator = null
+        cancelBtn.setOnClickListener { dialog.dismiss() }
+        val cLp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        cLp.rightMargin = dp(6)
+        actions.addView(cancelBtn, cLp)
+
+        val applyBtn = Button(this)
+        applyBtn.text = "Appliquer le fond"
+        applyBtn.isAllCaps = false
+        applyBtn.setTypeface(null, Typeface.BOLD)
+        applyBtn.setTextColor(Color.parseColor("#0B211A"))
+        applyBtn.background = shape(cGold, 14, Color.parseColor("#AAFFF0B3"), 1)
+        applyBtn.stateListAnimator = null
+        applyBtn.setOnClickListener {
+            val saveZoom = zoom
+            val savePanX = panX
+            val savePanY = panY
+            applyBtn.isEnabled = false
+            Toast.makeText(this, "Enregistrement...", Toast.LENGTH_SHORT).show()
+            Thread {
+                var ok = false
+                try {
+                    val scaleToSrc = 1f / (coverScale * saveZoom)
+                    val srcW = (frameW * scaleToSrc).coerceIn(1f, bmp.width.toFloat())
+                    val srcH = (frameH * scaleToSrc).coerceIn(1f, bmp.height.toFloat())
+                    val srcX = ((bmp.width - srcW) * 0.5f - savePanX * scaleToSrc).coerceIn(0f, bmp.width - srcW)
+                    val srcY = ((bmp.height - srcH) * 0.5f - savePanY * scaleToSrc).coerceIn(0f, bmp.height - srcH)
+
+                    val maxOutSide = min(1920, max(dm.widthPixels, dm.heightPixels) * 3 / 2)
+                    val outW = if (screenAspect >= 1f) maxOutSide else (maxOutSide * screenAspect).toInt().coerceAtLeast(1)
+                    val outH = if (screenAspect >= 1f) (maxOutSide / screenAspect).toInt().coerceAtLeast(1) else maxOutSide
+                    val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+                    val cv = Canvas(out)
+                    val srcRect = Rect(srcX.toInt(), srcY.toInt(), (srcX + srcW).toInt().coerceAtLeast(srcX.toInt() + 1), (srcY + srcH).toInt().coerceAtLeast(srcY.toInt() + 1))
+                    val dstRect = Rect(0, 0, outW, outH)
+                    cv.drawBitmap(bmp, srcRect, dstRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+
+                    FileOutputStream(File(filesDir, "bg.jpg")).use {
+                        out.compress(Bitmap.CompressFormat.JPEG, 92, it)
+                    }
+                    out.recycle()
+                    ok = true
+                } catch (e: Throwable) {
+                    ok = false
+                }
+                runOnUiThread {
+                    dialog.dismiss()
+                    if (ok) {
+                        getSharedPreferences("cozy", MODE_PRIVATE).edit()
+                            .putBoolean("hasbg", true)
+                            .putLong("stamp", System.currentTimeMillis())
+                            .apply()
+                        Toast.makeText(this, "Photo recadrée et enregistrée", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(this, "Erreur lors de l'enregistrement", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }.start()
+        }
+        val aLp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        aLp.leftMargin = dp(6)
+        actions.addView(applyBtn, aLp)
+        card.addView(actions, lp(0, 2))
+
+        dialog.setContentView(card)
+        dialog.window?.setLayout((dm.widthPixels * 0.92f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        dialog.show()
     }
 }

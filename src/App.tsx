@@ -30,7 +30,7 @@ function loadInitialSettings(): CozySettings {
     merged.snowman_respawn = Math.max(0, Math.min(10, Math.floor(Number(merged.snowman_respawn ?? DEFAULT_SETTINGS.snowman_respawn) || 0)));
     merged.elf_style = Math.max(0, Math.min(9, Math.floor(Number(merged.elf_style) || 0)));
     merged.elf_random_style = Boolean(merged.elf_random_style ?? DEFAULT_SETTINGS.elf_random_style);
-    merged.elf_mode = Math.max(0, Math.min(3, Math.floor(Number(merged.elf_mode ?? DEFAULT_SETTINGS.elf_mode) || 0)));
+    merged.elf_mode = Math.max(0, Math.min(7, Math.floor(Number(merged.elf_mode ?? DEFAULT_SETTINGS.elf_mode) || 0)));
     merged.elf_count = Math.max(0, Math.min(6, Math.floor(Number(merged.elf_count ?? DEFAULT_SETTINGS.elf_count) || 0)));
     merged.elf_respawn = Math.max(0, Math.min(11, Math.floor(Number(merged.elf_respawn ?? DEFAULT_SETTINGS.elf_respawn) || 0)));
     merged.bell_sound = Math.max(0, Math.min(7, Math.floor(Number(merged.bell_sound) || 0)));
@@ -59,8 +59,24 @@ export default function App() {
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [showSplash, setShowSplash] = useState<boolean>(() => {
+    try {
+      if (sessionStorage.getItem('cozy_neige_splash_v1')) return false;
+      sessionStorage.setItem('cozy_neige_splash_v1', '1');
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    if (!showSplash) return;
+    const timer = window.setTimeout(() => setShowSplash(false), 2400);
+    return () => window.clearTimeout(timer);
+  }, [showSplash]);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const canvasRectRef = useRef<{ left: number; top: number }>({ left: 0, top: 0 });
   const engineRef = useRef<SnowEngine | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const lastShakeRef = useRef<number>(0);
@@ -128,8 +144,10 @@ export default function App() {
     const engine = new SnowEngine();
     engineRef.current = engine;
 
+    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    const maxDpr = isMobile ? 1.5 : 2;
     const handleResize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
       const w = window.innerWidth;
       const h = window.innerHeight;
       canvas.width = Math.floor(w * dpr);
@@ -137,6 +155,8 @@ export default function App() {
       canvas.style.width = `${w}px`;
       canvas.style.height = `${h}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const rect = canvas.getBoundingClientRect();
+      canvasRectRef.current = { left: rect.left, top: rect.top };
       engine.resize(w, h);
     };
 
@@ -155,6 +175,8 @@ export default function App() {
     };
     document.addEventListener('visibilitychange', onVisChange);
     const loop = (now: number) => {
+      rafId = requestAnimationFrame(loop);
+      if (document.hidden) return;
       const rawDt = (now - lastTime) / 1000;
       lastTime = now;
       if (rawDt > 0 && rawDt < 0.25) {
@@ -165,7 +187,6 @@ export default function App() {
       }
       engine.step(smoothDt);
       engine.render(ctx);
-      rafId = requestAnimationFrame(loop);
     };
     rafId = requestAnimationFrame(loop);
 
@@ -223,10 +244,10 @@ export default function App() {
   }, []);
 
   const getCoords = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
+    const r = canvasRectRef.current;
     return {
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
+      x: e.clientX - r.left,
+      y: e.clientY - r.top,
     };
   };
 
@@ -241,8 +262,9 @@ export default function App() {
           } catch {
             // ignore
           }
-          const { x, y } = getCoords(e);
-          engineRef.current?.pointerDown(x, y);
+          const rect = e.currentTarget.getBoundingClientRect();
+          canvasRectRef.current = { left: rect.left, top: rect.top };
+          engineRef.current?.pointerDown(e.clientX - rect.left, e.clientY - rect.top);
         }}
         onPointerMove={(e) => {
           const { x, y } = getCoords(e);
@@ -266,10 +288,10 @@ export default function App() {
           type="button"
           onClick={() => setSettingsOpen(true)}
           aria-label="Ouvrir les réglages de Cozy Neige"
-          className="cozy-settings-btn cozy-action-btn fixed top-4 right-4 z-20 flex cursor-pointer items-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold text-[#FFE39A] shadow-xl backdrop-blur-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFD97D]/70"
+          className="cozy-settings-btn cozy-action-btn fixed top-4 right-4 z-20 flex cursor-pointer items-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold text-[#FFE39A] shadow-xl backdrop-blur-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFD97D]/70"
           style={{
             background:
-              'linear-gradient(135deg, rgba(16, 46, 38, 0.82) 0%, rgba(10, 28, 28, 0.86) 100%)',
+              'linear-gradient(135deg, rgba(16, 46, 38, 0.86) 0%, rgba(10, 28, 28, 0.9) 100%)',
             border: '1px solid rgba(255, 217, 125, 0.45)',
             boxShadow:
               '0 8px 24px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.14)',
@@ -283,9 +305,9 @@ export default function App() {
       {!settingsOpen && toast && (
         <div
           key={toast}
-          className="cozy-toast-pop pointer-events-none fixed bottom-6 left-1/2 z-20 rounded-full px-4 py-2 text-sm font-semibold text-[#FFE39A] shadow-xl backdrop-blur-xl"
+          className="cozy-toast-pop pointer-events-none fixed bottom-6 left-1/2 z-20 rounded-full px-4 py-2 text-sm font-semibold text-[#FFE39A] shadow-xl backdrop-blur-md"
           style={{
-            backgroundColor: 'rgba(10, 28, 26, 0.9)',
+            backgroundColor: 'rgba(10, 28, 26, 0.92)',
             border: '1px solid rgba(255, 217, 125, 0.4)',
             boxShadow: '0 10px 28px rgba(0, 0, 0, 0.4)',
           }}
@@ -302,10 +324,101 @@ export default function App() {
           onTrigger={fireTrigger}
           onTestVibration={() => engineRef.current?.previewVibration()}
           isSnowmanStanding={() => engineRef.current?.isSnowmanStanding() ?? false}
-          onClose={() => setSettingsOpen(false)}
+          onSantaPreviewChange={(active) => engineRef.current?.setSantaPreview(active)}
+          onClose={() => {
+            engineRef.current?.setSantaPreview(false);
+            setSettingsOpen(false);
+          }}
           toast={toast}
           showToast={showToast}
         />
+      )}
+
+      {showSplash && (
+        <div
+          onClick={() => setShowSplash(false)}
+          role="button"
+          tabIndex={0}
+          aria-label="Passer l'animation de lancement"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') setShowSplash(false);
+          }}
+          className="cozy-splash-overlay fixed inset-0 z-50 flex cursor-pointer flex-col items-center justify-center overflow-hidden"
+          style={{
+            background:
+              'radial-gradient(ellipse at 50% 35%, rgba(52, 211, 153, 0.22) 0%, transparent 52%), radial-gradient(ellipse at 50% 42%, rgba(255, 217, 125, 0.14) 0%, transparent 45%), linear-gradient(180deg, #061326 0%, #0E2D38 56%, #0B2420 100%)',
+          }}
+        >
+          {/* Twinkling stars */}
+          <div className="pointer-events-none absolute inset-0">
+            {[
+              { x: 14, y: 14, s: 3, d: 1.8 },
+              { x: 28, y: 22, s: 2, d: 2.3 },
+              { x: 74, y: 16, s: 3, d: 2.1 },
+              { x: 86, y: 28, s: 2.5, d: 1.7 },
+              { x: 18, y: 38, s: 2, d: 2.5 },
+              { x: 82, y: 44, s: 2, d: 2.0 },
+              { x: 46, y: 10, s: 3.5, d: 1.9 },
+              { x: 64, y: 30, s: 2, d: 2.4 },
+            ].map((st, idx) => (
+              <span
+                key={idx}
+                className="cozy-splash-star absolute rounded-full bg-[#FFF4D2]"
+                style={{
+                  left: `${st.x}%`,
+                  top: `${st.y}%`,
+                  width: `${st.s}px`,
+                  height: `${st.s}px`,
+                  animationDuration: `${st.d}s`,
+                  animationDelay: `${idx * 0.18}s`,
+                  boxShadow: '0 0 8px rgba(255, 232, 160, 0.85)',
+                }}
+              />
+            ))}
+          </div>
+
+          {/* Falling snowflakes */}
+          <div className="pointer-events-none absolute inset-0 overflow-hidden">
+            {Array.from({ length: 22 }).map((_, idx) => (
+              <span
+                key={idx}
+                className="cozy-splash-flake absolute top-0 rounded-full bg-white/85"
+                style={{
+                  left: `${(idx * 17 + 5) % 98}%`,
+                  width: `${3 + (idx % 4) * 1.4}px`,
+                  height: `${3 + (idx % 4) * 1.4}px`,
+                  opacity: 0.55 + (idx % 3) * 0.18,
+                  animationDuration: `${2.8 + (idx % 5) * 0.7}s`,
+                  animationDelay: `${-(idx * 0.28)}s`,
+                }}
+              />
+            ))}
+          </div>
+
+          {/* Glowing logo centerpiece */}
+          <div className="cozy-splash-logo relative flex flex-col items-center">
+            <div
+              className="mb-5 rounded-[34px] p-1"
+              style={{
+                boxShadow:
+                  '0 0 42px rgba(255, 217, 125, 0.35), 0 0 0 1.5px rgba(255, 217, 125, 0.48)',
+              }}
+            >
+              <img
+                src="/assets/cozy_neige_logo.png"
+                alt="Cozy Neige"
+                referrerPolicy="no-referrer"
+                className="h-36 w-36 rounded-[30px] shadow-2xl sm:h-40 sm:w-40"
+              />
+            </div>
+            <h1 className="text-3xl font-bold tracking-[-0.01em] text-[#FFE39A] drop-shadow-lg sm:text-4xl">
+              Cozy Neige
+            </h1>
+            <p className="mt-1.5 text-sm font-medium text-[#C3DCD4]">
+              Magie d&apos;hiver &amp; de Noël
+            </p>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -311,6 +311,9 @@ interface ElfActor {
   bootDustAcc: number;
   sharedSnowman?: boolean;
   snowmanSpotX?: number;
+  buildStyle?: number;
+  buildImpactStep?: number;
+  buildBaseTargetX?: number;
   pushSubPhase?: 'approach' | 'push' | 'wait';
   pushDir?: number;
   pushSpeed?: number;
@@ -328,6 +331,143 @@ interface ElfActor {
   dragOffsetX?: number;
   dragOffsetY?: number;
   wigglePhase?: number;
+  fishSubPhase?: 'drill' | 'fish' | 'bite' | 'reel' | 'celebrate' | 'refill';
+  fishHoleX?: number;
+  fishTimer?: number;
+  fishWaitDur?: number;
+  fishCatchKind?: number;
+  fishOpenProg?: number;
+  fishRipple?: number;
+  fishCatchShown?: boolean;
+  fishDropAcc?: number;
+  fishManualBite?: boolean;
+  fishBreakthrough?: boolean;
+  campSubPhase?: 'stones' | 'fetch' | 'place' | 'light' | 'warm' | 'eat';
+  campTimer?: number;
+  campRoast?: boolean;
+  campEatPopup?: boolean;
+  campStayDur?: number;
+  campSide?: number;
+  campLogDropped?: boolean;
+  campIndex?: number;
+  campFireId?: number;
+  campStoneAcc?: number;
+  campWoodTrips?: number;
+  campFetchOut?: boolean;
+  campSeatX?: number;
+  skateSubPhase?: 'lace' | 'glide' | 'spin' | 'brake' | 'fall' | 'depart';
+  skateTimer?: number;
+  skateStayDur?: number;
+  skateRinkId?: number;
+  skateVx?: number;
+  skateDir?: number;
+  skateHasSkates?: boolean;
+  skateTrackAcc?: number;
+  skateChipAcc?: number;
+  skateSpinPhase?: number;
+  skateNextTrick?: number;
+  skateFallDone?: boolean;
+  skatePartnerIdx?: number;
+  skateSide?: number;
+  iceReact?: 'none' | 'dizzy' | 'flee' | 'freeze' | 'revenge' | 'startle';
+  iceReactTimer?: number;
+  iceReactDur?: number;
+  iceRevengeShot?: boolean;
+  iceStartleMode?: number;
+  team?: number;
+  battleDur?: number;
+  battleSubPhase?: 'fight' | 'cheer';
+  battleCycle?: number;
+  battleCycleDur?: number;
+  battleBallShot?: boolean;
+  battleHitTimer?: number;
+  battleDodgeCooldown?: number;
+  battleCheerTimer?: number;
+}
+
+interface TeamBattleBall {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+  team: number;
+  life: number;
+  maxLife: number;
+  trailAcc: number;
+  seed: number;
+}
+
+interface Campfire {
+  id: number;
+  x: number;
+  stones: number;
+  logs: number;
+  state: 'build' | 'burning' | 'dying';
+  burnLevel: number;
+  life: number;
+  maxDyingLife: number;
+  flare: number;
+  emberAcc: number;
+  smokeAcc: number;
+  seed: number;
+  size: number;
+}
+
+interface CampEmber {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+  life: number;
+  maxLife: number;
+  isSmoke: boolean;
+  color: string;
+}
+
+interface FrozenHole {
+  x: number;
+  rx: number;
+  size: number;
+  life: number;
+  maxLife: number;
+  ripple: number;
+  seed: number;
+}
+
+interface SkatingRink {
+  id: number;
+  x: number;
+  rx: number;
+  ry: number;
+  openProg: number; // 0..1 freeze reveal
+  state: 'active' | 'cover';
+  life: number;
+  maxCoverLife: number;
+  seed: number;
+  size: number;
+}
+
+interface SkateTrack {
+  rinkId: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  life: number;
+  maxLife: number;
+}
+
+interface WaterSplash {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+  life: number;
+  maxLife: number;
+  color: string;
 }
 
 interface FunPopup {
@@ -403,6 +543,9 @@ interface SplatParticle {
 
 interface ElfSnowman {
   x: number;
+  y?: number;
+  jumpY?: number;
+  jumpVy?: number;
   size: number;
   style: number;
   life: number;
@@ -661,6 +804,15 @@ export class SnowEngine {
   private dragTiltTarget = 0;
   private breakOnLand = false;
   private snowmanJumpY = 0;
+  private snowmanSinking = false;
+  private snowmanSinkP = 0;
+  private snowmanSinkHoleX = 0;
+  private snowmanMelted = false;
+  private snowmanMeltedTimer = 0;
+  private snowmanMeltedX = 0;
+  private snowmanMeltedY = 0;
+  private snowmanMeltedFireX = 0;
+  private waterSplashes: WaterSplash[] = [];
   private snowmanJumpVy = 0;
   private lastSnowmanTapMs = 0;
 
@@ -727,6 +879,7 @@ export class SnowEngine {
   private santaSpeed = 180;
   private santaGiftCount = 4;
   private santaHeightRatio = 0.16;
+  private santaPreview = false;
   private santaDepth = 1;
   private santaWaveTimer = 0;
   private santaBubbleTimer = 0;
@@ -800,6 +953,20 @@ export class SnowEngine {
   private moonStandaloneKey = '';
   private moonArcGrad: CanvasGradient | null = null;
   private moonArcKey = '';
+  private moonSprite: HTMLCanvasElement | null = null;
+  private lastAuroraT = -1;
+  private lastAuroraColor = -1;
+  private lastAuroraNightF = -1;
+  private avgFrameMs = 16.6;
+  private flakeLayer0: Flake[] = [];
+  private flakeLayer1: Flake[] = [];
+  private flakeLayer2: Flake[] = [];
+  private softWhiteGlow: HTMLCanvasElement | null = null;
+  private softGoldGlow: HTMLCanvasElement | null = null;
+  private smokeSoftSprite: HTMLCanvasElement | null = null;
+  private craterDaySprite: HTMLCanvasElement | null = null;
+  private craterNightSprite: HTMLCanvasElement | null = null;
+  private glowSpriteCache = new Map<string, HTMLCanvasElement>();
 
   // Elves & snow splats
   private elvesOn = true;
@@ -813,14 +980,28 @@ export class SnowEngine {
   private elfCountdown = 12;
   private elves: ElfActor[] = [];
   private elfBalls: ElfSnowball[] = [];
+  private teamBalls: TeamBattleBall[] = [];
   private elfSnowmen: ElfSnowman[] = [];
+  private frozenHoles: FrozenHole[] = [];
+  private campfires: Campfire[] = [];
+  private campEmbers: CampEmber[] = [];
+  private nextCampfireId = 1;
+  private skatingRinks: SkatingRink[] = [];
+  private skateTracks: SkateTrack[] = [];
+  private nextRinkId = 1;
+  private snowmanIceSlideVx = 0;
+  private snowmanIceSpin = 0;
+  private snowmanIceRinkId = 0;
+  private snowmanIceTrackAcc = 0;
   private snowSplats: SnowSplat[] = [];
   private splatParticles: SplatParticle[] = [];
   private snowSplatSize = 1;
   private draggingElf: ElfActor | null = null;
   private draggingElfSnowman: ElfSnowman | null = null;
   private elfSmDragOffsetX = 0;
+  private elfSmDragOffsetY = 0;
   private elfSmDragLastX = 0;
+  private elfSmDragLastY = 0;
   private elfSmDragLastTime = 0;
   private elfSmDragTiltTarget = 0;
   private elfSmDragTrailAcc = 0;
@@ -856,6 +1037,10 @@ export class SnowEngine {
 
   constructor() {
     this.loadSprites();
+  }
+
+  public setSantaPreview(active: boolean) {
+    this.santaPreview = active;
   }
 
   private buildSantaPhotoRig(img: HTMLImageElement): SantaPhotoRig | null {
@@ -1169,7 +1354,7 @@ export class SnowEngine {
     this.elvesOn = sp.elves_on;
     this.elfStyle = Math.max(0, Math.min(9, Math.floor(sp.elf_style ?? 0)));
     this.elfRandomStyle = Boolean(sp.elf_random_style ?? false);
-    this.elfMode = Math.max(0, Math.min(3, sp.elf_mode));
+    this.elfMode = Math.max(0, Math.min(7, sp.elf_mode));
     this.elfCount = Math.max(0, Math.min(6, Math.floor(sp.elf_count ?? 0)));
     this.snowSplatSize = 0.5 + Math.max(0, Math.min(100, sp.splat_size)) / 100;
     const respawnIdx = Math.max(0, Math.min(ELF_RESPAWN_SECONDS.length - 1, Math.floor(sp.elf_respawn ?? 8)));
@@ -1231,7 +1416,14 @@ export class SnowEngine {
   }
 
   public isSnowmanStanding(): boolean {
-    return this.snowmanOn && !this.collapsed && !this.standingUp && this.snowmanScale >= 0.9;
+    return (
+      this.snowmanOn &&
+      !this.collapsed &&
+      !this.standingUp &&
+      !this.snowmanSinking &&
+      !this.snowmanMelted &&
+      this.snowmanScale >= 0.9
+    );
   }
 
   public applyTriggers(triggers: CozyTriggers) {
@@ -1372,6 +1564,8 @@ export class SnowEngine {
       this.snowmanOn &&
       !this.collapsed &&
       !this.standingUp &&
+      !this.snowmanSinking &&
+      !this.snowmanMelted &&
       this.snowmanScale > 0.5 &&
       Math.abs(x - sx) < 38 * this.d * this.snowmanSize &&
       y <= baseSnowY + 14 * this.d &&
@@ -1392,6 +1586,68 @@ export class SnowEngine {
       this.rollAngle = 0;
       this.burst(x, y);
       return;
+    }
+
+    // Interactive tap on an active fishing hole / bobber -> ripples + instant bite!
+    if (this.elvesOn) {
+      for (const e of this.elves) {
+        if (e.mode === 3 && e.phase === 1 && e.fishHoleX !== undefined) {
+          const hgy = this.h - 4 * this.d - this.pileAt(e.fishHoleX);
+          const dx = x - e.fishHoleX;
+          const dy = y - hgy;
+          if (Math.abs(dx) < 34 * this.d * e.size && Math.abs(dy) < 28 * this.d) {
+            e.fishRipple = 0.01;
+            this.emitSnowBurstAt(e.fishHoleX, hgy - 2 * this.d, 6, 52 * this.d);
+            if (e.fishSubPhase === 'fish') {
+              e.fishSubPhase = 'bite';
+              e.fishTimer = 0;
+              e.fishManualBite = true;
+              this.emitFunPopups(e.fishHoleX, hgy - 22 * this.d, 2, true);
+            }
+            return;
+          }
+        }
+      }
+      for (const fh of this.frozenHoles) {
+        const hgy = this.h - 4 * this.d - this.pileAt(fh.x);
+        if (Math.abs(x - fh.x) < fh.rx * 1.4 && Math.abs(y - hgy) < 22 * this.d) {
+          fh.ripple = 0.01;
+          this.emitSnowBurstAt(fh.x, hgy - 1 * this.d, 4, 38 * this.d);
+          return;
+        }
+      }
+      // Interactive tap on a campfire -> stoke flames, burst warm embers & light if building
+      for (const cf of this.campfires) {
+        const cgy = this.h - 4 * this.d - this.pileAt(cf.x);
+        if (Math.abs(x - cf.x) < 34 * this.d * Math.max(0.75, cf.size) && Math.abs(y - (cgy - 14 * this.d)) < 38 * this.d) {
+          cf.flare = 1;
+          if (cf.state === 'build' && cf.stones >= 7 && cf.logs >= 1) {
+            cf.state = 'burning';
+            cf.burnLevel = Math.max(cf.burnLevel, 0.35);
+          } else if (cf.state === 'dying') {
+            cf.life = Math.max(0, cf.life - 3.5);
+            cf.burnLevel = Math.max(cf.burnLevel, 0.32);
+          }
+          const n = 14;
+          for (let sp = 0; sp < n; sp++) {
+            const ang = -Math.PI * (0.2 + Math.random() * 0.6);
+            const spd = (32 + Math.random() * 68) * this.d;
+            this.campEmbers.push({
+              x: cf.x + (Math.random() - 0.5) * 14 * this.d * cf.size,
+              y: cgy - 8 * this.d * cf.size,
+              vx: Math.cos(ang) * spd,
+              vy: Math.sin(ang) * spd - 18 * this.d,
+              r: (1.2 + Math.random() * 1.5) * this.d,
+              life: 0,
+              maxLife: 0.7 + Math.random() * 0.7,
+              isSmoke: false,
+              color: sp % 3 === 0 ? '#FFF3B0' : sp % 2 === 0 ? '#FFBA08' : '#F48C06',
+            });
+          }
+          this.emitFunPopups(cf.x, cgy - 28 * this.d * cf.size, 3, true);
+          return;
+        }
+      }
     }
 
     // Check if grabbing an elf to lift/wiggle or tap
@@ -1420,19 +1676,22 @@ export class SnowEngine {
       for (let i = this.elfSnowmen.length - 1; i >= 0; i--) {
         const m = this.elfSnowmen[i];
         if (m.endMode !== 0) continue;
-        const mgy = this.h - 4 * this.d - this.pileAt(m.x);
+        const mBaseY = (m.y ?? (this.h - 4 * this.d - this.pileAt(m.x))) - (m.jumpY ?? 0);
         if (
           Math.abs(x - m.x) < 38 * this.d * this.snowmanSize &&
-          y <= mgy + 14 * this.d &&
-          y >= mgy - 84 * this.d * this.snowmanSize
+          y <= mBaseY + 14 * this.d &&
+          y >= mBaseY - 84 * this.d * this.snowmanSize
         ) {
           this.draggingElfSnowman = m;
           this.elfSmDragOffsetX = m.x - x;
+          this.elfSmDragOffsetY = mBaseY - y;
           this.elfSmDragLastX = x;
+          this.elfSmDragLastY = y;
           this.elfSmDragLastTime = performance.now();
           this.elfSmDragTiltTarget = 0;
           this.elfSmDragTrailAcc = 0;
           m.vx = 0;
+          m.jumpVy = 0;
           this.burst(x, y);
           return;
         }
@@ -1478,11 +1737,12 @@ export class SnowEngine {
       const lim = 28 * this.d * this.snowmanSize;
       this.snowmanX = Math.max(lim, Math.min(this.w - lim, x + this.dragOffsetX));
 
-      const groundY = this.h - 4 * this.d - this.pileAt(this.snowmanX);
-      this.snowmanY = groundY;
+      const snowGroundY = this.h - 4 * this.d - this.pileAt(this.snowmanX);
+      const supportY = this.snowmanSupportYAt(this.snowmanX);
+      this.snowmanY = supportY;
       const minBaseY = 76 * this.d * this.snowmanSize;
-      const targetBaseY = Math.max(minBaseY, Math.min(groundY, y + this.dragOffsetY));
-      this.snowmanJumpY = Math.max(0, groundY - targetBaseY);
+      const targetBaseY = Math.max(minBaseY, Math.min(snowGroundY, y + this.dragOffsetY));
+      this.snowmanJumpY = Math.max(0, supportY - targetBaseY);
       this.snowmanJumpVy = 0;
 
       // Keep snowman upright and lean slightly in the direction of drag movement
@@ -1507,19 +1767,27 @@ export class SnowEngine {
       const now = performance.now();
       const dtMove = Math.max(0.008, (now - this.elfSmDragLastTime) / 1000);
       const dx = x - this.elfSmDragLastX;
+      const dy = y - this.elfSmDragLastY;
       const lim = 28 * this.d * this.snowmanSize;
       m.x = Math.max(lim, Math.min(this.w - lim, x + this.elfSmDragOffsetX));
+      const snowGroundY = this.h - 4 * this.d - this.pileAt(m.x);
+      const supportY = this.snowmanSupportYAt(m.x);
+      m.y = supportY;
+      const minBaseY = 76 * this.d * this.snowmanSize;
+      const targetBaseY = Math.max(minBaseY, Math.min(snowGroundY, y + this.elfSmDragOffsetY));
+      m.jumpY = Math.max(0, supportY - targetBaseY);
+      m.jumpVy = 0;
       m.vx = 0;
       const pullVx = dx / dtMove;
       this.elfSmDragTiltTarget = Math.max(-14, Math.min(14, pullVx / (32 * this.d)));
       m.lean += (this.elfSmDragTiltTarget - m.lean) * 0.45;
-      this.elfSmDragTrailAcc += Math.abs(dx);
-      if (this.elfSmDragTrailAcc >= 7 * this.d) {
+      this.elfSmDragTrailAcc += Math.hypot(dx, dy);
+      if (this.elfSmDragTrailAcc >= 7 * this.d && m.jumpY < 10 * this.d) {
         this.elfSmDragTrailAcc = 0;
-        const mgy = this.h - 4 * this.d - this.pileAt(m.x);
-        this.emitSnowBurstAt(m.x - Math.sign(dx) * 8 * this.d, mgy - 4 * this.d, 2, 48 * this.d);
+        this.emitSnowBurstAt(m.x - Math.sign(dx) * 8 * this.d, snowGroundY - 4 * this.d, 2, 48 * this.d);
       }
       this.elfSmDragLastX = x;
+      this.elfSmDragLastY = y;
       this.elfSmDragLastTime = now;
       return;
     }
@@ -1530,8 +1798,16 @@ export class SnowEngine {
   public pointerUp() {
     this.touchActive = false;
     if (this.draggingElfSnowman) {
+      const m = this.draggingElfSnowman;
       this.draggingElfSnowman = null;
       this.elfSmDragTiltTarget = 0;
+      if ((m.jumpY ?? 0) > 2 * this.d) {
+        m.jumpVy = Math.min(0, m.jumpVy ?? 0);
+      } else {
+        m.jumpY = 0;
+        m.jumpVy = 0;
+        this.handleElfSnowmanLand(m, 180 * this.d);
+      }
       return;
     }
     if (this.draggingElf) {
@@ -1572,15 +1848,307 @@ export class SnowEngine {
       } else {
         this.lastSnowmanTapMs = 0;
         if (this.snowmanJumpY > 2 * this.d) {
-          this.breakOnLand = currentBaseY < this.h * 0.5;
+          const onGiftNow = this.giftSurfaceYAt(this.snowmanX) !== null;
+          this.breakOnLand = !onGiftNow && currentBaseY < this.h * 0.5;
           this.snowmanJumpVy = Math.min(0, this.snowmanJumpVy);
         } else {
           this.breakOnLand = false;
           this.snowmanJumpY = 0;
           this.snowmanJumpVy = 0;
+          const giftTop = this.giftSurfaceYAt(this.snowmanX);
+          if (giftTop !== null) {
+            this.snowmanY = giftTop;
+            this.snowmanIceSlideVx = 0;
+            this.snowmanIceSpin = 0;
+            this.emitSnowmanPowder(5, 0);
+          } else if (!this.trySplashSnowmanInHole(180 * this.d) && !this.tryMeltSnowmanOnFire()) {
+            this.trySlideSnowmanOnRink(180 * this.d, true);
+          }
         }
       }
     }
+  }
+
+  private emitHoleWaterSplash(hx: number, hgy: number, count: number, boost: number) {
+    const palette = ['#FFFFFF', '#DFF6FF', '#9CE5FF', '#47A8E8'];
+    for (let i = 0; i < count; i++) {
+      if (this.waterSplashes.length >= 180) this.waterSplashes.shift();
+      const spread = (Math.random() - 0.5) * 1.48;
+      const spd = (115 + Math.random() * 215) * this.d * boost;
+      const angle = -Math.PI * 0.5 + spread;
+      this.waterSplashes.push({
+        x: hx + (Math.random() - 0.5) * 18 * this.d,
+        y: hgy - 1.5 * this.d,
+        vx: Math.cos(angle) * spd,
+        vy: Math.sin(angle) * spd - (35 + Math.random() * 55) * this.d,
+        r: (1.8 + Math.random() * 2.8) * this.d,
+        life: 0,
+        maxLife: 0.55 + Math.random() * 0.5,
+        color: palette[i % palette.length],
+      });
+    }
+    for (let p = 0; p < Math.min(12, Math.floor(count * 0.35)); p++) {
+      if (this.puffs.length >= 340) break;
+      this.puffs.push({
+        x: hx + (Math.random() - 0.5) * 20 * this.d,
+        y: hgy - 2 * this.d,
+        vx: (Math.random() - 0.5) * 115 * this.d * boost,
+        vy: -(48 + Math.random() * 88) * this.d * boost,
+        maxLife: 0.38 + Math.random() * 0.28,
+        r: (2.2 + Math.random() * 2.4) * this.d,
+        big: false,
+        life: 0,
+      });
+    }
+  }
+
+  private trySplashSnowmanInHole(impactVy: number): boolean {
+    if (
+      !this.snowmanOn ||
+      !this.elvesOn ||
+      this.snowmanSinking ||
+      this.collapsed ||
+      this.standingUp ||
+      this.snowmanScale < 0.35
+    ) {
+      return false;
+    }
+    const sx = this.snowmanX;
+    const hitHalfW = Math.max(32 * this.d, 28 * this.d * Math.max(0.8, this.snowmanSize));
+    let hitX: number | null = null;
+    let startledElf: ElfActor | null = null;
+    for (const e of this.elves) {
+      if (e.mode === 3 && e.phase === 1 && e.fishHoleX !== undefined && (e.fishOpenProg ?? 0) >= 0.35) {
+        if (Math.abs(sx - e.fishHoleX) <= hitHalfW) {
+          hitX = e.fishHoleX;
+          startledElf = e;
+          break;
+        }
+      }
+    }
+    if (hitX === null) {
+      for (const fh of this.frozenHoles) {
+        if (fh.life / fh.maxLife < 0.72 && Math.abs(sx - fh.x) <= Math.max(28 * this.d, fh.rx * 1.45)) {
+          hitX = fh.x;
+          fh.ripple = 0.01;
+          fh.life = Math.min(fh.life, fh.maxLife * 0.12);
+          break;
+        }
+      }
+    }
+    if (hitX === null) return false;
+
+    const hgy = this.h - 4 * this.d - this.pileAt(hitX);
+    const boost = Math.max(0.95, Math.min(1.55, 0.85 + impactVy / (420 * this.d)));
+    this.snowmanSinking = true;
+    this.snowmanSinkP = 0;
+    this.snowmanSinkHoleX = hitX;
+    this.snowmanX = hitX;
+    this.snowmanY = hgy;
+    this.snowmanVx = 0;
+    this.snowmanJumpY = 0;
+    this.snowmanJumpVy = 0;
+    this.breakOnLand = false;
+    this.rollAngle = 0;
+    this.wobbleA = 0;
+    this.wobbleV = 0;
+    this.draggingSnowman = false;
+
+    if (startledElf) {
+      startledElf.fishRipple = 0.01;
+      startledElf.jumpVy = Math.max(startledElf.jumpVy ?? 0, 175 * this.d);
+      this.emitFunPopups(startledElf.x, hgy - 38 * this.d * startledElf.size, 4, false);
+    }
+    this.emitHoleWaterSplash(hitX, hgy, Math.round(36 * boost), boost);
+    this.emitFunPopups(hitX, hgy - 28 * this.d, 5, false);
+    return true;
+  }
+
+  private handleElfSnowmanLand(m: ElfSnowman, impactVy: number): boolean {
+    const snowGroundY = this.h - 4 * this.d - this.pileAt(m.x);
+    const giftTop = this.giftSurfaceYAt(m.x);
+    if (giftTop !== null) {
+      m.y = Math.min(snowGroundY, giftTop);
+      m.vx = 0;
+      if (impactVy > 150 * this.d) {
+        m.jumpVy = impactVy * 0.22;
+        this.emitSnowBurstAt(m.x, m.y - 4 * this.d, 5, 42 * this.d);
+      } else {
+        m.jumpVy = 0;
+      }
+      return false;
+    }
+    // Check drop into open fishing hole (zero screen shake)
+    const hitHalfW = Math.max(30 * this.d, 26 * this.d * Math.max(0.8, this.snowmanSize));
+    let hitX: number | null = null;
+    let startledElf: ElfActor | null = null;
+    for (const e of this.elves) {
+      if (e.mode === 3 && e.phase === 1 && e.fishHoleX !== undefined && (e.fishOpenProg ?? 0) >= 0.35) {
+        if (Math.abs(m.x - e.fishHoleX) <= hitHalfW) {
+          hitX = e.fishHoleX;
+          startledElf = e;
+          break;
+        }
+      }
+    }
+    if (hitX === null) {
+      for (const fh of this.frozenHoles) {
+        if (fh.life / fh.maxLife < 0.72 && Math.abs(m.x - fh.x) <= Math.max(28 * this.d, fh.rx * 1.45)) {
+          hitX = fh.x;
+          fh.ripple = 0.01;
+          fh.life = Math.min(fh.life, fh.maxLife * 0.12);
+          break;
+        }
+      }
+    }
+    if (hitX !== null) {
+      const hgy = this.h - 4 * this.d - this.pileAt(hitX);
+      const boost = Math.max(0.9, Math.min(1.45, 0.85 + impactVy / (420 * this.d)));
+      if (startledElf) {
+        startledElf.fishRipple = 0.01;
+        startledElf.jumpVy = Math.max(startledElf.jumpVy ?? 0, 175 * this.d);
+        this.emitFunPopups(startledElf.x, hgy - 38 * this.d * startledElf.size, 4, false);
+      }
+      this.emitHoleWaterSplash(hitX, hgy, Math.round(32 * boost), boost);
+      this.emitFunPopups(hitX, hgy - 28 * this.d, 4, false);
+      const idx = this.elfSnowmen.indexOf(m);
+      if (idx >= 0) this.elfSnowmen.splice(idx, 1);
+      return true;
+    }
+    // Check drop onto active campfire -> immediate melt
+    const fireHalfW = Math.max(28 * this.d, 22 * this.d * Math.max(0.8, this.snowmanSize));
+    for (const cf of this.campfires) {
+      const hot = cf.state === 'burning' || (cf.state === 'dying' && cf.burnLevel > 0.2);
+      if (hot && Math.abs(m.x - cf.x) <= fireHalfW) {
+        m.x = cf.x;
+        m.y = snowGroundY;
+        m.endMode = 1;
+        m.endProg = 0.25;
+        m.vx = 0;
+        this.emitSnowBurstAt(cf.x, snowGroundY - 22 * this.d, 10, 62 * this.d);
+        return false;
+      }
+    }
+    m.y = snowGroundY;
+    if (impactVy > 150 * this.d) {
+      m.jumpVy = impactVy * 0.24;
+      this.emitSnowBurstAt(m.x, snowGroundY - 4 * this.d, 5, 44 * this.d);
+    } else {
+      m.jumpVy = 0;
+    }
+    return false;
+  }
+
+  private tryMeltSnowmanOnFire(): boolean {
+    if (
+      !this.snowmanOn ||
+      !this.elvesOn ||
+      this.snowmanSinking ||
+      this.snowmanMelted ||
+      this.snowmanScale < 0.35
+    ) {
+      return false;
+    }
+    const sx = this.snowmanX;
+    let hitFire: Campfire | null = null;
+    const hitHalfW = Math.max(30 * this.d, 24 * this.d * Math.max(0.8, this.snowmanSize));
+    for (const cf of this.campfires) {
+      const hot = cf.state === 'burning' || (cf.state === 'dying' && cf.burnLevel > 0.2);
+      if (!hot) continue;
+      if (Math.abs(sx - cf.x) <= hitHalfW) {
+        hitFire = cf;
+        break;
+      }
+    }
+    if (!hitFire) return false;
+
+    const cgy = this.h - 4 * this.d - this.pileAt(hitFire.x);
+    this.snowmanMelted = true;
+    this.snowmanMeltedTimer = 0;
+    this.snowmanMeltedX = hitFire.x;
+    this.snowmanMeltedY = cgy;
+    this.snowmanMeltedFireX = hitFire.x;
+    this.snowmanX = hitFire.x;
+    this.snowmanY = cgy;
+    this.snowmanVx = 0;
+    this.snowmanJumpY = 0;
+    this.snowmanJumpVy = 0;
+    this.breakOnLand = false;
+    this.rollAngle = 0;
+    this.wobbleA = 0;
+    this.wobbleV = 0;
+    this.collapsed = false;
+    this.standingUp = false;
+    this.snowmanScale = 0;
+    this.draggingSnowman = false;
+    hitFire.flare = Math.min(1, hitFire.flare + 0.45);
+
+    // Big burst of warm white steam puffs as the snowman vanishes into the fire
+    for (let i = 0; i < 20; i++) {
+      if (this.puffs.length >= 340) break;
+      this.puffs.push({
+        x: hitFire.x + (Math.random() - 0.5) * 28 * this.d,
+        y: cgy - (6 + Math.random() * 24) * this.d,
+        vx: (Math.random() - 0.5) * 42 * this.d,
+        vy: -(38 + Math.random() * 68) * this.d,
+        maxLife: 0.75 + Math.random() * 0.65,
+        r: (3.2 + Math.random() * 3.8) * this.d,
+        big: true,
+        life: 0,
+      });
+    }
+    // Startle nearby elves sitting around the campfire
+    for (const e of this.elves) {
+      if (e.mode === 4 && e.campFireId === hitFire.id) {
+        e.jumpVy = Math.max(e.jumpVy ?? 0, 145 * this.d);
+      }
+    }
+    this.emitFunPopups(hitFire.x, cgy - 34 * this.d, 5, false);
+    return true;
+  }
+
+  private trySlideSnowmanOnRink(impactVy: number, fromDrop = false): boolean {
+    if (
+      !this.snowmanOn ||
+      !this.elvesOn ||
+      this.snowmanSinking ||
+      this.snowmanMelted ||
+      this.collapsed ||
+      this.standingUp ||
+      this.snowmanScale < 0.35
+    ) {
+      return false;
+    }
+    const sx = this.snowmanX;
+    const hitRink = this.skatingRinks.find(
+      (rk) => rk.openProg > 0.35 && Math.abs(sx - rk.x) <= rk.rx * 0.96
+    );
+    if (!hitRink) return false;
+    if (!fromDrop && Math.abs(this.snowmanIceSlideVx) > 22 * this.d && this.snowmanIceRinkId === hitRink.id) {
+      return true;
+    }
+    if (!fromDrop && impactVy < 90 * this.d) return false;
+
+    const dir = sx < hitRink.x ? 1 : sx > hitRink.x ? -1 : Math.random() < 0.5 ? 1 : -1;
+    const boost = Math.max(0.85, Math.min(1.5, 0.9 + impactVy / (380 * this.d)));
+    this.snowmanIceRinkId = hitRink.id;
+    this.snowmanIceSlideVx = dir * (135 + Math.random() * 45) * this.d * boost;
+    this.snowmanIceSpin = 0.01;
+    this.snowmanIceTrackAcc = 0;
+    const hgy = this.h - 4 * this.d - this.pileAt(sx);
+    this.emitSnowBurstAt(sx, hgy - 2 * this.d, 10, 72 * this.d);
+    this.emitFunPopups(sx, hgy - 34 * this.d * Math.max(0.7, this.snowmanSize), 3, true);
+    for (const e of this.elves) {
+      if (e.mode === 5 && e.skateRinkId === hitRink.id && e.phase === 1) {
+        if (Math.abs(e.x - sx) < 58 * this.d) {
+          e.jumpVy = Math.max(e.jumpVy ?? 0, 155 * this.d);
+          e.skateDir = e.x < sx ? -1 : 1;
+          e.skateVx = e.skateDir * 92 * this.d * this.elfSpeed;
+          this.emitFunPopups(e.x, hgy - 38 * this.d * e.size, 2, false);
+        }
+      }
+    }
+    return true;
   }
 
   private collapseSnowman(impactSpeed = 0, dirHint = 0) {
@@ -2716,6 +3284,21 @@ export class SnowEngine {
     this.vibratePattern([28, 22, 24]);
     this.burst(e.x, gy - 20 * this.d * e.size);
 
+    // If tapping a skating elf, trigger an immediate joyful bonus pirouette spin!
+    if (e.mode === 5 && e.phase === 1 && e.skateSubPhase !== 'lace' && e.skateSubPhase !== 'depart') {
+      e.skateSubPhase = 'spin';
+      e.skateTimer = 0;
+      e.skateSpinPhase = 0;
+      e.skateHasSkates = true;
+      e.skateVx = (e.skateVx ?? 0) * 0.25;
+      e.jumpVy = 195 * this.d;
+      this.emitSnowBurstAt(e.x, gy - 4 * this.d, 12, 82 * this.d);
+      this.emitFunPopups(e.x, gy - 40 * this.d * e.size, 5, true);
+      this.audio.playElfGiggle();
+      this.vibratePattern([24, 18, 22]);
+      return;
+    }
+
     // Immediate snowball toss toward the glass near the tap!
     e.nextTargetX = Math.max(
       28 * this.d,
@@ -2732,6 +3315,9 @@ export class SnowEngine {
       if (e.mode === 0) {
         e.mode = 1;
         e.buildProgress = 0;
+        e.buildStyle = this.pickElfSnowmanStyle();
+        e.buildImpactStep = 0;
+        e.buildBaseTargetX = e.x;
         e.timer = 0;
         e.snowmanSpotX = Math.max(
           36 * this.d,
@@ -3033,17 +3619,99 @@ export class SnowEngine {
 
   public startElfVisit() {
     if (this.w === 0 || this.elves.length > 0) return;
-    const count =
+    let count =
       this.elfCount === 0
         ? 1 + Math.floor(Math.random() * 2)
         : Math.max(1, Math.min(6, this.elfCount));
     const center = this.w * (0.32 + Math.random() * 0.36);
     const canPush = this.isSnowmanStanding() && !this.draggingSnowman && this.snowmanJumpY < 4 * this.d;
+    const isNight = this.nightF > 0.45;
     let baseMode: number;
     if (this.elfMode === 0) baseMode = 0;
     else if (this.elfMode === 1) baseMode = 1;
     else if (this.elfMode === 2) baseMode = canPush ? 2 : 0;
-    else baseMode = canPush ? Math.floor(Math.random() * 3) : Math.floor(Math.random() * 2);
+    else if (this.elfMode === 4) baseMode = 3;
+    else if (this.elfMode === 5) baseMode = 4;
+    else if (this.elfMode === 6) baseMode = 5;
+    else if (this.elfMode === 7) baseMode = 6;
+    else {
+      const pool: number[] = canPush ? [0, 1, 2, 3, 5, 6] : [0, 1, 3, 5, 6];
+      if (isNight) pool.push(4);
+      baseMode = pool[Math.floor(Math.random() * pool.length)];
+    }
+
+    // Campfire gathering: randomly 1..4 elves (solo allowed!) when elf_count is auto
+    if (baseMode === 4 && this.elfCount === 0) {
+      count = 1 + Math.floor(Math.random() * 4);
+    } else if (baseMode === 3 && this.elfCount === 0) {
+      // Ice fishing: randomly 1..3 elves (solo, pair, or trio)
+      count = 1 + Math.floor(Math.random() * 3);
+    } else if (baseMode === 5 && this.elfCount === 0) {
+      // Ice skating: randomly 1..4 elves (solo, duo, trio, quartet)
+      count = 1 + Math.floor(Math.random() * 4);
+    } else if (baseMode === 6) {
+      // Two-team snowball fight: 2v2 or 3v3 in auto mode, always >= 2 elves
+      count = this.elfCount === 0 ? (Math.random() < 0.5 ? 4 : 6) : Math.max(2, Math.min(6, this.elfCount));
+    }
+
+    let campfireId = 0;
+    const fireMinX = Math.min(this.w * 0.45, 62 * this.d);
+    const fireX = Math.max(
+      fireMinX,
+      Math.min(this.w - fireMinX, this.w * (0.14 + Math.random() * 0.72))
+    );
+    const campStayDur = 8.5 + Math.random() * 3.5;
+    if (baseMode === 4) {
+      if (this.campfires.length >= 2) this.campfires.shift();
+      campfireId = this.nextCampfireId++;
+      this.campfires.push({
+        id: campfireId,
+        x: fireX,
+        stones: 0,
+        logs: 0,
+        state: 'build',
+        burnLevel: 0,
+        life: 0,
+        maxDyingLife: 14,
+        flare: 0,
+        emberAcc: 0,
+        smokeAcc: 0,
+        seed: Math.random() * 6.28,
+        size: Math.max(0.75, Math.min(1.35, this.elfScale)),
+      });
+    }
+
+    let rinkId = 0;
+    let rinkX = center;
+    let rinkRx = 92 * this.d;
+    if (baseMode === 5) {
+      const baseHalfW =
+        count === 1
+          ? (60 + Math.random() * 18) * this.d
+          : count === 2
+            ? (88 + Math.random() * 24) * this.d
+            : (110 + Math.random() * 28) * this.d;
+      rinkRx = Math.min(this.w * 0.44, Math.max(54 * this.d, baseHalfW));
+      const minRx = rinkRx + 18 * this.d;
+      rinkX =
+        this.w <= minRx * 2
+          ? this.w * 0.5
+          : minRx + Math.random() * (this.w - minRx * 2);
+      if (this.skatingRinks.length >= 2) this.skatingRinks.shift();
+      rinkId = this.nextRinkId++;
+      this.skatingRinks.push({
+        id: rinkId,
+        x: rinkX,
+        rx: rinkRx,
+        ry: Math.max(7.5 * this.d, Math.min(13.5 * this.d, rinkRx * 0.085)),
+        openProg: 0,
+        state: 'active',
+        life: 0,
+        maxCoverLife: 14,
+        seed: Math.random() * 6.28,
+        size: Math.max(0.75, Math.min(1.35, this.elfScale)),
+      });
+    }
 
     const stylePool = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
     for (let si = stylePool.length - 1; si > 0; si--) {
@@ -3061,19 +3729,41 @@ export class SnowEngine {
     }
 
     const firstPushDir = Math.random() < 0.5 ? 1 : -1;
-    const stepX = Math.min(56 * this.d, Math.max(26 * this.d, (this.w - 84 * this.d) / Math.max(1, count)));
+    // Random arrival formation: 0 = all from left, 1 = all from right, 2 = mixed/random sides
+    const formation = Math.floor(Math.random() * 3);
+    const fishAnchor = this.w * (0.13 + Math.random() * 0.74);
+    let campLeftRank = 0;
+    let campRightRank = 0;
+    const sharedBuildStyle = baseMode === 1 ? this.pickElfSnowmanStyle() : 0;
+    const stepX = Math.min(
+      baseMode === 3 ? 76 * this.d : 56 * this.d,
+      Math.max(26 * this.d, (this.w - 84 * this.d) / Math.max(1, count))
+    );
+    const leftTeamCount = baseMode === 6 ? Math.ceil(count / 2) : 0;
+    const rightTeamCount = baseMode === 6 ? count - leftTeamCount : 0;
+    const battleDur = 11.5 + Math.random() * 2.5;
     for (let k = 0; k < count; k++) {
       const style = stylePool[k % stylePool.length];
       const mode =
-        baseMode === 2
-          ? 2
-          : count === 2 && baseMode === 1
-            ? 1
-            : this.elfMode === 0
-              ? 0
-              : this.elfMode === 1
-                ? 1
-                : Math.floor(Math.random() * 2);
+        baseMode === 6
+          ? 6
+          : baseMode === 5
+            ? 5
+            : baseMode === 4
+              ? 4
+              : baseMode === 2
+                ? 2
+                : baseMode === 3
+                  ? 3
+                  : count === 2 && baseMode === 1
+                    ? 1
+                    : this.elfMode === 0
+                      ? 0
+                      : this.elfMode === 1
+                        ? 1
+                        : this.elfMode === 4
+                          ? 3
+                          : Math.floor(Math.random() * 2);
 
       const size = this.elfScale * (0.88 + Math.random() * 0.24);
       let target: number;
@@ -3081,8 +3771,58 @@ export class SnowEngine {
       let workDir: number;
       let exitDir: number;
       let pushDir = k % 2 === 0 ? firstPushDir : -firstPushDir;
+      let campSide = 1;
+      let skateSide = -1;
+      let team = 0;
 
-      if (mode === 2) {
+      if (mode === 6) {
+        const isLeft = k < leftTeamCount;
+        team = isLeft ? 0 : 1;
+        const tIdx = isLeft ? k : k - leftTeamCount;
+        const tSize = isLeft ? leftTeamCount : rightTeamCount;
+        const frac = tSize === 1 ? 0.5 : tIdx / (tSize - 1);
+        if (isLeft) {
+          enterDir = 1;
+          workDir = 1;
+          exitDir = -1;
+          target = this.w * (0.10 + frac * 0.20) + (Math.random() - 0.5) * 8 * this.d;
+        } else {
+          enterDir = -1;
+          workDir = -1;
+          exitDir = 1;
+          target = this.w * (0.70 + frac * 0.20) + (Math.random() - 0.5) * 8 * this.d;
+        }
+        target = Math.max(24 * this.d, Math.min(this.w - 24 * this.d, target));
+      } else if (mode === 5) {
+        if (formation === 0) enterDir = 1;
+        else if (formation === 1) enterDir = -1;
+        else enterDir = k % 2 === 0 ? 1 : -1;
+        skateSide = -enterDir;
+        target = Math.max(
+          26 * this.d,
+          Math.min(this.w - 26 * this.d, rinkX + skateSide * (rinkRx * (0.86 - Math.min(0.28, k * 0.1))))
+        );
+        workDir = -skateSide;
+        exitDir = Math.random() < 0.5 ? skateSide : -skateSide;
+      } else if (mode === 4) {
+        // Choose arrival side from random formation (all left, all right, or mixed)
+        if (formation === 0) enterDir = 1;
+        else if (formation === 1) enterDir = -1;
+        else if (count === 2 && k === 1) enterDir = Math.random() < 0.5 ? 1 : -1;
+        else enterDir = Math.random() < 0.5 ? 1 : -1;
+
+        // Place elves comfortably near fireX; avoid squeezing behind the edge if fireX is near a wall
+        if (fireX < 92 * this.d) campSide = 1;
+        else if (fireX > this.w - 92 * this.d) campSide = -1;
+        else if (formation === 2) campSide = -enterDir;
+        else campSide = k % 2 === 0 ? -enterDir : enterDir;
+
+        const rank = campSide < 0 ? campLeftRank++ : campRightRank++;
+        const dist = (29 + rank * 21 + Math.random() * 4) * this.d * Math.max(0.8, size);
+        target = Math.max(24 * this.d, Math.min(this.w - 24 * this.d, fireX + campSide * dist));
+        workDir = fireX >= target ? 1 : -1;
+        exitDir = campSide;
+      } else if (mode === 2) {
         const contactDist = (17.5 * this.snowmanSize + 9 * size) * this.d;
         enterDir = pushDir;
         workDir = pushDir;
@@ -3099,17 +3839,42 @@ export class SnowEngine {
         enterDir = k === 0 ? 1 : -1;
         workDir = k === 0 ? 1 : -1;
         exitDir = k === 0 ? -1 : 1;
+      } else if (mode === 3) {
+        if (formation === 0) enterDir = 1;
+        else if (formation === 1) enterDir = -1;
+        else enterDir = Math.random() < 0.5 ? 1 : -1;
+        const groupSpan = (count - 1) * stepX;
+        const clampedCenter = Math.max(
+          48 * this.d + groupSpan * 0.5,
+          Math.min(this.w - 48 * this.d - groupSpan * 0.5, fishAnchor)
+        );
+        const jitter = count === 1 ? 0 : (Math.random() - 0.5) * 14 * this.d;
+        target = Math.max(
+          46 * this.d,
+          Math.min(this.w - 46 * this.d, clampedCenter + (k - (count - 1) * 0.5) * stepX + jitter)
+        );
+        // Ensure hole in front of elf stays comfortably inside the viewport
+        workDir = target > this.w * 0.66 ? -1 : target < this.w * 0.34 ? 1 : enterDir;
+        exitDir = -workDir;
       } else {
         enterDir = Math.random() < 0.5 ? 1 : -1;
         const rawCenter = count > 2 ? this.w * 0.5 : center;
         target = Math.max(
-          42 * this.d,
-          Math.min(this.w - 42 * this.d, rawCenter + (k - (count - 1) * 0.5) * stepX)
+          46 * this.d,
+          Math.min(this.w - 46 * this.d, rawCenter + (k - (count - 1) * 0.5) * stepX)
         );
         workDir = enterDir;
         exitDir = enterDir;
       }
-      const startX = enterDir > 0 ? -55 * this.d * size : this.w + 55 * this.d * size;
+      const stagger =
+        mode === 4 || mode === 3 || mode === 5 || mode === 6
+          ? (mode === 6 ? (team === 0 ? k : k - leftTeamCount) : k) * 20 * this.d + Math.random() * 20 * this.d
+          : 0;
+      const startX = enterDir > 0 ? -55 * this.d * size - stagger : this.w + 55 * this.d * size + stagger;
+      const holeX = Math.max(
+        28 * this.d,
+        Math.min(this.w - 28 * this.d, target + workDir * 28 * this.d * size)
+      );
       this.elves.push({
         x: startX,
         targetX: target,
@@ -3120,6 +3885,43 @@ export class SnowEngine {
         style,
         mode,
         phase: 0,
+        fishSubPhase: mode === 3 ? 'drill' : undefined,
+        fishHoleX: mode === 3 ? holeX : undefined,
+        fishTimer: 0,
+        fishWaitDur: mode === 3 ? 2.8 + Math.random() * 2.4 : undefined,
+        fishCatchKind: mode === 3 ? Math.floor(Math.random() * 5) : undefined,
+        fishOpenProg: 0,
+        fishRipple: 0,
+        fishCatchShown: false,
+        fishDropAcc: 0,
+        fishManualBite: false,
+        fishBreakthrough: false,
+        campSubPhase: mode === 4 ? 'stones' : undefined,
+        campTimer: 0,
+        campRoast: mode === 4 ? (count === 1 || k === 1 || (k > 1 && Math.random() < 0.45)) : false,
+        campStayDur: mode === 4 ? campStayDur + Math.random() * 1.4 : undefined,
+        campSide: mode === 4 ? campSide : undefined,
+        campLogDropped: false,
+        campIndex: mode === 4 ? k : undefined,
+        campFireId: mode === 4 ? campfireId : undefined,
+        campStoneAcc: 0,
+        campWoodTrips: mode === 4 ? (count === 1 ? 2 : count === 2 ? 1 : 0) : 0,
+        campFetchOut: false,
+        campSeatX: mode === 4 ? target : undefined,
+        skateSubPhase: mode === 5 ? 'lace' : undefined,
+        skateTimer: 0,
+        skateStayDur: mode === 5 ? 11 + Math.random() * 5 : undefined,
+        skateRinkId: mode === 5 ? rinkId : undefined,
+        skateVx: 0,
+        skateDir: workDir,
+        skateHasSkates: false,
+        skateTrackAcc: 0,
+        skateChipAcc: 0,
+        skateSpinPhase: 0,
+        skateNextTrick: 1.9 + Math.random() * 2.1,
+        skateFallDone: false,
+        skatePartnerIdx: mode === 5 && count >= 2 && k < 2 ? (k === 0 ? 1 : 0) : undefined,
+        skateSide: mode === 5 ? skateSide : undefined,
         timer: 0,
         throwCount: 0,
         nextThrow: 0.35 + k * 0.12,
@@ -3134,12 +3936,29 @@ export class SnowEngine {
         bootDustAcc: 0,
         sharedSnowman: count === 2 && baseMode === 1 && k === 0,
         snowmanSpotX: count === 2 && baseMode === 1 ? center : target + workDir * 24 * this.d * size,
+        buildStyle: mode === 1 ? (count === 2 && baseMode === 1 ? sharedBuildStyle : this.pickElfSnowmanStyle()) : undefined,
+        buildImpactStep: 0,
+        buildBaseTargetX: target,
         pushSubPhase: mode === 2 ? (k === 0 ? 'push' : 'wait') : undefined,
         pushDir: mode === 2 ? pushDir : undefined,
         pushSpeed: mode === 2 ? (14 + Math.random() * 26) * this.d * this.elfSpeed : undefined,
         pushDuration: mode === 2 ? 0.9 + Math.random() * 2.3 : undefined,
         pushWait: mode === 2 ? k : undefined,
         pushesLeft: mode === 2 ? (count === 1 ? (Math.random() < 0.7 ? 1 : 0) : 0) : undefined,
+        iceReact: 'none',
+        iceReactTimer: 0,
+        iceReactDur: 0,
+        iceRevengeShot: false,
+        iceStartleMode: -1,
+        team: mode === 6 ? team : undefined,
+        battleDur: mode === 6 ? battleDur : undefined,
+        battleSubPhase: mode === 6 ? 'fight' : undefined,
+        battleCycle: mode === 6 ? Math.random() * 0.45 : 0,
+        battleCycleDur: mode === 6 ? 1.05 + Math.random() * 0.5 : 1.25,
+        battleBallShot: false,
+        battleHitTimer: 0,
+        battleDodgeCooldown: mode === 6 ? 0.8 + Math.random() * 1.4 : 0,
+        battleCheerTimer: 0,
       });
     }
   }
@@ -3322,10 +4141,133 @@ export class SnowEngine {
     if (!this.elvesOn) {
       this.elves = [];
       this.elfBalls = [];
+      this.teamBalls = [];
       this.elfSnowmen = [];
+      this.frozenHoles = [];
+      this.campfires = [];
+      this.campEmbers = [];
+      this.skatingRinks = [];
+      this.skateTracks = [];
       this.snowSplats = [];
       this.splatParticles = [];
       return;
+    }
+    // Update skating rinks (freeze-in reveal & gentle snow dusting after elves leave)
+    for (let ri = this.skatingRinks.length - 1; ri >= 0; ri--) {
+      const rk = this.skatingRinks[ri];
+      const hasElf = this.elves.some((el) => el.mode === 5 && el.skateRinkId === rk.id);
+      if (hasElf) {
+        rk.state = 'active';
+        rk.openProg = Math.min(1, rk.openProg + dt * 1.45);
+        rk.life = 0;
+      } else {
+        rk.state = 'cover';
+        rk.life += dt;
+        if (rk.life >= rk.maxCoverLife) {
+          this.skatingRinks.splice(ri, 1);
+        }
+      }
+    }
+    // Fade carved skate blade tracks gently
+    for (let ti = this.skateTracks.length - 1; ti >= 0; ti--) {
+      const tr = this.skateTracks[ti];
+      tr.life += dt;
+      if (tr.life >= tr.maxLife) {
+        this.skateTracks.splice(ti, 1);
+      }
+    }
+    // Update lingering frozen fishing holes slowly icing back over
+    for (let hi = this.frozenHoles.length - 1; hi >= 0; hi--) {
+      const fh = this.frozenHoles[hi];
+      fh.life += dt;
+      if (fh.ripple > 0) {
+        fh.ripple += dt * 1.4;
+        if (fh.ripple >= 1) fh.ripple = 0;
+      }
+      if (fh.life >= fh.maxLife) {
+        this.frozenHoles.splice(hi, 1);
+      }
+    }
+    // Update campfires (burning flames, embers, smoke, and cooling dying embers)
+    for (let ci = this.campfires.length - 1; ci >= 0; ci--) {
+      const cf = this.campfires[ci];
+      const cgy = this.h - 4 * this.d - this.pileAt(cf.x);
+      if (cf.flare > 0) cf.flare = Math.max(0, cf.flare - dt * 0.65);
+      const hasActiveElf = this.elves.some((el) => el.mode === 4 && el.phase < 2 && el.campFireId === cf.id);
+      if (cf.state === 'burning') {
+        cf.burnLevel = Math.min(1, cf.burnLevel + dt * 1.45);
+        if (!hasActiveElf) {
+          cf.state = 'dying';
+          cf.life = 0;
+        }
+      } else if (cf.state === 'build') {
+        if (!hasActiveElf) {
+          if (cf.logs > 0) {
+            cf.state = 'dying';
+            cf.life = cf.maxDyingLife * 0.5;
+          } else {
+            this.campfires.splice(ci, 1);
+            continue;
+          }
+        }
+      } else {
+        cf.life += dt;
+        const p = Math.min(1, cf.life / cf.maxDyingLife);
+        cf.burnLevel = Math.max(0, (1 - p) * 0.45);
+        if (cf.life >= cf.maxDyingLife) {
+          this.campfires.splice(ci, 1);
+          continue;
+        }
+      }
+      const heat = cf.burnLevel * (1 + cf.flare * 0.65);
+      if (heat > 0.08 && this.campEmbers.length < 120) {
+        cf.emberAcc += dt * (cf.state === 'burning' ? 7.5 : 1.6) * heat;
+        while (cf.emberAcc >= 1) {
+          cf.emberAcc -= 1;
+          this.campEmbers.push({
+            x: cf.x + (Math.random() - 0.5) * 14 * this.d * cf.size,
+            y: cgy - (8 + Math.random() * 8) * this.d * cf.size,
+            vx: (Math.random() - 0.5) * 20 * this.d,
+            vy: -(24 + Math.random() * 44) * this.d * (0.65 + 0.55 * heat),
+            r: (1.0 + Math.random() * 1.2) * this.d,
+            life: 0,
+            maxLife: 0.75 + Math.random() * 0.9,
+            isSmoke: false,
+            color: Math.random() < 0.35 ? '#FFF3B0' : Math.random() < 0.65 ? '#FFBA08' : '#F48C06',
+          });
+        }
+        cf.smokeAcc += dt * (cf.state === 'burning' ? 2.8 : 2.1);
+        while (cf.smokeAcc >= 1) {
+          cf.smokeAcc -= 1;
+          this.campEmbers.push({
+            x: cf.x + (Math.random() - 0.5) * 8 * this.d * cf.size,
+            y: cgy - 16 * this.d * cf.size,
+            vx: (Math.random() - 0.5) * 10 * this.d + 6 * this.d,
+            vy: -(16 + Math.random() * 18) * this.d,
+            r: (4.5 + Math.random() * 4) * this.d * cf.size,
+            life: 0,
+            maxLife: 2.2 + Math.random() * 1.6,
+            isSmoke: true,
+            color: '#9BA8B4',
+          });
+        }
+      }
+    }
+    for (let ei = this.campEmbers.length - 1; ei >= 0; ei--) {
+      const em = this.campEmbers[ei];
+      em.life += dt;
+      if (em.life >= em.maxLife) {
+        this.campEmbers.splice(ei, 1);
+        continue;
+      }
+      if (em.isSmoke) {
+        em.vx += Math.sin(this.t * 1.5 + em.y * 0.02) * 8 * this.d * dt;
+        em.r += 4.5 * this.d * dt;
+      } else {
+        em.vx += Math.sin(this.t * 5 + em.life * 7) * 26 * this.d * dt;
+      }
+      em.x += em.vx * dt;
+      em.y += em.vy * dt;
     }
     if (this.elves.length === 0) {
       this.elfCountdown -= dt;
@@ -3341,6 +4283,8 @@ export class SnowEngine {
       }
       e.scurryTimer = Math.max(0, (e.scurryTimer ?? 0) - dt);
       e.flipTimer = Math.max(0, (e.flipTimer ?? 0) - dt);
+      e.battleHitTimer = Math.max(0, (e.battleHitTimer ?? 0) - dt);
+      e.battleDodgeCooldown = Math.max(0, (e.battleDodgeCooldown ?? 0) - dt);
       if (e.dragging) {
         e.wigglePhase = (e.wigglePhase ?? 0) + dt * 26;
         e.stridePhase = e.wigglePhase;
@@ -3356,7 +4300,77 @@ export class SnowEngine {
         }
       }
 
-      const scurryMul = (e.scurryTimer ?? 0) > 0 ? 1.85 : 1;
+      // Falling stalactite hit reaction state machine (zero screen shake)
+      const ir = e.iceReact ?? 'none';
+      if (ir !== 'none') {
+        e.iceReactTimer = (e.iceReactTimer ?? 0) + dt;
+        const rt = e.iceReactTimer;
+        const rd = e.iceReactDur ?? 2.0;
+        const egy = this.h - 4 * this.d - this.pileAt(e.x);
+        if (ir === 'dizzy') {
+          if (rt >= rd) {
+            e.iceReact = 'none';
+            e.iceReactTimer = 0;
+            this.emitFunPopups(e.x, egy - 38 * this.d * e.size, 2, true);
+          }
+          continue;
+        } else if (ir === 'freeze') {
+          if (rt >= rd) {
+            // Shatter the ice cube into sparkling shards & snow puff
+            e.iceReact = 'none';
+            e.iceReactTimer = 0;
+            this.emitSnowBurstAt(e.x, egy - 24 * this.d * e.size, 14, 92 * this.d);
+            this.emitFunPopups(e.x, egy - 36 * this.d * e.size, 2, false);
+            for (let k = 0; k < 10; k++) {
+              const ang = Math.random() * Math.PI * 2;
+              const spd = (55 + Math.random() * 115) * this.d;
+              if (this.iceShards.length >= 340) this.iceShards.shift();
+              this.iceShards.push({
+                x: e.x + (Math.random() - 0.5) * 14 * this.d * e.size,
+                y: egy - (10 + Math.random() * 28) * this.d * e.size,
+                vx: Math.cos(ang) * spd,
+                vy: Math.sin(ang) * spd - 65 * this.d,
+                size: (2.2 + Math.random() * 3.0) * this.d,
+                rot: Math.random() * Math.PI * 2,
+                vrot: (Math.random() - 0.5) * 14,
+                life: 0,
+                maxLife: 0.55 + Math.random() * 0.4,
+                bounced: false,
+                mist: false,
+                kind: 'ice',
+              });
+            }
+            e.jumpVy = 125 * this.d;
+          }
+          continue;
+        } else if (ir === 'revenge') {
+          if (!e.iceRevengeShot && rt >= 0.68) {
+            e.iceRevengeShot = true;
+            this.pickNextSnowballTarget(e);
+            this.throwElfSnowball(e);
+            this.emitFunPopups(e.x, egy - 38 * this.d * e.size, 2, true);
+          }
+          if (rt >= rd) {
+            e.iceReact = 'none';
+            e.iceReactTimer = 0;
+            e.iceRevengeShot = false;
+          }
+          continue;
+        } else if (ir === 'startle') {
+          if (rt >= rd) {
+            e.iceReact = 'none';
+            e.iceReactTimer = 0;
+          }
+          continue;
+        } else if (ir === 'flee') {
+          // Sprint straight off to nearest screen edge after the startled hop
+          if (rt > 0.92) {
+            e.iceReact = 'none';
+          }
+        }
+      }
+
+      const scurryMul = (e.scurryTimer ?? 0) > 0 ? 1.95 : 1;
       const speed = 92 * this.d * this.elfSpeed * e.size * scurryMul;
       const contactDist = (17.5 * this.snowmanSize + 9 * e.size) * this.d;
       if (e.mode === 2 && e.phase < 2 && (!this.isSnowmanStanding() || this.draggingSnowman || this.snowmanJumpY > 4 * this.d)) {
@@ -3404,6 +4418,11 @@ export class SnowEngine {
             this.pickNextSnowballTarget(e);
           } else {
             e.dir = e.mode === 2 && e.pushWait === 1 ? (this.snowmanX >= e.x ? 1 : -1) : e.workDir;
+            if (e.mode === 4) {
+              e.campSubPhase = 'stones';
+              e.campTimer = 0;
+              e.campStoneAcc = 0;
+            }
           }
         }
       } else if (e.phase === 1) {
@@ -3446,37 +4465,109 @@ export class SnowEngine {
             e.dir = e.exitDir;
           }
         } else if (e.mode === 1) {
-          e.buildProgress = Math.max(0, Math.min(1, e.timer / 5.2));
-          if (e.buildProgress < 0.44) {
-            e.scoopDustAcc += dt * 14;
+          const buildDur = 6.4;
+          e.buildProgress = Math.max(0, Math.min(1, e.timer / buildDur));
+          const bp = e.buildProgress;
+          const spotX = e.snowmanSpotX ?? e.targetX + e.workDir * 24 * this.d * e.size;
+          const baseX = e.buildBaseTargetX ?? e.targetX;
+          const isCreator =
+            e.sharedSnowman ||
+            !this.elves.some((other) => other !== e && other.sharedSnowman && other.mode === 1);
+          const isDuo = this.elves.some((other) => other !== e && other.mode === 1 && other.phase === 1 && Math.abs((other.snowmanSpotX ?? other.targetX) - spotX) < 12 * this.d);
+          const gy = this.h - 4 * this.d - this.pileAt(spotX);
+
+          // Choreographed elf horizontal travel (standing cleanly outside full-sized snowman!)
+          const fullSc = Math.max(0.8, this.snowmanSize);
+          if (isCreator) {
+            if (bp < 0.30) {
+              const rp = bp / 0.30;
+              const endRollX = spotX - e.workDir * 31 * this.d * fullSc;
+              const startRollX = Math.max(24 * this.d, Math.min(this.w - 24 * this.d, endRollX - e.workDir * 32 * this.d * fullSc));
+              e.x = startRollX + (endRollX - startRollX) * (rp * (2 - rp));
+              e.stridePhase += dt * 7.5;
+            } else if (bp < 0.88) {
+              const settleX = Math.max(24 * this.d, Math.min(this.w - 24 * this.d, spotX - e.workDir * 31 * this.d * fullSc));
+              e.x += (settleX - e.x) * Math.min(1, dt * 5);
+            } else {
+              // Step back proudly to admire the finished full-size snowman
+              const admireX = Math.max(24 * this.d, Math.min(this.w - 24 * this.d, spotX - e.workDir * 44 * this.d * fullSc));
+              e.x += (admireX - e.x) * Math.min(1, dt * 5.5);
+            }
+          } else {
+            // Duo helper: pack head ball slightly back, carry it inward to stack at 0.54–0.68, then step back to cheer
+            if (bp < 0.54) {
+              const waitX = Math.max(24 * this.d, Math.min(this.w - 24 * this.d, spotX - e.workDir * 42 * this.d * fullSc));
+              e.x += (waitX - e.x) * Math.min(1, dt * 4);
+            } else if (bp < 0.88) {
+              const helpX = Math.max(24 * this.d, Math.min(this.w - 24 * this.d, spotX - e.workDir * 30 * this.d * fullSc));
+              e.x += (helpX - e.x) * Math.min(1, dt * 5);
+            } else {
+              const admireX = Math.max(24 * this.d, Math.min(this.w - 24 * this.d, spotX - e.workDir * 44 * this.d * fullSc));
+              e.x += (admireX - e.x) * Math.min(1, dt * 5.5);
+            }
+          }
+          e.dir = e.workDir;
+
+          // Continuous powder puffs during base rolling & smoothing pats
+          if ((isCreator && bp < 0.30) || (bp > 0.44 && bp < 0.54)) {
+            e.scoopDustAcc += dt * (bp < 0.30 ? 15 : 8);
             while (e.scoopDustAcc >= 1) {
               e.scoopDustAcc -= 1;
               if (this.puffs.length < 340) {
-                const sx = e.snowmanSpotX ?? e.targetX + e.workDir * 24 * this.d * e.size;
-                const gy = this.h - 4 * this.d - this.pileAt(sx);
+                const dustX = bp < 0.30
+                  ? spotX - e.workDir * (1 - bp / 0.30) * 18 * this.d
+                  : spotX + (Math.random() - 0.5) * 14 * this.d * e.size;
+                const dustY = bp < 0.30 ? gy - 3 * this.d : gy - 18 * this.d * e.size;
                 this.puffs.push({
-                  x: sx + (Math.random() - 0.5) * 10 * this.d * e.size,
-                  y: gy - 3 * this.d,
-                  vx: (Math.random() - 0.5) * 26 * this.d,
-                  vy: -(16 + Math.random() * 28) * this.d,
-                  maxLife: 0.34 + Math.random() * 0.24,
-                  r: (0.95 + Math.random() * 1.15) * this.d * e.size,
+                  x: dustX + (Math.random() - 0.5) * 8 * this.d,
+                  y: dustY,
+                  vx: (Math.random() - 0.5) * 28 * this.d,
+                  vy: -(16 + Math.random() * 26) * this.d,
+                  maxLife: 0.32 + Math.random() * 0.22,
+                  r: (0.9 + Math.random() * 1.1) * this.d * e.size,
                   big: false,
                   life: 0,
                 });
               }
             }
           }
-          if (e.timer >= 5.2) {
-            const isCreator =
-              e.sharedSnowman ||
-              !this.elves.some((other) => other !== e && other.sharedSnowman && other.mode === 1);
+
+          // One-shot milestone bursts, squash settles & celebration hop/sparkles
+          const step = e.buildImpactStep ?? 0;
+          if (isCreator && bp >= 0.30 && step < 1) {
+            e.buildImpactStep = 1;
+            this.emitSnowBurstAt(spotX, gy - 4 * this.d, 6, 42 * this.d);
+          } else if (isCreator && bp >= 0.44 && step < 2) {
+            e.buildImpactStep = 2;
+            this.emitSnowBurstAt(spotX, gy - 16 * this.d * e.size, 8, 48 * this.d);
+          } else if ((isCreator || isDuo) && bp >= 0.68 && step < 3) {
+            e.buildImpactStep = 3;
+            if (isCreator) this.emitSnowBurstAt(spotX, gy - 26 * this.d * e.size, 7, 46 * this.d);
+          } else if (bp >= 0.87 && step < 4) {
+            e.buildImpactStep = 4;
+            if (isCreator) this.emitFunPopups(spotX, gy - 40 * this.d * e.size, 4, true);
+          } else if (bp >= 0.90 && step < 5) {
+            e.buildImpactStep = 5;
+            e.jumpVy = Math.max(e.jumpVy ?? 0, 155 * this.d);
             if (isCreator) {
-              if (this.elfSnowmen.length >= 6) this.elfSnowmen.shift();
+              this.emitFunPopups(spotX, gy - 46 * this.d * e.size, 5, false);
+              this.emitSnowBurstAt(spotX, gy - 6 * this.d, 5, 36 * this.d);
+            }
+          }
+
+          if (e.timer >= buildDur) {
+            if (isCreator) {
+              if (this.elfSnowmen.length >= 6) {
+                const evictIdx = this.elfSnowmen.findIndex((s) => s !== this.draggingElfSnowman);
+                if (evictIdx >= 0) this.elfSnowmen.splice(evictIdx, 1);
+              }
               this.elfSnowmen.push({
-                x: e.snowmanSpotX ?? e.targetX + e.workDir * 24 * this.d * e.size,
+                x: spotX,
+                y: gy,
+                jumpY: 0,
+                jumpVy: 0,
                 size: this.snowmanSize,
-                style: this.pickElfSnowmanStyle(),
+                style: e.buildStyle ?? this.pickElfSnowmanStyle(),
                 life: 0,
                 vx: 0,
                 lean: 0,
@@ -3489,6 +4580,640 @@ export class SnowEngine {
             e.phase = 2;
             e.timer = 0;
             e.dir = e.exitDir;
+          }
+        } else if (e.mode === 3) {
+          // Mode 3: Ice fishing — drill hole with auger, fish, bite, reel, surprise catch, leave frozen hole
+          const holeX = e.fishHoleX ?? e.x + e.dir * 30 * this.d * e.size;
+          const hgy = this.h - 4 * this.d - this.pileAt(holeX);
+          e.dir = e.workDir;
+          e.fishTimer = (e.fishTimer ?? 0) + dt;
+          if ((e.fishRipple ?? 0) > 0) {
+            e.fishRipple = (e.fishRipple ?? 0) + dt * 1.6;
+            if (e.fishRipple >= 1) e.fishRipple = 0;
+          }
+          const ft = e.fishTimer;
+
+          if (e.fishSubPhase === 'drill') {
+            const dur = 3.15;
+            const prevP = e.fishOpenProg ?? 0;
+            const openP = Math.min(1, ft / dur);
+            e.fishOpenProg = openP;
+            const inIce = openP >= 0.52 && openP < 0.88;
+            const rate = openP < 0.52 ? 26 : inIce ? 32 : 16;
+            e.fishDropAcc = (e.fishDropAcc ?? 0) + dt * rate;
+            while (e.fishDropAcc >= 1) {
+              e.fishDropAcc -= 1;
+              if (this.puffs.length < 340) {
+                this.puffs.push({
+                  x: holeX + (Math.random() - 0.5) * (8 + 10 * openP) * this.d * e.size,
+                  y: hgy - 2 * this.d,
+                  vx: (Math.random() - 0.5) * (46 + 38 * openP) * this.d,
+                  vy: -(24 + Math.random() * 44) * this.d,
+                  maxLife: 0.30 + Math.random() * 0.24,
+                  r: (0.9 + Math.random() * (inIce ? 1.0 : 1.7)) * this.d * e.size,
+                  big: false,
+                  life: 0,
+                });
+              }
+              // Flying crisp snow pellets & sparkling ice chips for realistic excavation
+              if (this.waterSplashes.length < 180 && (inIce || Math.random() < 0.55)) {
+                const chipCols = inIce
+                  ? ['#FFFFFF', '#D8F3FF', '#8ECAE6', '#5CB8E4']
+                  : ['#FFFFFF', '#EDF7FF', '#DCEEFF'];
+                const side = Math.random() < 0.5 ? -1 : 1;
+                const ang = -Math.PI * 0.5 + side * (0.28 + Math.random() * 0.62);
+                const spd = (inIce ? 78 + Math.random() * 115 : 44 + Math.random() * 68) * this.d;
+                this.waterSplashes.push({
+                  x: holeX + (Math.random() - 0.5) * (6 + 8 * openP) * this.d,
+                  y: hgy - 1.5 * this.d,
+                  vx: Math.cos(ang) * spd,
+                  vy: Math.sin(ang) * spd - (14 + Math.random() * 24) * this.d,
+                  r: (inIce ? 1.1 + Math.random() * 1.4 : 1.0 + Math.random() * 1.2) * this.d,
+                  life: 0,
+                  maxLife: 0.28 + Math.random() * 0.26,
+                  color: chipCols[Math.floor(Math.random() * chipCols.length)],
+                });
+              }
+            }
+            if (prevP < 0.88 && openP >= 0.88 && !e.fishBreakthrough) {
+              e.fishBreakthrough = true;
+              e.fishRipple = 0.01;
+              this.emitHoleWaterSplash(holeX, hgy, 15, 0.64);
+            }
+            if (ft >= dur) {
+              e.fishOpenProg = 1;
+              e.fishSubPhase = 'fish';
+              e.fishTimer = 0;
+              e.fishRipple = 0.01;
+              this.emitSnowBurstAt(holeX, hgy - 1 * this.d, 7, 56 * this.d);
+            }
+          } else if (e.fishSubPhase === 'fish') {
+            const waitDur = e.fishWaitDur ?? 3.6;
+            if (ft >= waitDur) {
+              e.fishSubPhase = 'bite';
+              e.fishTimer = 0;
+              e.fishRipple = 0.01;
+              this.emitFunPopups(holeX, hgy - 20 * this.d, 2, true);
+            }
+          } else if (e.fishSubPhase === 'bite') {
+            e.fishDropAcc = (e.fishDropAcc ?? 0) + dt * 16;
+            while (e.fishDropAcc >= 1) {
+              e.fishDropAcc -= 1;
+              if (this.puffs.length < 340) {
+                this.puffs.push({
+                  x: holeX + (Math.random() - 0.5) * 10 * this.d * e.size,
+                  y: hgy - 1 * this.d,
+                  vx: (Math.random() - 0.5) * 44 * this.d,
+                  vy: -(34 + Math.random() * 34) * this.d,
+                  maxLife: 0.28 + Math.random() * 0.18,
+                  r: (0.9 + Math.random() * 1.2) * this.d,
+                  big: false,
+                  life: 0,
+                });
+              }
+            }
+            if (ft >= 0.78) {
+              e.fishSubPhase = 'reel';
+              e.fishTimer = 0;
+              e.fishRipple = 0.01;
+              this.emitSnowBurstAt(holeX, hgy - 2 * this.d, 10, 74 * this.d);
+            }
+          } else if (e.fishSubPhase === 'reel') {
+            if (ft >= 1.0) {
+              e.fishSubPhase = 'celebrate';
+              e.fishTimer = 0;
+              e.fishCatchShown = false;
+            }
+          } else if (e.fishSubPhase === 'celebrate') {
+            if (!e.fishCatchShown) {
+              e.fishCatchShown = true;
+              const ck = e.fishCatchKind ?? 0;
+              if (ck === 3) {
+                // Festive mini gift catch: celebratory golden sparkles!
+                this.emitFunPopups(e.x + e.dir * 12 * this.d * e.size, hgy - 42 * this.d * e.size, 8, true);
+                for (let sp = 0; sp < 14; sp++) {
+                  const ang = (sp / 14) * Math.PI * 2;
+                  const spd = (38 + Math.random() * 58) * this.d;
+                  this.fireworkSparks.push({
+                    x: e.x + e.dir * 12 * this.d * e.size,
+                    y: hgy - 42 * this.d * e.size,
+                    vx: Math.cos(ang) * spd,
+                    vy: Math.sin(ang) * spd - 24 * this.d,
+                    r: (1.5 + Math.random() * 1.2) * this.d,
+                    life: 0,
+                    maxLife: 0.65 + Math.random() * 0.35,
+                    color: sp % 2 === 0 ? '#FFE078' : '#FF82A5',
+                    rgb: sp % 2 === 0 ? { r: 255, g: 224, b: 120 } : { r: 255, g: 130, b: 165 },
+                    trail: [],
+                    trailAcc: 0,
+                    drag: 1.9,
+                    gravity: 95 * this.d,
+                    kind: 'star',
+                    twinkleOffset: Math.random() * 6.28,
+                  });
+                }
+              } else if (ck === 4) {
+                // Giant splashy fish!
+                this.emitSnowBurstAt(holeX, hgy - 2 * this.d, 14, 92 * this.d);
+                this.emitFunPopups(e.x, hgy - 52 * this.d * e.size, 5, false);
+              } else if (ck === 2) {
+                // Funny old snowy boot
+                this.emitSnowBurstAt(e.x + e.dir * 14 * this.d * e.size, hgy - 36 * this.d * e.size, 6, 42 * this.d);
+              } else {
+                // Silver or golden fish
+                this.emitFunPopups(e.x, hgy - 50 * this.d * e.size, ck === 1 ? 6 : 4, true);
+              }
+            }
+            if (ft >= 2.25) {
+              e.fishSubPhase = 'refill';
+              e.fishTimer = 0;
+            }
+          } else {
+            // 'refill' -> pack up and leave behind a gently freezing hole
+            if (ft >= 0.9) {
+              if (this.frozenHoles.length >= 6) this.frozenHoles.shift();
+              this.frozenHoles.push({
+                x: holeX,
+                rx: 17 * this.d * Math.max(0.7, e.size),
+                size: e.size,
+                life: 0,
+                maxLife: 18,
+                ripple: 0,
+                seed: Math.random() * 6.28,
+              });
+              e.fishHoleX = undefined;
+              e.phase = 2;
+              e.timer = 0;
+              e.dir = e.exitDir;
+            }
+          }
+        } else if (e.mode === 4) {
+          // Mode 4: Campfire gathering — place river stones first, then fetch & stack firewood, then light!
+          const cf = this.campfires.find((f) => f.id === e.campFireId);
+          e.campTimer = (e.campTimer ?? 0) + dt;
+          const ct = e.campTimer;
+          const seatX = e.campSeatX ?? e.targetX;
+          if (e.campSubPhase === 'stones') {
+            e.dir = e.workDir;
+            e.campStoneAcc = (e.campStoneAcc ?? 0) + dt;
+            if (cf && cf.stones < 7 && e.campStoneAcc >= 0.42) {
+              e.campStoneAcc = 0;
+              const ang = (cf.stones / 7) * Math.PI * 2 + 0.2;
+              const fs = cf.size * this.d;
+              const sx = cf.x + Math.cos(ang) * 14.5 * fs;
+              const sy = this.h - 4 * this.d - this.pileAt(sx);
+              cf.stones = Math.min(7, cf.stones + 1);
+              this.emitSnowBurstAt(sx, sy - 1 * this.d, 3, 28 * this.d);
+            }
+            if ((!cf || cf.stones >= 7) && ct >= 0.55) {
+              e.campSubPhase = 'fetch';
+              e.campFetchOut = true;
+              e.campLogDropped = false;
+              e.campTimer = 0;
+            }
+          } else if (e.campSubPhase === 'fetch') {
+            const outDir = e.campSide ?? -e.workDir;
+            const rawFetchX = seatX + outDir * 28 * this.d * Math.max(0.8, e.size);
+            const fetchX = Math.max(20 * this.d, Math.min(this.w - 20 * this.d, rawFetchX));
+            const walkSpeed = 48 * this.d * Math.max(0.75, this.elfSpeed);
+            e.stridePhase += dt * 10.5 * Math.max(0.75, this.elfSpeed);
+            if (e.campFetchOut) {
+              const dx = fetchX - e.x;
+              if (Math.abs(dx) <= 3 * this.d || ct >= 0.65) {
+                e.campFetchOut = false;
+                e.campTimer = 0;
+              } else {
+                e.dir = dx >= 0 ? 1 : -1;
+                e.x += e.dir * walkSpeed * dt;
+              }
+            } else {
+              const dx = seatX - e.x;
+              if (Math.abs(dx) <= 2.5 * this.d || ct >= 0.9) {
+                e.x = seatX;
+                e.dir = e.workDir;
+                e.campSubPhase = 'place';
+                e.campLogDropped = false;
+                e.campTimer = 0;
+              } else {
+                e.dir = dx >= 0 ? 1 : -1;
+                e.x += e.dir * walkSpeed * dt;
+              }
+            }
+          } else if (e.campSubPhase === 'place') {
+            e.dir = e.workDir;
+            if (!e.campLogDropped && ct >= 0.48) {
+              e.campLogDropped = true;
+              if (cf) {
+                cf.logs = Math.min(6, cf.logs + 1);
+                const cgy = this.h - 4 * this.d - this.pileAt(cf.x);
+                this.emitSnowBurstAt(cf.x, cgy - 2 * this.d, 5, 40 * this.d);
+              }
+            }
+            if (ct >= 0.88) {
+              const someoneLighting = this.elves.some(
+                (o) => o !== e && o.mode === 4 && o.campFireId === e.campFireId && o.campSubPhase === 'light'
+              );
+              if (cf && cf.state === 'build' && cf.logs < 2 && (e.campWoodTrips ?? 0) > 0) {
+                e.campWoodTrips = (e.campWoodTrips ?? 0) - 1;
+                e.campSubPhase = 'fetch';
+                e.campFetchOut = true;
+                e.campLogDropped = false;
+                e.campTimer = 0;
+              } else if (cf && cf.state === 'build' && cf.stones >= 7 && cf.logs >= 2 && !someoneLighting) {
+                e.campSubPhase = 'light';
+                e.campTimer = 0;
+              } else if (cf && cf.state === 'build' && cf.stones >= 7 && cf.logs >= 1 && !someoneLighting && this.elves.filter((o) => o.mode === 4 && o.campFireId === e.campFireId).length === 1) {
+                e.campSubPhase = 'light';
+                e.campTimer = 0;
+              } else {
+                e.campSubPhase = 'warm';
+                e.campTimer = 0;
+              }
+            }
+          } else if (e.campSubPhase === 'light') {
+            e.dir = e.workDir;
+            if (cf && cf.state === 'build') {
+              const cgy = this.h - 4 * this.d - this.pileAt(cf.x);
+              if ((ct >= 0.28 && ct - dt < 0.28) || (ct >= 0.52 && ct - dt < 0.52)) {
+                for (let sp = 0; sp < 4; sp++) {
+                  const ang = -Math.PI * (0.25 + Math.random() * 0.5);
+                  const spd = (20 + Math.random() * 34) * this.d;
+                  this.campEmbers.push({
+                    x: cf.x + (Math.random() - 0.5) * 6 * this.d,
+                    y: cgy - 4 * this.d,
+                    vx: Math.cos(ang) * spd,
+                    vy: Math.sin(ang) * spd,
+                    r: (1.0 + Math.random() * 0.7) * this.d,
+                    life: 0,
+                    maxLife: 0.35 + Math.random() * 0.22,
+                    isSmoke: false,
+                    color: sp % 2 === 0 ? '#FFF3B0' : '#FFD166',
+                  });
+                }
+              }
+              if (ct >= 0.76 && cf.stones >= 7 && cf.logs >= 1) {
+                cf.state = 'burning';
+                cf.burnLevel = 0.28;
+                cf.flare = 0.85;
+                for (let sp = 0; sp < 12; sp++) {
+                  const ang = -Math.PI * (0.2 + Math.random() * 0.6);
+                  const spd = (26 + Math.random() * 52) * this.d;
+                  this.campEmbers.push({
+                    x: cf.x + (Math.random() - 0.5) * 10 * this.d,
+                    y: cgy - 6 * this.d,
+                    vx: Math.cos(ang) * spd,
+                    vy: Math.sin(ang) * spd - 14 * this.d,
+                    r: (1.2 + Math.random() * 1.1) * this.d,
+                    life: 0,
+                    maxLife: 0.6 + Math.random() * 0.5,
+                    isSmoke: false,
+                    color: sp % 2 === 0 ? '#FFF3B0' : '#FFBA08',
+                  });
+                }
+              }
+            }
+            if (ct >= 1.18) {
+              e.campSubPhase = 'warm';
+              e.campTimer = 0;
+            }
+          } else if (e.campSubPhase === 'eat') {
+            e.dir = e.workDir;
+            if (!e.campEatPopup && ct >= 0.52) {
+              e.campEatPopup = true;
+              const egy = this.h - 4 * this.d - this.pileAt(e.x);
+              this.emitFunPopups(e.x + e.dir * 6 * this.d * e.size, egy - 44 * this.d * e.size, 3, true);
+            }
+            if (ct >= 1.48) {
+              e.campRoast = false;
+              e.phase = 2;
+              e.timer = 0;
+              e.dir = e.exitDir;
+            }
+          } else {
+            e.dir = e.workDir;
+            // 'warm' — gently enjoy the crackling fire, roast marshmallow, then eat it before leaving!
+            const stayDur = e.campStayDur ?? 9.5;
+            if (ct >= stayDur) {
+              if (e.campRoast) {
+                e.campSubPhase = 'eat';
+                e.campEatPopup = false;
+                e.campTimer = 0;
+              } else {
+                e.phase = 2;
+                e.timer = 0;
+                e.dir = e.exitDir;
+              }
+            }
+          }
+        } else if (e.mode === 5) {
+          // Mode 5: Ice skating choreography on a natural frozen rink!
+          const rk = this.skatingRinks.find((r) => r.id === e.skateRinkId);
+          const rinkX = rk ? rk.x : this.w * 0.5;
+          const rinkRx = rk ? rk.rx : 85 * this.d;
+          const stayDur = e.skateStayDur ?? 12.5;
+          const sub = e.skateSubPhase ?? 'lace';
+          e.skateTimer = (e.skateTimer ?? 0) + dt;
+          const st = e.skateTimer;
+          const egy = this.h - 4 * this.d - this.pileAt(e.x);
+
+          if (sub === 'lace') {
+            e.dir = e.workDir;
+            if (!e.skateHasSkates && st >= 0.58) {
+              e.skateHasSkates = true;
+              this.emitSnowBurstAt(e.x, egy - 3 * this.d, 6, 46 * this.d);
+              this.emitFunPopups(e.x, egy - 32 * this.d * e.size, 2, true);
+            }
+            if (st >= 1.38) {
+              e.skateSubPhase = 'glide';
+              e.skateTimer = 0;
+              e.skateDir = e.workDir;
+              e.skateVx = e.workDir * 82 * this.d * this.elfSpeed;
+            }
+          } else if (sub === 'glide') {
+            const partner =
+              e.skatePartnerIdx !== undefined
+                ? this.elves.find(
+                    (o) =>
+                      o !== e &&
+                      o.mode === 5 &&
+                      o.phase === 1 &&
+                      o.skateRinkId === e.skateRinkId &&
+                      o.skateSubPhase === 'glide'
+                  )
+                : undefined;
+            const targetDir = partner && e.skatePartnerIdx === 0 ? (partner.skateDir ?? 1) : (e.skateDir ?? 1);
+            e.skateDir = targetDir;
+            e.dir = targetDir;
+            const maxSpd = (92 + 28 * Math.min(1, this.elfSpeed)) * this.d * Math.max(0.75, e.size);
+            e.skateVx = (e.skateVx ?? 0) + (targetDir * maxSpd - (e.skateVx ?? 0)) * Math.min(1, dt * 2.4);
+            const prevX = e.x;
+            e.x += e.skateVx * dt;
+            e.stridePhase += dt * (4.6 + Math.abs(e.skateVx) / Math.max(25 * this.d, 48 * this.d));
+
+            // Smooth carving deceleration and banking near rink borders
+            const leftEdge = rinkX - rinkRx * 0.80;
+            const rightEdge = rinkX + rinkRx * 0.80;
+            const edgeMargin = Math.max(14 * this.d, rinkRx * 0.16);
+            if (e.x < leftEdge + edgeMargin && targetDir < 0) {
+              const turnF = Math.max(0.25, (e.x - leftEdge) / edgeMargin);
+              e.skateVx *= 1 - (1 - turnF) * Math.min(1, dt * 6);
+            } else if (e.x > rightEdge - edgeMargin && targetDir > 0) {
+              const turnF = Math.max(0.25, (rightEdge - e.x) / edgeMargin);
+              e.skateVx *= 1 - (1 - turnF) * Math.min(1, dt * 6);
+            }
+            if (e.x < leftEdge) {
+              e.x = leftEdge;
+              e.skateDir = 1;
+              e.dir = 1;
+              e.skateVx = Math.max(54 * this.d, Math.abs(e.skateVx) * 0.65);
+              this.emitSnowBurstAt(e.x, egy - 2 * this.d, 9, 58 * this.d);
+            } else if (e.x > rightEdge) {
+              e.x = rightEdge;
+              e.skateDir = -1;
+              e.dir = -1;
+              e.skateVx = -Math.max(54 * this.d, Math.abs(e.skateVx) * 0.65);
+              this.emitSnowBurstAt(e.x, egy - 2 * this.d, 9, 58 * this.d);
+            }
+
+            // Carve realistic dual parallel S-curve skate blade tracks
+            e.skateTrackAcc = (e.skateTrackAcc ?? 0) + dt * 18;
+            while (e.skateTrackAcc >= 1) {
+              e.skateTrackAcc -= 1;
+              if (rk) {
+                if (this.skateTracks.length >= 220) this.skateTracks.shift();
+                if (this.skateTracks.length >= 220) this.skateTracks.shift();
+                const curveY = 0.6 * this.d + Math.sin(e.stridePhase) * 2.5 * this.d;
+                const dY = Math.cos(e.stridePhase) * 0.9 * this.d;
+                this.skateTracks.push({
+                  rinkId: rk.id,
+                  x1: prevX,
+                  y1: curveY - 1.15 * this.d,
+                  x2: e.x,
+                  y2: curveY + dY - 1.15 * this.d,
+                  life: 0,
+                  maxLife: 9.0,
+                });
+                this.skateTracks.push({
+                  rinkId: rk.id,
+                  x1: prevX,
+                  y1: curveY + 1.55 * this.d,
+                  x2: e.x,
+                  y2: curveY + dY + 1.55 * this.d,
+                  life: 0,
+                  maxLife: 9.0,
+                });
+              }
+            }
+
+            // Subtle ice shavings sprayed behind blades
+            e.skateChipAcc = (e.skateChipAcc ?? 0) + dt * 7;
+            while (e.skateChipAcc >= 1) {
+              e.skateChipAcc -= 1;
+              if (this.puffs.length < 340) {
+                this.puffs.push({
+                  x: e.x - e.dir * 5 * this.d * e.size,
+                  y: egy - 1.2 * this.d,
+                  vx: -e.dir * (24 + Math.random() * 28) * this.d,
+                  vy: -(14 + Math.random() * 22) * this.d,
+                  maxLife: 0.28 + Math.random() * 0.18,
+                  r: (0.85 + Math.random() * 0.9) * this.d * e.size,
+                  big: false,
+                  life: 0,
+                });
+              }
+            }
+
+            // Trigger tricks: spin, hockey stop brake, or one funny slip/fall!
+            if (e.timer >= stayDur) {
+              e.skateSubPhase = 'depart';
+              e.skateTimer = 0;
+              e.dir = e.exitDir;
+            } else if (st >= (e.skateNextTrick ?? 2.8)) {
+              const r = Math.random();
+              if (!e.skateFallDone && r < 0.22) {
+                e.skateFallDone = true;
+                e.skateSubPhase = 'fall';
+                e.skateTimer = 0;
+                this.emitSnowBurstAt(e.x, egy - 4 * this.d, 10, 62 * this.d);
+                this.emitFunPopups(e.x, egy - 32 * this.d * e.size, 3, false);
+              } else if (r < 0.62) {
+                e.skateSubPhase = 'spin';
+                e.skateTimer = 0;
+                e.skateSpinPhase = 0;
+                e.jumpVy = Math.max(e.jumpVy ?? 0, 95 * this.d);
+                this.emitSnowBurstAt(e.x, egy - 2 * this.d, 8, 56 * this.d);
+              } else {
+                e.skateSubPhase = 'brake';
+                e.skateTimer = 0;
+                this.emitSnowBurstAt(e.x + e.dir * 8 * this.d, egy - 2 * this.d, 10, 74 * this.d);
+              }
+              e.skateNextTrick = 2.0 + Math.random() * 2.2;
+            }
+          } else if (sub === 'spin') {
+            e.skateSpinPhase = (e.skateSpinPhase ?? 0) + dt * 16.5;
+            e.x += (e.skateVx ?? 0) * 0.15 * dt;
+            e.x = Math.max(rinkX - rinkRx * 0.78, Math.min(rinkX + rinkRx * 0.78, e.x));
+            e.skateChipAcc = (e.skateChipAcc ?? 0) + dt * 18;
+            while (e.skateChipAcc >= 1) {
+              e.skateChipAcc -= 1;
+              if (this.puffs.length < 340) {
+                const ang = Math.random() * Math.PI * 2;
+                this.puffs.push({
+                  x: e.x + Math.cos(ang) * 7 * this.d,
+                  y: egy - 2 * this.d,
+                  vx: Math.cos(ang) * (24 + Math.random() * 28) * this.d,
+                  vy: -(18 + Math.random() * 34) * this.d,
+                  maxLife: 0.34 + Math.random() * 0.22,
+                  r: (0.9 + Math.random() * 1.1) * this.d,
+                  big: false,
+                  life: 0,
+                });
+              }
+            }
+            if (st >= 1.48) {
+              e.skateSubPhase = e.timer >= stayDur ? 'depart' : 'glide';
+              e.skateTimer = 0;
+              e.skateSpinPhase = 0;
+              e.skateDir = e.skateSubPhase === 'depart' ? e.exitDir : (Math.random() < 0.5 ? 1 : -1);
+              e.dir = e.skateDir;
+              e.skateVx = e.skateDir * 78 * this.d * this.elfSpeed;
+            }
+          } else if (sub === 'brake') {
+            const brakeDir = e.dir;
+            e.skateVx = (e.skateVx ?? 0) * Math.max(0, 1 - dt * 4.2);
+            e.x += e.skateVx * dt;
+            e.x = Math.max(rinkX - rinkRx * 0.80, Math.min(rinkX + rinkRx * 0.80, e.x));
+            e.skateChipAcc = (e.skateChipAcc ?? 0) + dt * 22;
+            while (e.skateChipAcc >= 1) {
+              e.skateChipAcc -= 1;
+              if (this.puffs.length < 340) {
+                this.puffs.push({
+                  x: e.x + brakeDir * (4 + Math.random() * 6) * this.d,
+                  y: egy - 1.5 * this.d,
+                  vx: brakeDir * (35 + Math.random() * 48) * this.d,
+                  vy: -(22 + Math.random() * 38) * this.d,
+                  maxLife: 0.36 + Math.random() * 0.22,
+                  r: (1.1 + Math.random() * 1.2) * this.d,
+                  big: false,
+                  life: 0,
+                });
+              }
+            }
+            if (st >= 0.82) {
+              e.skateSubPhase = e.timer >= stayDur ? 'depart' : 'glide';
+              e.skateTimer = 0;
+              e.skateDir = e.skateSubPhase === 'depart' ? e.exitDir : -brakeDir;
+              e.dir = e.skateDir;
+              e.skateVx = e.skateDir * 82 * this.d * this.elfSpeed;
+            }
+          } else if (sub === 'fall') {
+            e.skateVx = (e.skateVx ?? 0) * Math.max(0, 1 - dt * 5.0);
+            e.x += e.skateVx * dt;
+            if (st >= 1.55) {
+              e.skateSubPhase = e.timer >= stayDur ? 'depart' : 'glide';
+              e.skateTimer = 0;
+              e.jumpVy = Math.max(e.jumpVy ?? 0, 115 * this.d);
+              e.skateDir = e.skateSubPhase === 'depart' ? e.exitDir : e.dir;
+              e.skateVx = e.skateDir * 72 * this.d * this.elfSpeed;
+              this.emitSnowBurstAt(e.x, egy - 4 * this.d, 6, 44 * this.d);
+            }
+          } else {
+            // Smooth departure glide off the rink edge
+            e.skateHasSkates = false;
+            e.phase = 2;
+            e.timer = 0;
+            e.dir = e.exitDir;
+          }
+        } else if (e.mode === 6) {
+          // Mode 6: Two-team snowball fight across the screen (zero screen shake)
+          e.dir = e.team === 0 ? 1 : -1;
+          const egy = this.h - 4 * this.d - this.pileAt(e.x);
+          if (e.battleSubPhase === 'cheer') {
+            e.battleCheerTimer = (e.battleCheerTimer ?? 0) + dt;
+            if ((e.jumpY ?? 0) <= 0.5 && Math.random() < dt * 3.8) {
+              e.jumpVy = (165 + Math.random() * 55) * this.d;
+              this.emitFunPopups(e.x, egy - 40 * this.d * e.size, 2, true);
+            }
+            if (e.battleCheerTimer >= 1.65) {
+              e.phase = 2;
+              e.timer = 0;
+              e.dir = e.exitDir;
+            }
+          } else {
+            if (e.timer >= (e.battleDur ?? 12.5)) {
+              e.battleSubPhase = 'cheer';
+              e.battleCheerTimer = 0;
+              e.jumpVy = 185 * this.d;
+              this.emitFunPopups(e.x, egy - 42 * this.d * e.size, 3, true);
+            } else {
+              // Playful dodge hop when an opposing snowball heads close
+              if ((e.battleDodgeCooldown ?? 0) <= 0 && (e.jumpY ?? 0) <= 0.5) {
+                const danger = this.teamBalls.some(
+                  (tb) => tb.team !== e.team && Math.abs(tb.x - e.x) < 44 * this.d && tb.vx * (e.x - tb.x) > 0
+                );
+                if (danger && Math.random() < 0.45) {
+                  e.jumpVy = (155 + Math.random() * 45) * this.d;
+                  e.battleDodgeCooldown = 1.6 + Math.random() * 1.4;
+                }
+              }
+              if ((e.battleHitTimer ?? 0) <= 0.12) {
+                const cycDur = (e.battleCycleDur ?? 1.25) / Math.max(0.65, this.elfSpeed);
+                e.battleCycle = (e.battleCycle ?? 0) + dt / cycDur;
+                const bc = e.battleCycle;
+                if (bc >= 0.08 && bc <= 0.36) {
+                  e.scoopDustAcc += dt * 18;
+                  while (e.scoopDustAcc >= 1) {
+                    e.scoopDustAcc -= 1;
+                    if (this.puffs.length < 340) {
+                      this.puffs.push({
+                        x: e.x + e.dir * (8 + Math.random() * 5) * this.d * e.size,
+                        y: egy - 2.5 * this.d,
+                        vx: e.dir * (10 + Math.random() * 18) * this.d,
+                        vy: -(20 + Math.random() * 28) * this.d,
+                        maxLife: 0.30 + Math.random() * 0.2,
+                        r: (1.0 + Math.random() * 1.1) * this.d * e.size,
+                        big: false,
+                        life: 0,
+                      });
+                    }
+                  }
+                }
+                if (!e.battleBallShot && bc >= 0.78) {
+                  const targets = this.elves.filter(
+                    (o) => o.mode === 6 && o.team !== e.team && o.phase === 1 && !o.dragging
+                  );
+                  if (targets.length > 0) {
+                    const foe = targets[Math.floor(Math.random() * targets.length)];
+                    const foeGy = this.h - 4 * this.d - this.pileAt(foe.x);
+                    const startX = e.x + e.dir * 12 * this.d * e.size;
+                    const startY = egy - 28 * this.d * e.size;
+                    const targetX = foe.x + (Math.random() - 0.5) * 18 * this.d;
+                    const targetY = foeGy - (16 + Math.random() * 18) * this.d * foe.size;
+                    const flight = Math.max(0.58, Math.min(1.12, Math.abs(targetX - startX) / Math.max(120 * this.d, this.w * 0.62) * 0.92 + Math.random() * 0.14));
+                    const gravity = 360 * this.d;
+                    e.throwAnim = 0;
+                    this.teamBalls.push({
+                      x: startX,
+                      y: startY,
+                      vx: (targetX - startX) / flight,
+                      vy: (targetY - startY - 0.5 * gravity * flight * flight) / flight,
+                      r: (4.2 + Math.random() * 1.0) * this.d * Math.max(0.75, e.size),
+                      team: e.team ?? 0,
+                      life: 0,
+                      maxLife: flight + 0.6,
+                      trailAcc: 0,
+                      seed: Math.random() * 20,
+                    });
+                  }
+                  e.battleBallShot = true;
+                }
+                if (bc >= 1) {
+                  e.battleCycle = 0;
+                  e.battleBallShot = false;
+                  e.battleCycleDur = 1.0 + Math.random() * 0.55;
+                }
+              }
+            }
           }
         } else {
           // Mode 2: Push the snowman randomly left/right along the ground for a random duration
@@ -3624,6 +5349,52 @@ export class SnowEngine {
       }
     }
 
+    // Update arcing two-team battle snowballs across the screen (zero screen shake)
+    for (let i = this.teamBalls.length - 1; i >= 0; i--) {
+      const tb = this.teamBalls[i];
+      tb.life += dt;
+      tb.vy += 360 * this.d * dt;
+      tb.x += tb.vx * dt;
+      tb.y += tb.vy * dt;
+      tb.trailAcc += dt * 20;
+      while (tb.trailAcc >= 1) {
+        tb.trailAcc -= 1;
+        if (this.puffs.length < 340) {
+          this.puffs.push({
+            x: tb.x,
+            y: tb.y,
+            vx: -tb.vx * 0.08 + (Math.random() - 0.5) * 14 * this.d,
+            vy: -tb.vy * 0.08 + (Math.random() - 0.5) * 14 * this.d,
+            maxLife: 0.24 + Math.random() * 0.16,
+            r: (1.0 + Math.random() * 1.1) * this.d,
+            big: false,
+            life: 0,
+          });
+        }
+      }
+      let hit = false;
+      for (const e of this.elves) {
+        if (e.mode !== 6 || e.team === tb.team || e.dragging || (e.iceReact ?? 'none') === 'freeze') continue;
+        if (e.phase !== 1) continue;
+        const egy = this.h - 4 * this.d - this.pileAt(e.x) - (e.jumpY ?? 0);
+        if (Math.abs(tb.x - e.x) < 17 * this.d * e.size && tb.y >= egy - 42 * this.d * e.size && tb.y <= egy + 4 * this.d) {
+          this.emitSnowBurstAt(tb.x, tb.y, 10, 78 * this.d);
+          this.emitFunPopups(e.x, egy - 42 * this.d * e.size, 2, true);
+          e.battleHitTimer = 0.45;
+          if ((e.jumpY ?? 0) <= 0.5) e.jumpVy = 135 * this.d;
+          hit = true;
+          break;
+        }
+      }
+      const groundY = this.h - 4 * this.d - this.pileAt(tb.x);
+      if (hit || tb.y >= groundY || tb.life >= tb.maxLife || tb.x < -30 * this.d || tb.x > this.w + 30 * this.d) {
+        if (!hit && tb.y >= groundY && tb.x >= 0 && tb.x <= this.w) {
+          this.emitSnowBurstAt(tb.x, groundY, 5, 42 * this.d);
+        }
+        this.teamBalls.splice(i, 1);
+      }
+    }
+
     for (let i = this.snowSplats.length - 1; i >= 0; i--) {
       const splat = this.snowSplats[i];
       splat.life += dt;
@@ -3692,13 +5463,42 @@ export class SnowEngine {
     const elfLim = 28 * this.d * this.snowmanSize;
     for (let i = this.elfSnowmen.length - 1; i >= 0; i--) {
       const m = this.elfSnowmen[i];
-      m.life += dt;
+      if (m !== this.draggingElfSnowman) {
+        m.life += dt;
+      }
       if (m.endMode === 0) {
+        const snowGroundY = this.h - 4 * this.d - this.pileAt(m.x);
         if (m === this.draggingElfSnowman) {
           if (performance.now() - this.elfSmDragLastTime > 45) {
             this.elfSmDragTiltTarget *= Math.max(0, 1 - 12 * dt);
           }
           m.lean += (this.elfSmDragTiltTarget - m.lean) * Math.min(1, 14 * dt);
+        } else {
+          // Gravity drop when lifted & released, or perched above missing gift
+          if ((m.jumpY ?? 0) > 0 || (m.jumpVy ?? 0) !== 0) {
+            m.jumpY = (m.jumpY ?? 0) + (m.jumpVy ?? 0) * dt;
+            m.jumpVy = (m.jumpVy ?? 0) - 920 * this.d * dt;
+            if ((m.jumpY ?? 0) <= 0) {
+              const impactVy = Math.abs(m.jumpVy ?? 0);
+              m.jumpY = 0;
+              if (this.handleElfSnowmanLand(m, impactVy)) continue;
+            }
+          } else {
+            const giftTopY = this.giftSurfaceYAt(m.x);
+            const targetY = giftTopY !== null ? Math.min(snowGroundY, giftTopY) : snowGroundY;
+            if (m.y === undefined) {
+              m.y = targetY;
+            } else if (giftTopY === null && m.y < snowGroundY - 4 * this.d) {
+              m.jumpY = snowGroundY - m.y;
+              m.y = snowGroundY;
+              m.jumpVy = 0;
+            } else {
+              m.y += (targetY - m.y) * Math.min(1, 10 * dt);
+            }
+          }
+        }
+        if (m === this.draggingElfSnowman) {
+          // already handled tilt above
         } else if (this.tiltManOn && Math.abs(this.tilt) > this.tiltThr) {
           m.vx += this.tilt * 1050 * this.d * dt;
           m.vx *= Math.max(0, 1 - 1.15 * dt);
@@ -3743,9 +5543,8 @@ export class SnowEngine {
           m.lean += (0 - m.lean) * Math.min(1, 8 * dt);
           if (Math.abs(m.lean) < 0.2) m.lean = 0;
         }
-        // After 30 seconds: melt in the sun (day), break apart gradually at night
-        if (m.life >= 30) {
-          if (this.draggingElfSnowman === m) this.draggingElfSnowman = null;
+        // After 30 seconds: melt in the sun (day), break apart gradually at night (never while held!)
+        if (m !== this.draggingElfSnowman && m.life >= 30) {
           m.endMode = this.nightF > 0.45 ? 2 : 1;
           m.endProg = 0;
           m.debrisStep = 0;
@@ -3936,6 +5735,62 @@ export class SnowEngine {
     }
   }
 
+  private handleIcicleHitElf(e: ElfActor, hitX: number, iceWidth: number, len: number) {
+    const egy = this.h - 4 * this.d - this.pileAt(e.x) - (e.jumpY ?? 0);
+    const hitY = egy - 34 * this.d * e.size;
+    // Shatter falling icicle softly on elf (zero screen shake)
+    this.shatterIcicle(hitX, hitY, this.stalactiteScale, iceWidth, false, len);
+    this.emitSnowBurstAt(e.x, hitY, 9, 72 * this.d);
+
+    const pool: Array<'dizzy' | 'flee' | 'freeze' | 'revenge'> = ['dizzy', 'flee', 'freeze', 'revenge'];
+    const canStartle =
+      e.phase === 1 && (e.mode === 1 || e.mode === 3 || e.mode === 4 || e.mode === 5 || e.mode === 6);
+    const pick = canStartle && Math.random() < 0.25 ? 'startle' : pool[Math.floor(Math.random() * pool.length)];
+
+    e.iceReact = pick;
+    e.iceReactTimer = 0;
+    e.iceRevengeShot = false;
+    e.iceStartleMode = e.mode;
+
+    if (pick === 'dizzy') {
+      e.iceReactDur = 2.35;
+      e.jumpVy = 115 * this.d;
+      this.emitFunPopups(e.x, egy - 42 * this.d * e.size, 3, true);
+    } else if (pick === 'flee') {
+      e.iceReactDur = 0.92;
+      e.jumpVy = 215 * this.d;
+      e.scurryTimer = 3.5;
+      e.phase = 2;
+      e.exitDir = e.x < this.w * 0.5 ? -1 : 1;
+      e.dir = e.exitDir;
+      this.emitFunPopups(e.x, egy - 44 * this.d * e.size, 3, false);
+    } else if (pick === 'freeze') {
+      e.iceReactDur = 2.5;
+      e.jumpVy = 0;
+      e.jumpY = 0;
+    } else if (pick === 'revenge') {
+      e.iceReactDur = 1.25;
+      e.jumpVy = 125 * this.d;
+    } else {
+      // Activity-specific playful startle reaction
+      e.iceReactDur = 1.15;
+      e.jumpVy = 145 * this.d;
+      if (e.mode === 3 && e.fishHoleX !== undefined) {
+        e.fishRipple = 0.01;
+        this.emitSnowBurstAt(e.fishHoleX, egy - 2 * this.d, 10, 68 * this.d);
+      } else if (e.mode === 4) {
+        const cf = this.campfires.find((f) => f.id === e.campFireId);
+        if (cf) cf.flare = 1;
+        this.emitFunPopups(e.x, egy - 38 * this.d * e.size, 3, true);
+      } else if (e.mode === 5) {
+        e.skateVx = -(e.skateVx ?? 0) * 0.6;
+        this.emitSnowBurstAt(e.x, egy - 2 * this.d, 12, 82 * this.d);
+      } else {
+        this.emitSnowBurstAt(e.x, egy - 14 * this.d * e.size, 10, 74 * this.d);
+      }
+    }
+  }
+
   private updateIcicles(dt: number) {
     for (const ice of this.icicles) {
       if (ice.state === 1) {
@@ -3957,10 +5812,25 @@ export class SnowEngine {
           this.shatterIcicle(x, this.snowmanY - 42 * this.d * this.snowmanSize, this.stalactiteScale, ice.width, false, len);
           ice.state = 2;
           ice.timer = 0;
-        } else if (ice.y + len >= groundY) {
-          this.shatterIcicle(x, groundY, this.stalactiteScale, ice.width, true, len);
-          ice.state = 2;
-          ice.timer = 0;
+        } else {
+          let hitElf: ElfActor | null = null;
+          for (const e of this.elves) {
+            if (e.dragging || (e.iceReact ?? 'none') !== 'none') continue;
+            const egy = this.h - 4 * this.d - this.pileAt(e.x) - (e.jumpY ?? 0);
+            if (Math.abs(x - e.x) < 22 * this.d * e.size && ice.y + len >= egy - 38 * this.d * e.size && ice.y <= egy + 4 * this.d) {
+              hitElf = e;
+              break;
+            }
+          }
+          if (hitElf) {
+            this.handleIcicleHitElf(hitElf, x, ice.width, len);
+            ice.state = 2;
+            ice.timer = 0;
+          } else if (ice.y + len >= groundY) {
+            this.shatterIcicle(x, groundY, this.stalactiteScale, ice.width, true, len);
+            ice.state = 2;
+            ice.timer = 0;
+          }
         }
       } else if (ice.state === 2) {
         ice.timer += dt;
@@ -4367,6 +6237,7 @@ export class SnowEngine {
   public step(dtRaw: number) {
     if (this.w === 0 || this.h === 0) return;
     const dt = Math.min(0.05, Math.max(0.001, dtRaw));
+    this.avgFrameMs = this.avgFrameMs * 0.9 + Math.min(66, dt * 1000) * 0.1;
     this.t += dt;
 
     this.updateElves(dt);
@@ -4622,48 +6493,183 @@ export class SnowEngine {
       this.rollAngle = 0;
     }
 
-    // Vertical fall / double-tap hop physics
-    if (!this.draggingSnowman && (this.snowmanJumpY > 0 || this.snowmanJumpVy !== 0)) {
-      this.snowmanJumpY += this.snowmanJumpVy * dt;
-      this.snowmanJumpVy -= 920 * this.d * dt;
-      if (this.snowmanJumpY <= 0) {
-        const impactVy = Math.abs(this.snowmanJumpVy);
-        this.snowmanJumpY = 0;
-        if (this.breakOnLand) {
-          this.breakOnLand = false;
-          this.snowmanJumpVy = 0;
-          this.collapseSnowman(impactVy, 0);
-          this.burst(this.snowmanX, this.snowmanY - 22 * this.d);
-        } else if (impactVy > 150 * this.d && !this.collapsed && !this.standingUp) {
-          this.snowmanJumpVy = impactVy * 0.25;
-          this.emitSnowmanPowder(5, 0);
-        } else {
-          this.snowmanJumpVy = 0;
-        }
+    // Update flying water splash droplets from snowman hole plunges
+    for (let wi = this.waterSplashes.length - 1; wi >= 0; wi--) {
+      const ws = this.waterSplashes[wi];
+      ws.life += dt;
+      ws.vy += 780 * this.d * dt;
+      ws.x += ws.vx * dt;
+      ws.y += ws.vy * dt;
+      if (ws.life >= ws.maxLife || ws.y > this.h + 20 * this.d) {
+        this.waterSplashes.splice(wi, 1);
       }
     }
 
-    // Snowman growth, wobble, collapse, and smooth stand-up after 2 seconds
-    const sx = this.snowmanX;
-    const targetY = this.h - 4 * this.d - this.pileAt(sx);
-    if (!this.snowmanInit) {
-      this.snowmanY = targetY;
-      this.snowmanInit = true;
+    // Snowman plunging into an ice fishing hole!
+    if (this.snowmanSinking) {
+      const prevP = this.snowmanSinkP;
+      this.snowmanSinkP += dt / 0.78;
+      this.snowmanX = this.snowmanSinkHoleX;
+      this.snowmanJumpY = 0;
+      const hgy = this.h - 4 * this.d - this.pileAt(this.snowmanSinkHoleX);
+      this.snowmanY = hgy;
+      if (prevP < 0.72 && Math.random() < dt * 26) {
+        this.emitHoleWaterSplash(this.snowmanSinkHoleX, hgy, 2, 0.58);
+      }
+      if (this.snowmanSinkP >= 1) {
+        this.snowmanSinking = false;
+        this.snowmanSinkP = 0;
+        this.snowmanScale = 0;
+        this.collapsed = false;
+        this.standingUp = false;
+        this.snowmanRespawnTimer = this.snowmanRespawnDelay > 0 ? this.snowmanRespawnDelay : 2.8;
+      }
+    } else if (this.snowmanMelted) {
+      // Only accessories stay on the ground with gentle fading steam wisps before regrowing safely away from the fire
+      this.snowmanMeltedTimer += dt;
+      this.snowmanJumpY = 0;
+      this.snowmanJumpVy = 0;
+      if (this.snowmanMeltedTimer < 1.8 && Math.random() < dt * 8) {
+        if (this.puffs.length < 340) {
+          this.puffs.push({
+            x: this.snowmanMeltedX + (Math.random() - 0.5) * 26 * this.d,
+            y: this.snowmanMeltedY - 2 * this.d,
+            vx: (Math.random() - 0.5) * 14 * this.d,
+            vy: -(20 + Math.random() * 24) * this.d,
+            maxLife: 0.9 + Math.random() * 0.5,
+            r: (2.2 + Math.random() * 2.0) * this.d,
+            big: false,
+            life: 0,
+          });
+        }
+      }
+      const keepDur = Math.max(4.5, this.snowmanRespawnDelay);
+      if (this.snowmanMeltedTimer >= keepDur) {
+        this.snowmanMelted = false;
+        this.snowmanMeltedTimer = 0;
+        const offset = this.snowmanMeltedFireX < this.w * 0.5 ? 92 * this.d : -92 * this.d;
+        this.snowmanX = Math.max(36 * this.d, Math.min(this.w - 36 * this.d, this.snowmanMeltedFireX + offset));
+        this.snowmanY = this.h - 4 * this.d - this.pileAt(this.snowmanX);
+        this.snowmanScale = 0;
+        this.snowmanRespawnTimer = 0;
+      }
     } else {
-      this.snowmanY += (targetY - this.snowmanY) * Math.min(1, 6 * dt);
-    }
+      // Vertical fall / double-tap hop physics
+      if (!this.draggingSnowman && (this.snowmanJumpY > 0 || this.snowmanJumpVy !== 0)) {
+        this.snowmanJumpY += this.snowmanJumpVy * dt;
+        this.snowmanJumpVy -= 920 * this.d * dt;
+        if (this.snowmanJumpY <= 0) {
+          const impactVy = Math.abs(this.snowmanJumpVy);
+          this.snowmanJumpY = 0;
+          if (!this.trySplashSnowmanInHole(impactVy) && !this.tryMeltSnowmanOnFire()) {
+            const landedOnGift = this.giftSurfaceYAt(this.snowmanX) !== null;
+            if (landedOnGift) {
+              this.breakOnLand = false;
+              this.snowmanY = this.snowmanSupportYAt(this.snowmanX);
+              if (impactVy > 150 * this.d && !this.collapsed && !this.standingUp) {
+                this.snowmanJumpVy = impactVy * 0.22;
+                this.emitSnowmanPowder(5, 0);
+              } else {
+                this.snowmanJumpVy = 0;
+                this.wobbleV = (Math.random() < 0.5 ? 1 : -1) * 75;
+              }
+            } else if (this.trySlideSnowmanOnRink(impactVy, true)) {
+              this.breakOnLand = false;
+              this.snowmanJumpVy = 0;
+            } else if (this.breakOnLand) {
+              this.breakOnLand = false;
+              this.snowmanJumpVy = 0;
+              this.collapseSnowman(impactVy, 0);
+              this.burst(this.snowmanX, this.snowmanY - 22 * this.d);
+            } else if (impactVy > 150 * this.d && !this.collapsed && !this.standingUp) {
+              this.snowmanJumpVy = impactVy * 0.25;
+              this.emitSnowmanPowder(5, 0);
+            } else {
+              this.snowmanJumpVy = 0;
+            }
+          }
+        }
+      } else if (!this.draggingSnowman && this.snowmanScale > 0.35) {
+        this.tryMeltSnowmanOnFire();
+      }
 
-    if (this.snowmanRespawnTimer > 0) {
-      this.snowmanRespawnTimer = Math.max(0, this.snowmanRespawnTimer - dt);
-    }
-    if (
-      !this.collapsed &&
-      !this.standingUp &&
-      this.snowmanRespawnTimer <= 0 &&
-      this.pileAt(sx) >= 6 * this.d &&
-      this.snowmanScale < 1
-    ) {
-      this.snowmanScale = Math.min(1, this.snowmanScale + dt / 3);
+      // Snowman playfully gliding & spinning across an active ice skating rink
+      if (!this.draggingSnowman && !this.snowmanSinking && !this.snowmanMelted && Math.abs(this.snowmanIceSlideVx) > 2 * this.d) {
+        const rk = this.skatingRinks.find((r) => r.id === this.snowmanIceRinkId);
+        this.snowmanX += this.snowmanIceSlideVx * dt;
+        this.snowmanIceSpin += (this.snowmanIceSlideVx / Math.max(18 * this.d, 38 * this.d)) * dt * 2.8;
+        if (rk) {
+          const leftLim = rk.x - rk.rx * 0.86;
+          const rightLim = rk.x + rk.rx * 0.86;
+          if (this.snowmanX < leftLim) {
+            this.snowmanX = leftLim;
+            this.snowmanIceSlideVx = Math.abs(this.snowmanIceSlideVx) * 0.72;
+            this.emitSnowBurstAt(leftLim, this.snowmanY - 2 * this.d, 6, 48 * this.d);
+          } else if (this.snowmanX > rightLim) {
+            this.snowmanX = rightLim;
+            this.snowmanIceSlideVx = -Math.abs(this.snowmanIceSlideVx) * 0.72;
+            this.emitSnowBurstAt(rightLim, this.snowmanY - 2 * this.d, 6, 48 * this.d);
+          }
+          this.snowmanIceTrackAcc += dt * 16;
+          while (this.snowmanIceTrackAcc >= 1) {
+            this.snowmanIceTrackAcc -= 1;
+            if (this.puffs.length < 340) {
+              this.puffs.push({
+                x: this.snowmanX + (Math.random() - 0.5) * 10 * this.d,
+                y: this.snowmanY - 1 * this.d,
+                vx: -this.snowmanIceSlideVx * 0.25 + (Math.random() - 0.5) * 20 * this.d,
+                vy: -(16 + Math.random() * 24) * this.d,
+                maxLife: 0.32 + Math.random() * 0.22,
+                r: (1.2 + Math.random() * 1.4) * this.d,
+                big: false,
+                life: 0,
+              });
+            }
+          }
+        }
+        this.snowmanIceSlideVx *= Math.max(0, 1 - dt * 0.62);
+        if (Math.abs(this.snowmanIceSlideVx) <= 8 * this.d) {
+          this.snowmanIceSlideVx = 0;
+          this.snowmanIceSpin = 0;
+        }
+      }
+
+      // Snowman growth, wobble, collapse, and smooth stand-up after 2 seconds
+      const sx = this.snowmanX;
+      const snowGroundY = this.h - 4 * this.d - this.pileAt(sx);
+      const giftTopY = this.giftSurfaceYAt(sx);
+      const targetY = giftTopY !== null ? Math.min(snowGroundY, giftTopY) : snowGroundY;
+      if (!this.snowmanInit) {
+        this.snowmanY = targetY;
+        this.snowmanInit = true;
+      } else if (
+        !this.draggingSnowman &&
+        giftTopY === null &&
+        this.snowmanY < snowGroundY - 4 * this.d &&
+        this.snowmanJumpY <= 0 &&
+        this.snowmanJumpVy === 0
+      ) {
+        // Gift beneath the snowman disappeared or snowman moved off its edge -> natural gravity drop!
+        this.snowmanJumpY = snowGroundY - this.snowmanY;
+        this.snowmanY = snowGroundY;
+        this.snowmanJumpVy = 0;
+        this.breakOnLand = false;
+      } else {
+        this.snowmanY += (targetY - this.snowmanY) * Math.min(1, 10 * dt);
+      }
+
+      if (this.snowmanRespawnTimer > 0) {
+        this.snowmanRespawnTimer = Math.max(0, this.snowmanRespawnTimer - dt);
+      }
+      if (
+        !this.collapsed &&
+        !this.standingUp &&
+        this.snowmanRespawnTimer <= 0 &&
+        this.pileAt(sx) >= 6 * this.d &&
+        this.snowmanScale < 1
+      ) {
+        this.snowmanScale = Math.min(1, this.snowmanScale + dt / 3);
+      }
     }
 
     if (this.collapsed || this.standingUp) {
@@ -5322,7 +7328,7 @@ export class SnowEngine {
     this.drawStalactites(c);
     this.drawShoots(c);
     if (!this.snowmanFront) {
-      this.drawSnowman(c);
+      this.drawMainSnowman(c);
       this.drawSnowmanDebris(c);
     }
 
@@ -5406,13 +7412,14 @@ export class SnowEngine {
     this.drawIcicleCraters(c);
 
     if (this.snowmanFront) {
-      this.drawSnowman(c);
+      this.drawMainSnowman(c);
       this.drawSnowmanDebris(c);
     }
 
     this.drawGifts(c);
     this.drawFireworks(c);
     this.drawIceShards(c);
+    this.drawWaterSplashes(c);
     this.drawPuffs(c);
     this.drawSmoke(c);
     this.drawSantaDust(c);
@@ -5609,6 +7616,114 @@ export class SnowEngine {
     this.auroraWashSprite = wash;
   }
 
+  private ensurePerfSprites() {
+    if (!this.softWhiteGlow) {
+      const cv = document.createElement('canvas');
+      cv.width = 64;
+      cv.height = 64;
+      const gCtx = cv.getContext('2d');
+      if (gCtx) {
+        const g = gCtx.createRadialGradient(32, 32, 0, 32, 32, 32);
+        g.addColorStop(0, 'rgba(255, 255, 255, 1)');
+        g.addColorStop(0.28, 'rgba(255, 255, 255, 0.72)');
+        g.addColorStop(0.62, 'rgba(255, 255, 255, 0.24)');
+        g.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        gCtx.fillStyle = g;
+        gCtx.fillRect(0, 0, 64, 64);
+      }
+      this.softWhiteGlow = cv;
+    }
+    if (!this.softGoldGlow) {
+      const cv = document.createElement('canvas');
+      cv.width = 64;
+      cv.height = 64;
+      const gCtx = cv.getContext('2d');
+      if (gCtx) {
+        const g = gCtx.createRadialGradient(32, 32, 0, 32, 32, 32);
+        g.addColorStop(0, 'rgba(255, 246, 200, 1)');
+        g.addColorStop(0.32, 'rgba(255, 212, 108, 0.65)');
+        g.addColorStop(0.68, 'rgba(255, 176, 66, 0.22)');
+        g.addColorStop(1, 'rgba(255, 155, 48, 0)');
+        gCtx.fillStyle = g;
+        gCtx.fillRect(0, 0, 64, 64);
+      }
+      this.softGoldGlow = cv;
+    }
+    if (!this.smokeSoftSprite) {
+      const cv = document.createElement('canvas');
+      cv.width = 64;
+      cv.height = 64;
+      const gCtx = cv.getContext('2d');
+      if (gCtx) {
+        const g = gCtx.createRadialGradient(32, 32, 0, 32, 32, 32);
+        g.addColorStop(0, 'rgba(176, 188, 208, 1)');
+        g.addColorStop(0.55, 'rgba(148, 162, 186, 0.45)');
+        g.addColorStop(1, 'rgba(138, 150, 170, 0)');
+        gCtx.fillStyle = g;
+        gCtx.fillRect(0, 0, 64, 64);
+      }
+      this.smokeSoftSprite = cv;
+    }
+    if (!this.craterDaySprite) {
+      const cv = document.createElement('canvas');
+      cv.width = 64;
+      cv.height = 64;
+      const gCtx = cv.getContext('2d');
+      if (gCtx) {
+        const g = gCtx.createRadialGradient(32, 35, 2, 32, 32, 32);
+        g.addColorStop(0, 'rgba(54, 86, 128, 0.74)');
+        g.addColorStop(0.55, 'rgba(108, 144, 186, 0.56)');
+        g.addColorStop(1, 'rgba(186, 210, 236, 0)');
+        gCtx.fillStyle = g;
+        gCtx.fillRect(0, 0, 64, 64);
+      }
+      this.craterDaySprite = cv;
+    }
+    if (!this.craterNightSprite) {
+      const cv = document.createElement('canvas');
+      cv.width = 64;
+      cv.height = 64;
+      const gCtx = cv.getContext('2d');
+      if (gCtx) {
+        const g = gCtx.createRadialGradient(32, 35, 2, 32, 32, 32);
+        g.addColorStop(0, 'rgba(18, 34, 62, 0.88)');
+        g.addColorStop(0.55, 'rgba(48, 78, 122, 0.72)');
+        g.addColorStop(1, 'rgba(116, 152, 198, 0)');
+        gCtx.fillStyle = g;
+        gCtx.fillRect(0, 0, 64, 64);
+      }
+      this.craterNightSprite = cv;
+    }
+  }
+
+  private getColorGlowSprite(r: number, g: number, b: number): HTMLCanvasElement {
+    const rq = (r >> 4) << 4;
+    const gq = (g >> 4) << 4;
+    const bq = (b >> 4) << 4;
+    const key = `${rq},${gq},${bq}`;
+    const existing = this.glowSpriteCache.get(key);
+    if (existing) return existing;
+    if (this.glowSpriteCache.size >= 28) {
+      const firstKey = this.glowSpriteCache.keys().next().value;
+      if (firstKey !== undefined) this.glowSpriteCache.delete(firstKey);
+    }
+    const cv = document.createElement('canvas');
+    cv.width = 48;
+    cv.height = 48;
+    const gCtx = cv.getContext('2d');
+    if (gCtx) {
+      const grad = gCtx.createRadialGradient(24, 24, 0, 24, 24, 24);
+      grad.addColorStop(0, 'rgba(255, 253, 244, 0.96)');
+      grad.addColorStop(0.28, `rgba(${rq}, ${gq}, ${bq}, 0.72)`);
+      grad.addColorStop(0.65, `rgba(${rq}, ${gq}, ${bq}, 0.22)`);
+      grad.addColorStop(1, `rgba(${rq}, ${gq}, ${bq}, 0)`);
+      gCtx.fillStyle = grad;
+      gCtx.fillRect(0, 0, 48, 48);
+    }
+    this.glowSpriteCache.set(key, cv);
+    return cv;
+  }
+
   private drawBackground(c: CanvasRenderingContext2D) {
     if (this.bgImg !== null) {
       const s = Math.max(this.w / this.bgImg.width, this.h / this.bgImg.height);
@@ -5688,11 +7803,18 @@ export class SnowEngine {
       }
     }
 
-    // Photorealistic silky-smooth aurora borealis rendered with pre-baked Gaussian spectral sprites (0 allocs/frame)
+    // Photorealistic silky-smooth aurora borealis rendered with pre-baked Gaussian spectral sprites
+    // Throttled offscreen redraw (~30fps) blitted every frame at full 60/120fps refresh rate
     if (this.auroraOn && this.nightF > 0.06) {
       this.ensureAuroraSprites();
-      const aw = Math.max(240, Math.min(384, Math.round(this.w * 0.34)));
-      const ah = Math.max(128, Math.min(216, Math.round(this.h * 0.40)));
+      const slowDev = this.avgFrameMs > 26;
+      const aw = slowDev
+        ? Math.max(192, Math.min(288, Math.round(this.w * 0.26)))
+        : Math.max(240, Math.min(360, Math.round(this.w * 0.32)));
+      const ah = slowDev
+        ? Math.max(108, Math.min(168, Math.round(this.h * 0.32)))
+        : Math.max(128, Math.min(204, Math.round(this.h * 0.38)));
+      let sizeChanged = false;
       if (!this.auroraCanvas || this.auroraW !== aw || this.auroraH !== ah) {
         this.auroraCanvas = document.createElement('canvas');
         this.auroraCanvas.width = aw;
@@ -5700,94 +7822,118 @@ export class SnowEngine {
         this.auroraCtx = this.auroraCanvas.getContext('2d');
         this.auroraW = aw;
         this.auroraH = ah;
+        sizeChanged = true;
       }
-      const ac = this.auroraCtx;
-      const sprites = this.auroraRaySprites;
-      const rimSprite = this.auroraRimSprite;
-      const washSprite = this.auroraWashSprite;
-      if (ac && sprites && rimSprite && washSprite) {
-        const t = this.t;
-        const nf = Math.min(1, this.nightF);
-        ac.globalCompositeOperation = 'source-over';
-        ac.clearRect(0, 0, aw, ah);
-        ac.globalCompositeOperation = 'lighter';
+      const auroraInterval = slowDev ? 0.048 : 0.032;
+      const nf = Math.min(1, this.nightF);
+      const needsAuroraRedraw =
+        sizeChanged ||
+        this.lastAuroraT < 0 ||
+        this.lastAuroraColor !== this.auroraColor ||
+        Math.abs(nf - this.lastAuroraNightF) > 0.015 ||
+        this.t - this.lastAuroraT >= auroraInterval;
 
-        // Soft breathing polar sky dome illumination
-        const washDrift = 0.09 * Math.sin(t * 0.13);
-        const washBreath = 0.78 + 0.22 * Math.sin(t * 0.28 + 0.9);
-        ac.globalAlpha = nf * 0.62 * washBreath;
-        ac.drawImage(
-          washSprite,
-          aw * (-0.18 + washDrift),
-          ah * -0.06,
-          aw * 1.36,
-          ah * 1.18
-        );
+      if (needsAuroraRedraw) {
+        this.lastAuroraT = this.t;
+        this.lastAuroraColor = this.auroraColor;
+        this.lastAuroraNightF = nf;
+        const ac = this.auroraCtx;
+        const sprites = this.auroraRaySprites;
+        const rimSprite = this.auroraRimSprite;
+        const washSprite = this.auroraWashSprite;
+        if (ac && sprites && rimSprite && washSprite) {
+          const t = this.t;
+          ac.setTransform(1, 0, 0, 1, 0, 0);
+          ac.globalCompositeOperation = 'source-over';
+          ac.clearRect(0, 0, aw, ah);
+          ac.globalCompositeOperation = 'lighter';
 
-        // 4 depth-layered folded curtains converging subtly toward the magnetic zenith
-        // [spriteIdx, yBase, height, rays, speed, phase, alpha, swayAmp, rimAlpha]
-        const layers: readonly [number, number, number, number, number, number, number, number, number][] = [
-          [0, 0.54, 0.64, 38, 0.14, 1.8, 0.24, 0.11, 0.12],
-          [1, 0.69, 0.70, 56, 0.21, 0.0, 0.34, 0.13, 0.36],
-          [2, 0.78, 0.56, 48, 0.27, 2.7, 0.29, 0.10, 0.30],
-          [1, 0.87, 0.42, 42, 0.33, 4.9, 0.22, 0.075, 0.24],
-        ];
-        const zenithX = aw * 0.5;
-        for (let li = 0; li < layers.length; li++) {
-          const [spIdx, yBase, hFrac, nRays, speed, phase, lAlpha, swayAmp, rimAlpha] = layers[li];
-          const sp = sprites[spIdx];
-          const stepW = aw / nRays;
-          const rayW = stepW * 3.1;
-          for (let i = 0; i < nRays; i++) {
-            const u = (i + 0.5) / nRays;
-            const edgeS = Math.sin(u * Math.PI);
-            const edgeFade = 0.22 + 0.78 * edgeS * Math.sqrt(Math.max(0, edgeS));
+          const washDrift = 0.09 * Math.sin(t * 0.13);
+          const washBreath = 0.78 + 0.22 * Math.sin(t * 0.28 + 0.9);
+          ac.globalAlpha = nf * 0.62 * washBreath;
+          ac.drawImage(
+            washSprite,
+            aw * (-0.18 + washDrift),
+            ah * -0.06,
+            aw * 1.36,
+            ah * 1.18
+          );
 
-            // Organic multi-harmonic curtain ribbon path
-            const a1 = u * 4.2 + t * speed + phase;
-            const a2 = u * 9.3 - t * speed * 1.38 + phase * 1.4;
-            const a3 = u * 16.5 + t * speed * 2.1 + li * 1.7;
-            const wave = Math.sin(a1) * 0.62 + Math.sin(a2) * 0.28 + Math.sin(a3) * 0.10;
+          const rayScale = slowDev ? 0.72 : 1;
+          const layers: readonly [number, number, number, number, number, number, number, number, number][] = [
+            [0, 0.54, 0.64, Math.round(34 * rayScale), 0.14, 1.8, 0.24, 0.11, 0.12],
+            [1, 0.69, 0.70, Math.round(48 * rayScale), 0.21, 0.0, 0.34, 0.13, 0.36],
+            [2, 0.78, 0.56, Math.round(42 * rayScale), 0.27, 2.7, 0.29, 0.10, 0.30],
+            [1, 0.87, 0.42, Math.round(36 * rayScale), 0.33, 4.9, 0.22, 0.075, 0.24],
+          ];
+          const zenithX = aw * 0.5;
+          // Pass 1: Skewed vertical spectral curtains
+          for (let li = 0; li < layers.length; li++) {
+            const [spIdx, yBase, hFrac, nRays, speed, phase, lAlpha, swayAmp] = layers[li];
+            const sp = sprites[spIdx];
+            const stepW = aw / nRays;
+            const rayW = stepW * 3.25;
+            for (let i = 0; i < nRays; i++) {
+              const u = (i + 0.5) / nRays;
+              const edgeS = Math.sin(u * Math.PI);
+              const edgeFade = 0.22 + 0.78 * edgeS * Math.sqrt(Math.max(0, edgeS));
 
-            // Edge-on fold brightening: folds looking tangent to viewer intensify naturally
-            const slope = Math.cos(a1) * 0.55 + Math.cos(a2) * 0.32 + Math.cos(a3) * 0.13;
-            const foldBoost = 0.56 + 0.92 * Math.min(1, slope * slope * 1.5);
+              const a1 = u * 4.2 + t * speed + phase;
+              const a2 = u * 9.3 - t * speed * 1.38 + phase * 1.4;
+              const a3 = u * 16.5 + t * speed * 2.1 + li * 1.7;
+              const wave = Math.sin(a1) * 0.62 + Math.sin(a2) * 0.28 + Math.sin(a3) * 0.10;
+              const slope = Math.cos(a1) * 0.55 + Math.cos(a2) * 0.32 + Math.cos(a3) * 0.13;
+              const foldBoost = 0.56 + 0.92 * Math.min(1, slope * slope * 1.5);
+              const sh1 = 0.5 + 0.5 * Math.sin(u * 18.0 - t * (0.78 + li * 0.22) + phase);
+              const sh2 = 0.5 + 0.5 * Math.sin(u * 35.0 + t * (1.28 + li * 0.19) + li * 2.5);
+              const shimmer = 0.38 + 0.62 * sh1 * sh1 * (0.68 + 0.32 * sh2);
+              const rayAlpha = nf * lAlpha * edgeFade * foldBoost * shimmer;
+              if (rayAlpha < 0.015) continue;
 
-            // Traveling substorm shimmer waves sweeping along the curtain
-            const sh1 = 0.5 + 0.5 * Math.sin(u * 18.0 - t * (0.78 + li * 0.22) + phase);
-            const sh2 = 0.5 + 0.5 * Math.sin(u * 35.0 + t * (1.28 + li * 0.19) + li * 2.5);
-            const shimmer = 0.38 + 0.62 * sh1 * sh1 * (0.68 + 0.32 * sh2);
+              const xBot = u * aw + Math.cos(a1) * aw * 0.022 * (li === 0 ? 0.6 : 1);
+              const yBot = ah * (yBase + swayAmp * wave);
+              const curH = ah * hFrac * (0.66 + 0.44 * sh1 + 0.14 * sh2);
+              const tiltSkew = ((xBot - zenithX) / aw) * 0.28;
+              const drawW = rayW * (0.85 + 0.35 * (1 - Math.abs(slope)));
 
-            const rayAlpha = nf * lAlpha * edgeFade * foldBoost * shimmer;
-            if (rayAlpha < 0.012) continue;
+              ac.setTransform(1, 0, tiltSkew, 1, xBot, yBot);
+              ac.globalAlpha = Math.min(0.95, rayAlpha);
+              ac.drawImage(sp, -drawW * 0.5, -curH, drawW, curH);
+            }
+          }
+          // Pass 2: Glowing lower ionization rims (single identity transform)
+          ac.setTransform(1, 0, 0, 1, 0, 0);
+          for (let li = 0; li < layers.length; li++) {
+            const [, yBase, , nRays, speed, phase, lAlpha, swayAmp, rimAlpha] = layers[li];
+            if (rimAlpha <= 0) continue;
+            const stepW = aw / nRays;
+            const rw = stepW * 3.55;
+            for (let i = 0; i < nRays; i += 2) {
+              const u = (i + 0.5) / nRays;
+              const edgeS = Math.sin(u * Math.PI);
+              const edgeFade = 0.22 + 0.78 * edgeS * Math.sqrt(Math.max(0, edgeS));
+              const a1 = u * 4.2 + t * speed + phase;
+              const a2 = u * 9.3 - t * speed * 1.38 + phase * 1.4;
+              const a3 = u * 16.5 + t * speed * 2.1 + li * 1.7;
+              const wave = Math.sin(a1) * 0.62 + Math.sin(a2) * 0.28 + Math.sin(a3) * 0.10;
+              const slope = Math.cos(a1) * 0.55 + Math.cos(a2) * 0.32 + Math.cos(a3) * 0.13;
+              const foldBoost = 0.56 + 0.92 * Math.min(1, slope * slope * 1.5);
+              const sh1 = 0.5 + 0.5 * Math.sin(u * 18.0 - t * (0.78 + li * 0.22) + phase);
+              const sh2 = 0.5 + 0.5 * Math.sin(u * 35.0 + t * (1.28 + li * 0.19) + li * 2.5);
+              const shimmer = 0.38 + 0.62 * sh1 * sh1 * (0.68 + 0.32 * sh2);
+              const rayAlpha = nf * lAlpha * edgeFade * foldBoost * shimmer;
+              if (rayAlpha < 0.025) continue;
 
-            // Subtle longitudinal fold drift so curtains appear truly 3D as waves roll through
-            const xBot = u * aw + Math.cos(a1) * aw * 0.022 * (li === 0 ? 0.6 : 1);
-            const yBot = ah * (yBase + swayAmp * wave);
-            const curH = ah * hFrac * (0.66 + 0.44 * sh1 + 0.14 * sh2);
-
-            // Perspective skew leaning rays softly toward the magnetic zenith
-            const tiltSkew = ((xBot - zenithX) / aw) * 0.28;
-            const drawW = rayW * (0.85 + 0.35 * (1 - Math.abs(slope)));
-
-            ac.setTransform(1, 0, tiltSkew, 1, xBot, yBot);
-            ac.globalAlpha = Math.min(0.95, rayAlpha);
-            ac.drawImage(sp, -drawW * 0.5, -curH, drawW, curH);
-
-            // Crisp glowing emerald ionization arc along the bottom edge of the curtain
-            if (rimAlpha > 0 && rayAlpha > 0.025) {
-              ac.setTransform(1, 0, 0, 1, 0, 0);
-              const rA = Math.min(0.85, rayAlpha * (rimAlpha / lAlpha) * 1.15);
-              ac.globalAlpha = rA;
-              const rw = stepW * 3.4;
-              const rh = ah * (0.048 + 0.028 * sh1);
+              const xBot = u * aw + Math.cos(a1) * aw * 0.022 * (li === 0 ? 0.6 : 1);
+              const yBot = ah * (yBase + swayAmp * wave);
+              const rh = ah * (0.052 + 0.028 * sh1);
+              ac.globalAlpha = Math.min(0.88, rayAlpha * (rimAlpha / lAlpha) * 1.25);
               ac.drawImage(rimSprite, xBot - rw * 0.5, yBot - rh * 0.62, rw, rh);
             }
           }
+          ac.globalAlpha = 1;
+          ac.globalCompositeOperation = 'source-over';
         }
-        ac.setTransform(1, 0, 0, 1, 0, 0);
-        ac.globalAlpha = 1;
-        ac.globalCompositeOperation = 'source-over';
       }
       if (this.auroraCanvas) {
         c.save();
@@ -5865,97 +8011,492 @@ export class SnowEngine {
       const fr = Math.max(0, Math.min(1, mh / 12.5));
       const mx = this.w * (0.1 + 0.8 * fr);
       const my = horizon - Math.sin(fr * Math.PI) * this.h * 0.3;
-      const mr = rr * 0.95;
-      const maKey = `${Math.round(mx)},${Math.round(my)},${Math.round(rr)}`;
-      if (!this.moonArcGrad || this.moonArcKey !== maKey) {
-        const mg = c.createRadialGradient(mx, my, mr * 0.5, mx, my, rr * 3.8);
-        mg.addColorStop(0, 'rgba(255, 246, 222, 0.38)');
-        mg.addColorStop(0.38, 'rgba(198, 220, 255, 0.14)');
-        mg.addColorStop(1, 'rgba(180, 210, 255, 0)');
-        this.moonArcGrad = mg;
-        this.moonArcKey = maKey;
-      }
-      c.fillStyle = this.moonArcGrad;
-      c.beginPath();
-      c.arc(mx, my, rr * 3.8, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = rgbCss(C_MOON);
-      c.beginPath();
-      c.arc(mx, my, mr, 0, Math.PI * 2);
-      c.fill();
-      // Subtle lunar craters
-      c.fillStyle = 'rgba(148, 163, 184, 0.22)';
-      for (const [cx, cy, cr] of [[-0.28, -0.18, 0.22], [0.22, 0.16, 0.16], [-0.08, 0.34, 0.12], [0.26, -0.28, 0.1]]) {
+      const mr = rr * 0.98;
+      this.ensureMoonSprite();
+      if (this.moonSprite) {
+        const sprSz = mr * 7.6;
+        c.drawImage(this.moonSprite, mx - sprSz * 0.5, my - sprSz * 0.5, sprSz, sprSz);
+      } else {
+        c.fillStyle = rgbCss(C_MOON);
         c.beginPath();
-        c.arc(mx + cx * mr, my + cy * mr, cr * mr, 0, Math.PI * 2);
+        c.arc(mx, my, mr, 0, Math.PI * 2);
         c.fill();
       }
+      // Subtle living cloud wisps drifting slowly across the moon face
+      c.save();
+      c.beginPath();
+      c.arc(mx, my, mr * 0.99, 0, Math.PI * 2);
+      c.clip();
+      for (let wi = 0; wi < 2; wi++) {
+        const drift = (((this.t * (0.018 + wi * 0.008) + wi * 0.53) % 1) * 2.8 - 1.4) * mr;
+        const wy = my + (wi === 0 ? -0.22 : 0.28) * mr;
+        c.fillStyle = `rgba(22, 34, 62, ${(0.08 + 0.04 * wi).toFixed(3)})`;
+        c.beginPath();
+        c.ellipse(mx + drift, wy, mr * (0.58 + wi * 0.12), mr * (0.12 + wi * 0.03), -0.08, 0, Math.PI * 2);
+        c.fill();
+      }
+      c.restore();
     }
+  }
+
+  private ensureMoonSprite() {
+    if (this.moonSprite) return;
+    const size = 256;
+    const cx = size * 0.5;
+    const cy = size * 0.5;
+    const mr = size / 7.6; // matches sprSz = mr * 7.6
+    const cv = document.createElement('canvas');
+    cv.width = size;
+    cv.height = size;
+    const g = cv.getContext('2d');
+    if (!g) return;
+
+    // 1. Wide atmospheric winter moonlight halo & faint icy corona ring
+    const halo = g.createRadialGradient(cx, cy, mr * 0.85, cx, cy, size * 0.49);
+    halo.addColorStop(0, 'rgba(255, 248, 224, 0.48)');
+    halo.addColorStop(0.18, 'rgba(218, 232, 255, 0.22)');
+    halo.addColorStop(0.45, 'rgba(176, 206, 248, 0.08)');
+    halo.addColorStop(1, 'rgba(160, 195, 242, 0)');
+    g.fillStyle = halo;
+    g.beginPath();
+    g.arc(cx, cy, size * 0.49, 0, Math.PI * 2);
+    g.fill();
+
+    // Faint frost corona ring
+    const ring = g.createRadialGradient(cx, cy, mr * 1.95, cx, cy, mr * 2.75);
+    ring.addColorStop(0, 'rgba(205, 228, 255, 0)');
+    ring.addColorStop(0.5, 'rgba(220, 235, 255, 0.075)');
+    ring.addColorStop(1, 'rgba(205, 228, 255, 0)');
+    g.fillStyle = ring;
+    g.beginPath();
+    g.arc(cx, cy, mr * 2.75, 0, Math.PI * 2);
+    g.fill();
+
+    // 2. Spherical lunar body with warm-ivory center-left sunlight & limb darkening
+    g.save();
+    g.beginPath();
+    g.arc(cx, cy, mr, 0, Math.PI * 2);
+    g.clip();
+
+    const sphere = g.createRadialGradient(cx - mr * 0.26, cy - mr * 0.24, mr * 0.08, cx, cy, mr * 1.02);
+    sphere.addColorStop(0, '#FFFDF6');
+    sphere.addColorStop(0.38, '#F2EEDF');
+    sphere.addColorStop(0.72, '#D5D8DF');
+    sphere.addColorStop(0.92, '#AAB2C2');
+    sphere.addColorStop(1, '#848FA6');
+    g.fillStyle = sphere;
+    g.fillRect(cx - mr, cy - mr, mr * 2, mr * 2);
+
+    // 3. Recognizable organic lunar maria (basalt plains)
+    const maria: Array<[number, number, number, number]> = [
+      [-0.44, -0.10, 0.36, 0.26], // Oceanus Procellarum
+      [-0.22, -0.32, 0.30, 0.24], // Mare Imbrium
+      [0.18, -0.28, 0.20, 0.22],  // Mare Serenitatis
+      [0.34, -0.02, 0.24, 0.22],  // Mare Tranquillitatis
+      [0.58, -0.16, 0.14, 0.18],  // Mare Crisium
+      [0.44, 0.22, 0.18, 0.16],   // Mare Fecunditatis
+      [-0.14, 0.22, 0.22, 0.20],  // Mare Nubium
+      [-0.36, 0.18, 0.16, 0.15],  // Mare Humorum
+    ];
+    for (const [mxOff, myOff, mrx, ma] of maria) {
+      const lx = cx + mxOff * mr;
+      const ly = cy + myOff * mr;
+      const lr = mrx * mr;
+      const mg = g.createRadialGradient(lx, ly, lr * 0.1, lx, ly, lr);
+      mg.addColorStop(0, `rgba(102, 112, 130, ${(ma * 1.45).toFixed(3)})`);
+      mg.addColorStop(0.65, `rgba(116, 126, 142, ${(ma * 0.9).toFixed(3)})`);
+      mg.addColorStop(1, 'rgba(130, 140, 155, 0)');
+      g.fillStyle = mg;
+      g.beginPath();
+      g.arc(lx, ly, lr, 0, Math.PI * 2);
+      g.fill();
+    }
+
+    // Fine organic highland/regolith mottling (deterministic pseudo-random)
+    let seed = 4219;
+    const rng = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    for (let i = 0; i < 65; i++) {
+      const ang = rng() * Math.PI * 2;
+      const rad = Math.sqrt(rng()) * mr * 0.92;
+      const px = cx + Math.cos(ang) * rad;
+      const py = cy + Math.sin(ang) * rad;
+      const pr = (0.02 + rng() * 0.065) * mr;
+      const dark = rng() > 0.42;
+      g.fillStyle = dark ? 'rgba(98, 108, 126, 0.10)' : 'rgba(255, 252, 240, 0.11)';
+      g.beginPath();
+      g.arc(px, py, pr, 0, Math.PI * 2);
+      g.fill();
+    }
+
+    // 4. Delicate bright Tycho ejecta ray system
+    const tx = cx - 0.10 * mr;
+    const ty = cy + 0.62 * mr;
+    g.strokeStyle = 'rgba(255, 254, 244, 0.18)';
+    g.lineWidth = Math.max(0.7, mr * 0.022);
+    for (let r = 0; r < 9; r++) {
+      const ang = -Math.PI * 0.92 + r * 0.34;
+      const rLen = (0.38 + (r % 3) * 0.24) * mr;
+      g.beginPath();
+      g.moveTo(tx, ty);
+      g.lineTo(tx + Math.cos(ang) * rLen, ty + Math.sin(ang) * rLen);
+      g.stroke();
+    }
+
+    // 5. Realistic sunlit craters (shadowed interior + bright sunlit rim)
+    const craters: Array<[number, number, number]> = [
+      [-0.10, 0.62, 0.068], // Tycho
+      [-0.31, -0.02, 0.058], // Copernicus
+      [-0.50, -0.04, 0.038], // Kepler
+      [0.06, -0.46, 0.044],
+      [0.24, 0.18, 0.040],
+      [-0.18, -0.18, 0.034],
+      [0.32, 0.42, 0.032],
+      [-0.42, 0.36, 0.036],
+      [0.02, 0.04, 0.028],
+      [-0.06, -0.58, 0.030],
+    ];
+    for (const [cxo, cyo, cro] of craters) {
+      const x0 = cx + cxo * mr;
+      const y0 = cy + cyo * mr;
+      const r0 = cro * mr;
+      // Sunlit rim glow
+      g.strokeStyle = 'rgba(255, 254, 242, 0.42)';
+      g.lineWidth = Math.max(0.6, r0 * 0.24);
+      g.beginPath();
+      g.arc(x0 + r0 * 0.08, y0 + r0 * 0.08, r0, Math.PI * 0.72, Math.PI * 1.72);
+      g.stroke();
+      // Shadowed bowl
+      g.fillStyle = 'rgba(92, 102, 122, 0.28)';
+      g.beginPath();
+      g.arc(x0 - r0 * 0.06, y0 - r0 * 0.06, r0 * 0.88, 0, Math.PI * 2);
+      g.fill();
+      // Bright central peak for Tycho/Copernicus
+      if (cro >= 0.055) {
+        g.fillStyle = 'rgba(255, 253, 242, 0.55)';
+        g.beginPath();
+        g.arc(x0, y0, r0 * 0.25, 0, Math.PI * 2);
+        g.fill();
+      }
+    }
+
+    // Subtle cool-blue crescent earthshine shading on bottom-right edge
+    const limb = g.createLinearGradient(cx - mr * 0.9, cy - mr * 0.9, cx + mr, cy + mr);
+    limb.addColorStop(0, 'rgba(255, 255, 245, 0.06)');
+    limb.addColorStop(0.65, 'rgba(20, 30, 56, 0)');
+    limb.addColorStop(1, 'rgba(26, 40, 74, 0.28)');
+    g.fillStyle = limb;
+    g.fillRect(cx - mr, cy - mr, mr * 2, mr * 2);
+
+    g.restore();
+
+    // Soft silver-ivory outer rim kiss so edge blends seamlessly into night sky
+    g.strokeStyle = 'rgba(255, 252, 235, 0.35)';
+    g.lineWidth = 1.2;
+    g.beginPath();
+    g.arc(cx, cy, mr, 0, Math.PI * 2);
+    g.stroke();
+
+    this.moonSprite = cv;
   }
 
   private drawSceneLights(c: CanvasRenderingContext2D, sc: BuiltScene) {
     const lv = Math.max(0, Math.min(1, this.nightF));
+    const si = this.builtSceneIdx;
+    const d = this.d;
+    const w = this.w;
+    const h = this.h;
+    const glow = this.softGoldGlow;
+
+    // 1. Drifting valley snow-mist ribbons for atmosphere across scenes
+    const mistBaseY =
+      si === 4 ? h * 0.655 : si === 6 ? h * 0.62 : si === 1 ? h * 0.63 : h * 0.59;
+    const mistCount = si === 4 || si === 1 || si === 6 ? 3 : 2;
+    const mistCol = lv > 0.45 ? '176, 206, 242' : '236, 244, 255';
+    c.save();
+    for (let m = 0; m < mistCount; m++) {
+      const speed = (6 + m * 2.5) * d + this.snowGust * 0.45;
+      const rw = w * (0.42 + (m % 2) * 0.16);
+      const rh = (si === 4 ? 14 : 18 + m * 5) * d;
+      const mx = (((this.t * speed + m * w * 0.47) % (w + rw)) - rw * 0.5);
+      const my = mistBaseY + (m - 1) * 18 * d + Math.sin(this.t * 0.35 + m * 1.9) * 5 * d;
+      const ma = (si === 4 ? 0.085 : 0.055) * (0.65 + 0.35 * Math.sin(this.t * 0.5 + m));
+      c.fillStyle = `rgba(${mistCol}, ${ma.toFixed(3)})`;
+      c.beginPath();
+      c.ellipse(mx, my, rw * 0.5, rh * 0.5, 0, 0, Math.PI * 2);
+      c.fill();
+    }
+    c.restore();
+
+    // 2. Frozen lake (scene 4): aurora reflections, water/ice glint bands, diagonal gleam
+    if (si === 4) {
+      const ly = h * 0.665;
+      const lrx = w * 0.47;
+      const lry = h * 0.065;
+      c.save();
+      c.beginPath();
+      c.ellipse(w * 0.5, ly, Math.max(1, lrx - 2 * d), Math.max(1, lry - 1.5 * d), 0, 0, Math.PI * 2);
+      c.clip();
+
+      if (this.auroraOn && lv > 0.12) {
+        const crestOpt = AURORA_COLOR_OPTIONS[this.auroraColor] ?? AURORA_COLOR_OPTIONS[0];
+        const ac = crestOpt.crest;
+        const aa = Math.min(1, (lv - 0.12) / 0.6) * (0.14 + 0.08 * Math.sin(this.t * 0.7));
+        for (let b = 0; b < 3; b++) {
+          const bx = w * (0.3 + 0.2 * b) + Math.sin(this.t * 0.45 + b * 2.1) * w * 0.06;
+          const by = ly + (b - 1) * lry * 0.38;
+          c.fillStyle = `rgba(${ac[0]}, ${ac[1]}, ${ac[2]}, ${(aa * (0.65 + 0.35 * Math.sin(this.t * 1.1 + b))).toFixed(3)})`;
+          c.beginPath();
+          c.ellipse(bx, by, lrx * 0.38, lry * 0.42, 0, 0, Math.PI * 2);
+          c.fill();
+        }
+      }
+
+      // Shimmering horizontal reflection streaks (sunlight by day, moonlight by night)
+      const glintRgb = lv > 0.45 ? '220, 238, 255' : '255, 252, 240';
+      for (let g = 0; g < 9; g++) {
+        const seed = g * 1.73 + 0.5;
+        const gx = w * (0.16 + ((seed * 0.37) % 0.68)) + Math.sin(this.t * 0.6 + seed) * 14 * d;
+        const gy = ly + Math.sin(seed * 3.1) * lry * 0.68;
+        const gw = (16 + (g % 3) * 12) * d * (0.85 + 0.25 * Math.sin(this.t * 1.8 + g));
+        const ga = (0.14 + 0.24 * Math.pow(0.5 + 0.5 * Math.sin(this.t * 2.4 + g * 2.2), 2)) * (0.65 + 0.35 * lv);
+        c.fillStyle = `rgba(${glintRgb}, ${ga.toFixed(3)})`;
+        c.fillRect(gx - gw * 0.5, gy - 0.9 * d, gw, 1.8 * d);
+      }
+
+      // Slow diagonal specular gleam sweeping across the frozen lake
+      const sweep = (this.t * 0.14) % 1.4 - 0.2;
+      const sx = w * 0.5 - lrx + sweep * lrx * 2;
+      c.fillStyle = `rgba(255, 255, 255, ${(0.07 + 0.05 * lv).toFixed(3)})`;
+      c.beginPath();
+      c.moveTo(sx - 18 * d, ly - lry);
+      c.lineTo(sx + 10 * d, ly - lry);
+      c.lineTo(sx - 12 * d, ly + lry);
+      c.lineTo(sx - 40 * d, ly + lry);
+      c.closePath();
+      c.fill();
+
+      // Tiny sparkling ice glints
+      for (let k = 0; k < 6; k++) {
+        const tw = Math.pow(Math.max(0, Math.sin(this.t * (2.6 + k * 0.35) + k * 2.7)), 6);
+        if (tw > 0.08) {
+          const px = w * (0.2 + ((k * 0.173) % 0.6));
+          const py = ly + Math.cos(k * 2.3) * lry * 0.55;
+          c.fillStyle = `rgba(255, 255, 255, ${(tw * 0.9).toFixed(3)})`;
+          c.beginPath();
+          c.arc(px, py, (1.2 + tw * 1.4) * d, 0, Math.PI * 2);
+          c.fill();
+        }
+      }
+      c.restore();
+    }
+
+    // 3. Festive swaying fairy-light garlands between village & Christmas market buildings
+    if (si === 3 || si === 7) {
+      const spans: Array<[number, number, number, number]> =
+        si === 7
+          ? [
+              [0.34, 0.72, 0.40, 0.71],
+              [0.64, 0.71, 0.70, 0.72],
+              [0.12, 0.72, 0.36, 0.715],
+              [0.65, 0.72, 0.92, 0.72],
+            ]
+          : [
+              [0.40, 0.705, 0.46, 0.705],
+              [0.46, 0.705, 0.55, 0.705],
+              [0.87, 0.705, 0.93, 0.71],
+            ];
+      const sway = Math.sin(this.t * 1.55) * (2.2 * d + Math.abs(this.snowGust) * 0.12);
+      c.save();
+      for (let spIdx = 0; spIdx < spans.length; spIdx++) {
+        const [x0f, y0f, x1f, y1f] = spans[spIdx];
+        const x0 = w * x0f;
+        const y0 = h * y0f;
+        const x1 = w * x1f;
+        const y1 = h * y1f;
+        const cx = (x0 + x1) * 0.5 + sway * 0.45;
+        const cy = (y0 + y1) * 0.5 + (si === 7 ? 14 : 10) * d + Math.abs(sway) * 0.25;
+        c.strokeStyle = `rgba(38, 42, 48, ${(0.55 + 0.2 * lv).toFixed(3)})`;
+        c.lineWidth = Math.max(0.9, 1.0 * d);
+        c.beginPath();
+        c.moveTo(x0, y0);
+        c.quadraticCurveTo(cx, cy, x1, y1);
+        c.stroke();
+
+        const bulbs = si === 7 ? 7 : 5;
+        for (let b = 1; b <= bulbs; b++) {
+          const u = b / (bulbs + 1);
+          const inv = 1 - u;
+          const bx = inv * inv * x0 + 2 * inv * u * cx + u * u * x1;
+          const by = inv * inv * y0 + 2 * inv * u * cy + u * u * y1;
+          const col = TREE_COLORS[(b + spIdx * 2) % TREE_COLORS.length];
+          const tw = 0.55 + 0.45 * Math.sin(this.t * 3.4 + b * 1.3 + spIdx * 2.1);
+          const ba = (0.3 + 0.7 * lv) * (0.55 + 0.45 * tw);
+          if (glow && lv > 0.15) {
+            c.globalAlpha = ba * 0.26;
+            const gr = 9 * d;
+            c.drawImage(glow, bx - gr, by - gr, gr * 2, gr * 2);
+            c.globalAlpha = 1;
+          }
+          c.fillStyle = rgbCss(col, ba);
+          c.beginPath();
+          c.arc(bx, by + 1.2 * d, 1.9 * d, 0, Math.PI * 2);
+          c.fill();
+        }
+      }
+      c.restore();
+    }
+
+    // 4. Warm flickering windows + mullions + snow reflection pools
     if (lv > 0.05) {
       for (let i = 0; i + 3 < sc.winRects.length; i += 4) {
         const x1 = sc.winRects[i];
         const y1 = sc.winRects[i + 1];
         const x2 = sc.winRects[i + 2];
         const y2 = sc.winRects[i + 3];
-        c.fillStyle = `rgba(255, 200, 100, ${(30 * lv) / 255})`;
+        const ww = x2 - x1;
+        const wh = y2 - y1;
+        const wcx = (x1 + x2) * 0.5;
+        const wcy = (y1 + y2) * 0.5;
+        const wi = i * 0.25;
+        const flick =
+          0.86 +
+          0.09 * Math.sin(this.t * 5.2 + wi * 3.1) +
+          0.05 * Math.sin(this.t * 11.7 + wi * 1.9);
+        const wLv = lv * Math.max(0.68, Math.min(1.06, flick));
+
+        if (glow) {
+          c.save();
+          c.globalAlpha = Math.min(0.45, 0.28 * wLv);
+          const grx = ww * 1.15 + 10 * d;
+          const gry = wh * 1.05 + 10 * d;
+          c.drawImage(glow, wcx - grx, wcy - gry * 0.85, grx * 2, gry * 2);
+          // Warm light spill cast onto the snow beneath the window
+          c.globalAlpha = Math.min(0.32, 0.16 * wLv);
+          c.drawImage(glow, wcx - grx * 1.15, y2 + wh * 0.15, grx * 2.3, wh * 1.3);
+          c.restore();
+        }
+
+        c.fillStyle = `rgba(255, 200, 100, ${(36 * wLv) / 255})`;
         c.beginPath();
-        c.roundRect(x1 - 4 * this.d, y1 - 4 * this.d, x2 - x1 + 8 * this.d, y2 - y1 + 8 * this.d, 4 * this.d);
+        c.roundRect(x1 - 4 * d, y1 - 4 * d, ww + 8 * d, wh + 8 * d, 4 * d);
         c.fill();
-        c.fillStyle = `rgba(255, 208, 112, ${(235 * lv) / 255})`;
-        c.fillRect(x1, y1, x2 - x1, y2 - y1);
+        c.fillStyle = `rgba(255, ${Math.round(198 + 20 * flick)}, ${Math.round(98 + 28 * flick)}, ${Math.min(1, (238 * wLv) / 255)})`;
+        c.fillRect(x1, y1, ww, wh);
+        // Subtle window mullion crossbars for cozy realism
+        c.fillStyle = `rgba(92, 54, 30, ${(0.55 * lv).toFixed(3)})`;
+        c.fillRect(wcx - Math.max(0.6, d * 0.55), y1, Math.max(1.2, d * 1.1), wh);
+        c.fillRect(x1, wcy - Math.max(0.6, d * 0.55), ww, Math.max(1.2, d * 1.1));
       }
 
+      // 5. Lamps with cached warm radial pools & snow ground glow
       for (let i = 0; i + 2 < sc.lampPts.length; i += 3) {
         const lx = sc.lampPts[i];
         const ly = sc.lampPts[i + 1];
         const lr = sc.lampPts[i + 2];
-        c.fillStyle = `rgba(255, 214, 130, ${(28 * lv) / 255})`;
+        const pulse = 0.92 + 0.08 * Math.sin(this.t * 3.1 + i * 1.7);
+        const lLv = lv * pulse;
+        if (glow) {
+          c.save();
+          c.globalAlpha = Math.min(0.62, 0.42 * lLv);
+          const gr = lr * 7.2;
+          c.drawImage(glow, lx - gr, ly - gr, gr * 2, gr * 2);
+          // Soft lamp pool projected on the snowy ground below
+          if (si !== 5) {
+            c.globalAlpha = Math.min(0.35, 0.2 * lLv);
+            c.drawImage(glow, lx - lr * 6.5, ly + lr * 6, lr * 13, lr * 5.2);
+          }
+          c.restore();
+        }
+        c.fillStyle = `rgba(255, 214, 130, ${(52 * lLv) / 255})`;
         c.beginPath();
-        c.arc(lx, ly, lr * 6, 0, Math.PI * 2);
+        c.arc(lx, ly, lr * 3.2, 0, Math.PI * 2);
         c.fill();
-        c.fillStyle = `rgba(255, 214, 130, ${(50 * lv) / 255})`;
-        c.beginPath();
-        c.arc(lx, ly, lr * 3.5, 0, Math.PI * 2);
-        c.fill();
-        c.fillStyle = `rgba(255, 236, 170, ${(230 * lv) / 255})`;
+        c.fillStyle = `rgba(255, 240, 182, ${Math.min(1, (238 * lLv) / 255)})`;
         c.beginPath();
         c.arc(lx, ly, lr, 0, Math.PI * 2);
         c.fill();
       }
     }
 
+    // 6. Sapin (scene 5): gentle breathing glow around gifts & twinkling star halo
+    if (si === 5 && glow) {
+      const tx = w * 0.5;
+      const tb = h * 0.86;
+      const th = h * 0.4;
+      const breath = 0.86 + 0.14 * Math.sin(this.t * 1.9);
+      c.save();
+      c.globalAlpha = (0.12 + 0.24 * lv) * breath;
+      c.drawImage(glow, tx - th * 0.48, tb - th * 0.22, th * 0.96, th * 0.42);
+      c.globalAlpha = (0.18 + 0.34 * lv) * (0.8 + 0.2 * Math.sin(this.t * 3.2));
+      const sr = th * 0.15;
+      c.drawImage(glow, tx - sr, tb - th - sr, sr * 2, sr * 2);
+      c.restore();
+    }
+
+    // 7. Tree fairy lights (scene 5)
     for (let j = 0; j < sc.treeLights.length / 3; j++) {
       const tx = sc.treeLights[j * 3];
       const ty = sc.treeLights[j * 3 + 1];
       const col = TREE_COLORS[Math.floor(sc.treeLights[j * 3 + 2]) % TREE_COLORS.length];
-      const tw = 0.5 + 0.5 * Math.sin(this.t * 3 + j * 1.7);
-      const a = ((0.25 + 0.75 * lv) * (120 + 135 * tw)) / 255;
+      const tw = 0.5 + 0.5 * Math.sin(this.t * 3.2 + j * 1.7);
+      const a = ((0.28 + 0.72 * lv) * (120 + 135 * tw)) / 255;
       c.fillStyle = rgbCss(col, a);
       c.beginPath();
-      c.arc(tx, ty, 2.6 * this.d, 0, Math.PI * 2);
+      c.arc(tx, ty, (2.4 + 0.7 * tw) * d, 0, Math.PI * 2);
       c.fill();
-      c.fillStyle = rgbCss(col, a * 0.3);
+      c.fillStyle = rgbCss(col, a * 0.32);
       c.beginPath();
-      c.arc(tx, ty, 6.5 * this.d, 0, Math.PI * 2);
+      c.arc(tx, ty, (6.0 + 1.8 * tw) * d, 0, Math.PI * 2);
       c.fill();
     }
 
+    // 8. Wind-reactive chimney smoke with tiny warm rising embers at night
+    const windPush = 16 * d + this.snowGust * 1.15;
     for (let s = 0; s + 1 < sc.smokePts.length; s += 2) {
-      for (let q = 0; q <= 4; q++) {
-        const ph = (this.t * 0.22 + q * 0.2 + s * 0.07) % 1;
-        c.fillStyle = `rgba(214, 221, 232, ${((1 - ph) * 85) / 255})`;
+      const sx0 = sc.smokePts[s];
+      const sy0 = sc.smokePts[s + 1];
+      for (let q = 0; q <= 7; q++) {
+        const ph = (this.t * 0.2 + q * 0.125 + s * 0.07) % 1;
+        const alpha = (1 - ph) * (0.28 + 0.1 * lv) * Math.min(1, ph * 6);
+        const px = sx0 + ph * ph * windPush * 1.25 + Math.sin(ph * 6.5 + q + this.t * 0.8) * (3 + ph * 4) * d;
+        const py = sy0 - ph * 52 * d;
+        c.fillStyle = `rgba(218, 226, 238, ${alpha.toFixed(3)})`;
         c.beginPath();
-        c.arc(
-          sc.smokePts[s] + ph * 16 * this.d + Math.sin(ph * 6 + q) * 3 * this.d,
-          sc.smokePts[s + 1] - ph * 42 * this.d,
-          (2.5 + ph * 7) * this.d,
-          0,
-          Math.PI * 2
-        );
+        c.arc(px, py, (2.2 + ph * 8.2) * d, 0, Math.PI * 2);
+        c.fill();
+      }
+      if (lv > 0.25) {
+        for (let e = 0; e < 2; e++) {
+          const ep = (this.t * 0.42 + e * 0.48 + s * 0.19) % 1;
+          const ea = (1 - ep) * lv * 0.85;
+          const ex = sx0 + ep * windPush * 0.9 + Math.sin(ep * 11 + e * 3 + this.t * 2) * 3.2 * d;
+          const ey = sy0 - ep * 34 * d;
+          c.fillStyle = `rgba(255, 194, 98, ${ea.toFixed(3)})`;
+          c.beginPath();
+          c.arc(ex, ey, (1.1 - ep * 0.5) * d, 0, Math.PI * 2);
+          c.fill();
+        }
+      }
+    }
+
+    // 9. Ambient drifting frost sparkles / winter light-dust across scenes
+    const moteCount = si === 1 || si === 6 || si === 5 ? 16 : 10;
+    const moteRgb = si === 6 && this.auroraOn && lv > 0.2
+      ? (AURORA_COLOR_OPTIONS[this.auroraColor] ?? AURORA_COLOR_OPTIONS[0]).crest
+      : [232, 244, 255];
+    for (let k = 0; k < moteCount; k++) {
+      const seed = k * 3.71 + si * 1.13;
+      const mx = ((k * 0.193 + this.t * (0.008 + (k % 3) * 0.004) + this.snowGust * 0.0004 * this.t) % 1) * w;
+      const my = h * (0.50 + 0.36 * ((Math.sin(seed * 2.1) * 0.5 + 0.5))) + Math.sin(this.t * 0.9 + seed) * 10 * d;
+      const tw = Math.pow(0.5 + 0.5 * Math.sin(this.t * (1.8 + (k % 4) * 0.5) + seed), 3);
+      if (tw > 0.15) {
+        const ma = tw * (0.28 + 0.45 * lv);
+        c.fillStyle = `rgba(${moteRgb[0]}, ${moteRgb[1]}, ${moteRgb[2]}, ${ma.toFixed(3)})`;
+        c.beginPath();
+        c.arc(mx, my, (1.0 + tw * 1.3) * d, 0, Math.PI * 2);
         c.fill();
       }
     }
@@ -6279,21 +8820,18 @@ export class SnowEngine {
       c.ellipse(cr.x, gy + 0.6 * this.d, cr.rx * 1.18, ry * 1.04, 0, 0, Math.PI * 2);
       c.fill();
 
-      // Deep dark glacial puncture hole inside the crater
-      const hg = c.createRadialGradient(cr.x, gy + 2.2 * this.d, 1, cr.x, gy + 1.5 * this.d, cr.rx * 0.94);
-      if (this.nightF > 0.45) {
-        hg.addColorStop(0, 'rgba(18, 34, 62, 0.88)');
-        hg.addColorStop(0.55, 'rgba(48, 78, 122, 0.72)');
-        hg.addColorStop(1, 'rgba(116, 152, 198, 0.25)');
-      } else {
-        hg.addColorStop(0, 'rgba(54, 86, 128, 0.74)');
-        hg.addColorStop(0.55, 'rgba(108, 144, 186, 0.56)');
-        hg.addColorStop(1, 'rgba(186, 210, 236, 0.2)');
+      // Deep dark glacial puncture hole inside the crater (cached sprite, 0 gradient alloc/frame)
+      this.ensurePerfSprites();
+      const holeSprite = this.nightF > 0.45 ? this.craterNightSprite : this.craterDaySprite;
+      if (holeSprite) {
+        c.drawImage(
+          holeSprite,
+          cr.x - cr.rx * 0.94,
+          gy + 1.6 * this.d - ry * 0.84,
+          cr.rx * 1.88,
+          ry * 1.68
+        );
       }
-      c.fillStyle = hg;
-      c.beginPath();
-      c.ellipse(cr.x, gy + 1.6 * this.d, cr.rx * 0.92, ry * 0.82, 0, 0, Math.PI * 2);
-      c.fill();
 
       // Fine radial snow fracture lines fanning from the rim
       c.strokeStyle = this.nightF > 0.45 ? 'rgba(72, 106, 154, 0.46)' : 'rgba(128, 162, 202, 0.52)';
@@ -6427,17 +8965,393 @@ export class SnowEngine {
     const flicker = 0.88 + 0.12 * Math.sin(this.t * 9.5 + x * 0.05);
     const gAlpha = nightGlow * flicker * (1 - 0.35 * q) * heightAtten;
 
+    this.ensurePerfSprites();
+    if (this.softGoldGlow) {
+      c.save();
+      c.globalAlpha = Math.max(0, Math.min(1, 0.62 * gAlpha));
+      c.drawImage(this.softGoldGlow, snowLightX - rx, snowLightY - ry, rx * 2, ry * 2);
+      c.restore();
+    }
+  }
+
+  private drawMainSnowman(c: CanvasRenderingContext2D) {
+    if (this.snowmanMelted) {
+      this.drawMeltedSnowmanAccessories(c);
+      return;
+    }
+    if (!this.snowmanSinking) {
+      if (Math.abs(this.snowmanIceSlideVx) > 8 * this.d) {
+        const spinScale = Math.cos(this.snowmanIceSpin);
+        c.save();
+        c.translate(this.snowmanX, this.snowmanY);
+        c.rotate(Math.max(-0.14, Math.min(0.14, this.snowmanIceSlideVx / (450 * this.d))));
+        c.scale(Math.abs(spinScale) < 0.22 ? (spinScale < 0 ? -0.22 : 0.22) : spinScale, 1);
+        c.translate(-this.snowmanX, -this.snowmanY);
+        this.drawSnowman(c);
+        c.restore();
+        return;
+      }
+      this.drawSnowman(c);
+      return;
+    }
+    const p = Math.min(1, this.snowmanSinkP);
+    const waterY = this.snowmanY + 4.5 * this.d;
+    const sinkY = p * p * 98 * this.d * Math.max(0.6, this.snowmanSize);
+    const narrow = 1 - p * 0.28;
+    const wobble = Math.sin(p * 18) * 0.16 * (1 - p);
     c.save();
-    c.translate(snowLightX, snowLightY);
-    c.scale(1, ry / rx);
-    const snowGrad = c.createRadialGradient(0, 0, 2 * this.d, 0, 0, rx);
-    snowGrad.addColorStop(0, `rgba(255, 214, 110, ${(0.56 * gAlpha).toFixed(3)})`);
-    snowGrad.addColorStop(0.5, `rgba(255, 180, 70, ${(0.24 * gAlpha).toFixed(3)})`);
-    snowGrad.addColorStop(1, 'rgba(255, 160, 50, 0)');
-    c.fillStyle = snowGrad;
     c.beginPath();
-    c.arc(0, 0, rx, 0, Math.PI * 2);
+    c.rect(0, 0, this.w, waterY);
+    c.clip();
+    c.translate(this.snowmanX, this.snowmanY + sinkY);
+    c.rotate(wobble);
+    c.scale(narrow, 1);
+    c.translate(-this.snowmanX, -this.snowmanY);
+    this.drawSnowman(c);
+    c.restore();
+  }
+
+  private drawMeltedSnowmanAccessories(c: CanvasRenderingContext2D) {
+    if (!this.snowmanOn) return;
+    const x = this.snowmanMeltedX;
+    const gy = this.h - 4 * this.d - this.pileAt(x);
+    const sc = Math.max(0.65, this.snowmanSize);
+    const style = this.snowmanStyle;
+    const nightGlow = this.nightF > 0.45 ? Math.min(1, (this.nightF - 0.45) / 0.25) : 0;
+
+    c.save();
+    c.translate(x, gy);
+    c.scale(sc, sc);
+    c.translate(-x, -gy);
+
+    // Stick arms lying flat on the snow (no snowballs left!)
+    c.strokeStyle = rgbCss(multiplyRgb(C_ARM, this.lightMul));
+    c.lineCap = 'round';
+    c.lineWidth = 1.8 * this.d;
+    c.beginPath();
+    c.moveTo(x - 24 * this.d, gy - 1.2 * this.d);
+    c.lineTo(x - 11 * this.d, gy - 3.6 * this.d);
+    c.moveTo(x + 12 * this.d, gy - 3.2 * this.d);
+    c.lineTo(x + 25 * this.d, gy - 0.8 * this.d);
+    c.stroke();
+
+    if (style === 1) {
+      // Red mittens
+      c.fillStyle = rgbCss(multiplyRgb(C_RED, this.lightMul));
+      c.beginPath();
+      c.arc(x - 25 * this.d, gy - 1.2 * this.d, 2.8 * this.d, 0, Math.PI * 2);
+      c.arc(x + 25.5 * this.d, gy - 0.8 * this.d, 2.8 * this.d, 0, Math.PI * 2);
+      c.fill();
+    } else if (style === 4) {
+      // Ice prince star wand
+      c.save();
+      c.translate(x + 21 * this.d, gy - 2 * this.d);
+      c.rotate(1.42);
+      c.strokeStyle = '#9BD8FF';
+      c.lineWidth = 1.4 * this.d;
+      c.beginPath();
+      c.moveTo(0, 5 * this.d);
+      c.lineTo(0, -10 * this.d);
+      c.stroke();
+      c.fillStyle = '#FFE484';
+      c.beginPath();
+      c.arc(0, -11.5 * this.d, 2.4 * this.d, 0, Math.PI * 2);
+      c.fill();
+      c.restore();
+    } else if (style === 6) {
+      // Wizard wand
+      c.save();
+      c.translate(x + 21 * this.d, gy - 2 * this.d);
+      c.rotate(1.42);
+      c.strokeStyle = '#5C3D2E';
+      c.lineWidth = 1.3 * this.d;
+      c.beginPath();
+      c.moveTo(0, 4 * this.d);
+      c.lineTo(1.5 * this.d, -10 * this.d);
+      c.stroke();
+      c.fillStyle = '#FFD166';
+      c.beginPath();
+      c.arc(1.8 * this.d, -11.5 * this.d, 2.6 * this.d, 0, Math.PI * 2);
+      c.fill();
+      c.restore();
+    }
+
+    // Scarf draped flat on the snow matching snowman style
+    const scarfHex =
+      style === 1
+        ? '#16A34A'
+        : style === 2
+          ? '#7C2D12'
+          : style === 3
+            ? '#0284C7'
+            : style === 4
+              ? '#0EA5E9'
+              : style === 5
+                ? '#B91C1C'
+                : style === 6
+                  ? '#4338CA'
+                  : style === 7
+                    ? '#DC2626'
+                    : style === 8
+                      ? '#92400E'
+                      : style === 9
+                        ? '#475569'
+                        : '#E63946';
+    const stripeHex =
+      style === 1 || style === 5 || style === 7
+        ? '#FFFFFF'
+        : style === 2 || style === 4 || style === 6 || style === 8
+          ? '#FCD34D'
+          : '#B02A37';
+    c.save();
+    c.translate(x - 1 * this.d, gy - 1.2 * this.d);
+    c.rotate(-0.08);
+    c.fillStyle = rgbCss(multiplyRgb(parseHex(scarfHex), this.lightMul));
+    c.beginPath();
+    c.roundRect(-12 * this.d, -2.1 * this.d, 24 * this.d, 4.2 * this.d, 1.4 * this.d);
     c.fill();
+    c.beginPath();
+    c.roundRect(7 * this.d, 0.2 * this.d, 9.5 * this.d, 3.6 * this.d, 1.3 * this.d);
+    c.fill();
+    c.fillStyle = rgbCss(multiplyRgb(parseHex(stripeHex), this.lightMul));
+    c.fillRect(-6 * this.d, -2.0 * this.d, 2.2 * this.d, 4.0 * this.d);
+    c.fillRect(3 * this.d, -2.0 * this.d, 2.2 * this.d, 4.0 * this.d);
+    c.fillRect(11.5 * this.d, 0.3 * this.d, 1.8 * this.d, 3.4 * this.d);
+    c.restore();
+
+    // Coal eyes & buttons scattered right on the snow
+    c.fillStyle = rgbCss(multiplyRgb(C_DARK, this.lightMul));
+    for (const [cx, cy, cr] of [
+      [-6.5, -2.8, 1.8],
+      [4.5, -3.2, 1.7],
+      [-2.2, -0.2, 1.9],
+      [1.8, 0.8, 1.7],
+      [8.5, -1.6, 1.6],
+    ]) {
+      c.beginPath();
+      c.arc(x + cx * this.d, gy + cy * this.d, cr * this.d, 0, Math.PI * 2);
+      c.fill();
+    }
+
+    // Bright orange carrot nose lying sideways
+    c.save();
+    c.translate(x + 2.5 * this.d, gy - 3.6 * this.d);
+    c.rotate(0.24);
+    c.fillStyle = rgbCss(multiplyRgb(C_CARROT, this.lightMul));
+    c.beginPath();
+    c.moveTo(-4.5 * this.d, -1.8 * this.d);
+    c.lineTo(5.8 * this.d, 0);
+    c.lineTo(-4.5 * this.d, 1.8 * this.d);
+    c.closePath();
+    c.fill();
+    c.restore();
+
+    // Exact hat / crown / helmet tilted on the snow beside the scarf
+    const hatX = x - 14 * this.d;
+    const hatY = gy - 2.6 * this.d;
+    if (style === 0) {
+      this.drawHat(c, hatX, hatY, -34);
+    } else {
+      c.save();
+      c.translate(hatX, hatY);
+      c.rotate((-34 * Math.PI) / 180);
+      if (style === 1) {
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#D32F2F'), this.lightMul));
+        c.beginPath();
+        c.moveTo(-8.5 * this.d, 0);
+        c.quadraticCurveTo(0, -16 * this.d, 8.5 * this.d, 0);
+        c.closePath();
+        c.fill();
+        c.fillStyle = rgbCss(multiplyRgb(C_BALL, this.lightMul));
+        c.beginPath();
+        c.roundRect(-9.2 * this.d, -2 * this.d, 18.4 * this.d, 4 * this.d, 2 * this.d);
+        c.fill();
+        c.beginPath();
+        c.arc(2.5 * this.d, -12.5 * this.d, 2.8 * this.d, 0, Math.PI * 2);
+        c.fill();
+      } else if (style === 2) {
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#3B2A22'), this.lightMul));
+        c.beginPath();
+        c.ellipse(0, 0, 10.5 * this.d, 2.2 * this.d, 0, 0, Math.PI * 2);
+        c.fill();
+        c.beginPath();
+        c.arc(0, -1 * this.d, 7.2 * this.d, Math.PI, 0);
+        c.fill();
+        c.fillStyle = '#FFD166';
+        c.fillRect(-7.1 * this.d, -2.8 * this.d, 14.2 * this.d, 1.8 * this.d);
+      } else if (style === 3) {
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#2B6CB0'), this.lightMul));
+        c.beginPath();
+        c.roundRect(-8 * this.d, -10.5 * this.d, 16 * this.d, 10.5 * this.d, 4 * this.d);
+        c.fill();
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#DCE8F5'), this.lightMul));
+        c.beginPath();
+        c.roundRect(-9.8 * this.d, -4 * this.d, 4.2 * this.d, 8.5 * this.d, 2 * this.d);
+        c.roundRect(5.6 * this.d, -4 * this.d, 4.2 * this.d, 8.5 * this.d, 2 * this.d);
+        c.roundRect(-7.8 * this.d, -5.5 * this.d, 15.6 * this.d, 5 * this.d, 2 * this.d);
+        c.fill();
+      } else if (style === 4) {
+        c.fillStyle = '#FFD166';
+        c.strokeStyle = '#B87212';
+        c.lineWidth = 0.8 * this.d;
+        c.beginPath();
+        c.moveTo(-7.5 * this.d, 0);
+        c.lineTo(-8.5 * this.d, -8 * this.d);
+        c.lineTo(-3.8 * this.d, -3.5 * this.d);
+        c.lineTo(0, -10.5 * this.d);
+        c.lineTo(3.8 * this.d, -3.5 * this.d);
+        c.lineTo(8.5 * this.d, -8 * this.d);
+        c.lineTo(7.5 * this.d, 0);
+        c.closePath();
+        c.fill();
+        c.stroke();
+        c.fillStyle = '#38BDF8';
+        c.beginPath();
+        c.arc(0, -3.2 * this.d, 1.5 * this.d, 0, Math.PI * 2);
+        c.fill();
+      } else if (style === 5) {
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#1E1B24'), this.lightMul));
+        c.beginPath();
+        c.moveTo(-12.5 * this.d, -1 * this.d);
+        c.quadraticCurveTo(-8 * this.d, -9 * this.d, 0, -10.5 * this.d);
+        c.quadraticCurveTo(8 * this.d, -9 * this.d, 12.5 * this.d, -1 * this.d);
+        c.quadraticCurveTo(6 * this.d, 1.6 * this.d, 0, 1.2 * this.d);
+        c.quadraticCurveTo(-6 * this.d, 1.6 * this.d, -12.5 * this.d, -1 * this.d);
+        c.closePath();
+        c.fill();
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#C81E1E'), this.lightMul));
+        c.fillRect(-8 * this.d, -1.6 * this.d, 16 * this.d, 2.2 * this.d);
+        c.fillStyle = '#FFD166';
+        c.beginPath();
+        c.arc(0, -5.2 * this.d, 1.8 * this.d, 0, Math.PI * 2);
+        c.fill();
+      } else if (style === 6) {
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#1E2B6B'), this.lightMul));
+        c.beginPath();
+        c.ellipse(0, 0, 12.2 * this.d, 2.5 * this.d, 0, 0, Math.PI * 2);
+        c.fill();
+        c.beginPath();
+        c.moveTo(-7.2 * this.d, -0.5 * this.d);
+        c.quadraticCurveTo(-1 * this.d, -10.5 * this.d, 4.5 * this.d, -18.5 * this.d);
+        c.quadraticCurveTo(3.8 * this.d, -9.5 * this.d, 7.2 * this.d, -0.5 * this.d);
+        c.closePath();
+        c.fill();
+        c.fillStyle = '#F59E0B';
+        c.fillRect(-6.8 * this.d, -2.5 * this.d, 13.6 * this.d, 1.9 * this.d);
+        c.fillStyle = '#FFD166';
+        c.beginPath();
+        c.arc(0.5 * this.d, -7.8 * this.d, 1.4 * this.d, 0, Math.PI * 2);
+        c.arc(2.4 * this.d, -12.5 * this.d, 0.9 * this.d, 0, Math.PI * 2);
+        c.fill();
+      } else if (style === 7) {
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#FFFDF9'), this.lightMul));
+        c.strokeStyle = rgbCss(multiplyRgb(parseHex('#B9CBE6'), this.lightMul));
+        c.lineWidth = 0.7 * this.d;
+        c.beginPath();
+        c.arc(-4.5 * this.d, -9.5 * this.d, 4.2 * this.d, 0, Math.PI * 2);
+        c.arc(4.5 * this.d, -9.5 * this.d, 4.2 * this.d, 0, Math.PI * 2);
+        c.arc(0, -11.5 * this.d, 4.8 * this.d, 0, Math.PI * 2);
+        c.fill();
+        c.stroke();
+        c.beginPath();
+        c.roundRect(-7.2 * this.d, -8.5 * this.d, 14.4 * this.d, 8.8 * this.d, 1.6 * this.d);
+        c.fill();
+        c.stroke();
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#DC2626'), this.lightMul));
+        c.fillRect(-7.0 * this.d, -2.2 * this.d, 14.0 * this.d, 1.8 * this.d);
+      } else if (style === 8) {
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#6B4226'), this.lightMul));
+        c.beginPath();
+        c.moveTo(-12.8 * this.d, -3.2 * this.d);
+        c.quadraticCurveTo(-8.5 * this.d, 2.2 * this.d, 0, 1.6 * this.d);
+        c.quadraticCurveTo(8.5 * this.d, 2.2 * this.d, 12.8 * this.d, -3.2 * this.d);
+        c.quadraticCurveTo(8 * this.d, -1.2 * this.d, 0, -1.6 * this.d);
+        c.quadraticCurveTo(-8 * this.d, -1.2 * this.d, -12.8 * this.d, -3.2 * this.d);
+        c.closePath();
+        c.fill();
+        c.beginPath();
+        c.moveTo(-6.8 * this.d, -0.5 * this.d);
+        c.lineTo(-5.8 * this.d, -8.8 * this.d);
+        c.quadraticCurveTo(0, -7.0 * this.d, 5.8 * this.d, -8.8 * this.d);
+        c.lineTo(6.8 * this.d, -0.5 * this.d);
+        c.closePath();
+        c.fill();
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#3B2214'), this.lightMul));
+        c.fillRect(-6.5 * this.d, -2.8 * this.d, 13 * this.d, 2.0 * this.d);
+        c.fillStyle = '#FFD166';
+        c.fillRect(-1.8 * this.d, -3.1 * this.d, 3.6 * this.d, 2.5 * this.d);
+      } else {
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#F5EFE0'), this.lightMul));
+        c.strokeStyle = rgbCss(multiplyRgb(parseHex('#BFA988'), this.lightMul));
+        c.lineWidth = 0.7 * this.d;
+        c.beginPath();
+        c.moveTo(-7.2 * this.d, -4 * this.d);
+        c.quadraticCurveTo(-13.5 * this.d, -6.5 * this.d, -11.5 * this.d, -13.5 * this.d);
+        c.quadraticCurveTo(-9.5 * this.d, -8.5 * this.d, -5.8 * this.d, -7.5 * this.d);
+        c.closePath();
+        c.fill();
+        c.stroke();
+        c.beginPath();
+        c.moveTo(7.2 * this.d, -4 * this.d);
+        c.quadraticCurveTo(13.5 * this.d, -6.5 * this.d, 11.5 * this.d, -13.5 * this.d);
+        c.quadraticCurveTo(9.5 * this.d, -8.5 * this.d, 5.8 * this.d, -7.5 * this.d);
+        c.closePath();
+        c.fill();
+        c.stroke();
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#8A9BB0'), this.lightMul));
+        c.beginPath();
+        c.arc(0, -1 * this.d, 8.2 * this.d, Math.PI, 0);
+        c.closePath();
+        c.fill();
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#475569'), this.lightMul));
+        c.fillRect(-8.4 * this.d, -2.6 * this.d, 16.8 * this.d, 2.2 * this.d);
+        c.fillStyle = rgbCss(multiplyRgb(parseHex('#E2E8F0'), this.lightMul));
+        c.beginPath();
+        c.roundRect(-8.8 * this.d, -1.2 * this.d, 17.6 * this.d, 2.6 * this.d, 1.3 * this.d);
+        c.fill();
+      }
+      c.restore();
+    }
+
+    // Night lantern resting right beside the leftover accessories
+    if (nightGlow > 0.02) {
+      c.save();
+      c.translate(x + 17 * this.d, gy - 11.5 * this.d);
+      c.rotate(0.45);
+      c.fillStyle = '#B87A14';
+      c.fillRect(-4 * this.d, 2.5 * this.d, 8 * this.d, 1.8 * this.d);
+      c.fillStyle = `rgba(255, 214, 102, ${(0.92 * nightGlow).toFixed(3)})`;
+      c.beginPath();
+      c.roundRect(-3.4 * this.d, 4.2 * this.d, 6.8 * this.d, 7.6 * this.d, 1.2 * this.d);
+      c.fill();
+      c.fillStyle = '#9C6214';
+      c.fillRect(-4 * this.d, 11.4 * this.d, 8 * this.d, 1.8 * this.d);
+      c.restore();
+    }
+
+    c.restore();
+  }
+
+  private drawWaterSplashes(c: CanvasRenderingContext2D) {
+    if (this.waterSplashes.length === 0) return;
+    c.save();
+    for (const ws of this.waterSplashes) {
+      const p = ws.life / ws.maxLife;
+      const alpha = Math.max(0, 1 - p * p);
+      if (alpha <= 0.02) continue;
+      const ang = Math.atan2(ws.vy, ws.vx);
+      const speed = Math.hypot(ws.vx, ws.vy);
+      const stretch = Math.min(2.1, 1 + speed / (240 * this.d));
+      c.save();
+      c.globalAlpha = alpha * 0.9;
+      c.translate(ws.x, ws.y);
+      c.rotate(ang);
+      c.fillStyle = ws.color;
+      c.beginPath();
+      c.ellipse(0, 0, ws.r * stretch, ws.r * 0.68, 0, 0, Math.PI * 2);
+      c.fill();
+      c.restore();
+    }
     c.restore();
   }
 
@@ -6644,13 +9558,14 @@ export class SnowEngine {
       c.translate(lanternAnchorX, lanternAnchorY);
       c.rotate(sway);
 
-      const halo = c.createRadialGradient(0, 9.5 * this.d, 1 * this.d, 0, 9.5 * this.d, 20 * this.d);
-      halo.addColorStop(0, `rgba(255, 224, 120, ${(0.55 * nightGlow * flicker).toFixed(3)})`);
-      halo.addColorStop(1, 'rgba(255, 190, 70, 0)');
-      c.fillStyle = halo;
-      c.beginPath();
-      c.arc(0, 9.5 * this.d, 20 * this.d, 0, Math.PI * 2);
-      c.fill();
+      this.ensurePerfSprites();
+      if (this.softGoldGlow) {
+        const hr = 20 * this.d;
+        const prevA = c.globalAlpha;
+        c.globalAlpha = prevA * Math.max(0, Math.min(1, 0.58 * nightGlow * flicker));
+        c.drawImage(this.softGoldGlow, -hr, 9.5 * this.d - hr, hr * 2, hr * 2);
+        c.globalAlpha = prevA;
+      }
 
       // Hook & handle ring
       c.strokeStyle = '#D99B26';
@@ -7343,6 +10258,28 @@ export class SnowEngine {
     }
   }
 
+  private giftSurfaceYAt(x: number): number | null {
+    let bestTop: number | null = null;
+    for (const g of this.gifts) {
+      if (!g.landed || g.pushed) continue;
+      const st = GIFT_STYLES[g.styleIdx % GIFT_STYLES.length];
+      const dims = this.giftDimensions(g.size, st.shape);
+      if (Math.abs(x - g.x) <= dims.w * 0.5 + 8 * this.d) {
+        const topY = g.y - dims.h * 1.03;
+        if (bestTop === null || topY < bestTop) {
+          bestTop = topY;
+        }
+      }
+    }
+    return bestTop;
+  }
+
+  private snowmanSupportYAt(x: number): number {
+    const snowGroundY = this.h - 4 * this.d - this.pileAt(x);
+    const giftTop = this.giftSurfaceYAt(x);
+    return giftTop !== null ? Math.min(snowGroundY, giftTop) : snowGroundY;
+  }
+
   private drawGiftPattern(
     c: CanvasRenderingContext2D,
     x: number,
@@ -7806,43 +10743,35 @@ export class SnowEngine {
 
     c.save();
 
-    // 1. Ground snow reflection pools from aerial bursts & opening gifts
+    this.ensurePerfSprites();
+
+    // 1. Ground snow reflection pools from aerial bursts & opening gifts (cached glow sprites)
     for (const fl of this.fireworkFlashes) {
       if (!fl.groundGlow) continue;
       const k = fl.life / fl.maxLife;
-      const a = Math.max(0, 1 - k) * 0.26;
+      const a = Math.max(0, 1 - k) * 0.34;
       if (a <= 0.005) continue;
       const gy = this.h - 4 * this.d - this.pileAt(fl.x);
       const rx = fl.maxR * 2.4;
       const ry = fl.maxR * 0.52;
-      c.save();
-      c.translate(fl.x, gy);
-      c.scale(1, ry / Math.max(1, rx));
-      const gGrad = c.createRadialGradient(0, 0, 0, 0, 0, rx);
-      gGrad.addColorStop(0, rgbCss(fl.rgb, a));
-      gGrad.addColorStop(0.55, rgbCss(fl.rgb, a * 0.4));
-      gGrad.addColorStop(1, rgbCss(fl.rgb, 0));
-      c.fillStyle = gGrad;
-      c.beginPath();
-      c.arc(0, 0, rx, 0, Math.PI * 2);
-      c.fill();
-      c.restore();
+      const gs = this.getColorGlowSprite(fl.rgb.r, fl.rgb.g, fl.rgb.b);
+      c.globalAlpha = a;
+      c.drawImage(gs, fl.x - rx, gy - ry, rx * 2, ry * 2);
     }
+    c.globalAlpha = 1;
 
-    // 2. Lit smoke clouds (drawn behind bright sparks)
-    for (const sm of this.fireworkSmoke) {
-      const k = sm.life / sm.maxLife;
-      const fade = Math.sin(Math.min(1, k * 4.5) * Math.PI * 0.5) * Math.pow(Math.max(0, 1 - k), 1.35);
-      const litRatio = Math.max(0, 1 - k * 1.4);
-      const col = lerpColor({ r: 138, g: 150, b: 170 }, sm.tint, 0.55 * litRatio);
-      const grad = c.createRadialGradient(sm.x, sm.y, 0, sm.x, sm.y, sm.r);
-      grad.addColorStop(0, rgbCss(col, sm.alpha * fade));
-      grad.addColorStop(0.58, rgbCss(col, sm.alpha * fade * 0.42));
-      grad.addColorStop(1, rgbCss(col, 0));
-      c.fillStyle = grad;
-      c.beginPath();
-      c.arc(sm.x, sm.y, sm.r, 0, Math.PI * 2);
-      c.fill();
+    // 2. Lit smoke clouds (cached soft smoke sprite)
+    const smokeSp = this.smokeSoftSprite;
+    if (smokeSp) {
+      for (const sm of this.fireworkSmoke) {
+        const k = sm.life / sm.maxLife;
+        const fade = Math.sin(Math.min(1, k * 4.5) * Math.PI * 0.5) * Math.pow(Math.max(0, 1 - k), 1.35);
+        const sa = sm.alpha * fade;
+        if (sa <= 0.006) continue;
+        c.globalAlpha = Math.min(1, sa);
+        c.drawImage(smokeSp, sm.x - sm.r, sm.y - sm.r, sm.r * 2, sm.r * 2);
+      }
+      c.globalAlpha = 1;
     }
 
     // 3. Opening gift boxes with inner golden glow & flying lid matching gift style
@@ -7859,24 +10788,13 @@ export class SnowEngine {
       const bodyHi = lerpColor(bodyRgb, { r: 255, g: 255, b: 255 }, 0.22);
       const bodySh = lerpColor(bodyRgb, { r: 10, g: 14, b: 28 }, 0.34);
 
-      // Golden spill on the snow & inside box
+      // Golden spill on the snow & inside box (cached sprite)
       const glowA = Math.max(0, 1 - k * 1.35) * 0.72;
-      if (glowA > 0.01) {
-        const gGrad = c.createRadialGradient(
-          box.x,
-          box.y - h * 0.75,
-          0,
-          box.x,
-          box.y - h * 0.75,
-          sz * 2.3
-        );
-        gGrad.addColorStop(0, `rgba(255, 248, 210, ${glowA})`);
-        gGrad.addColorStop(0.45, `rgba(255, 200, 90, ${glowA * 0.45})`);
-        gGrad.addColorStop(1, 'rgba(255, 160, 60, 0)');
-        c.fillStyle = gGrad;
-        c.beginPath();
-        c.arc(box.x, box.y - h * 0.75, sz * 2.3, 0, Math.PI * 2);
-        c.fill();
+      if (glowA > 0.01 && this.softGoldGlow) {
+        const gr = sz * 2.3;
+        c.globalAlpha = glowA;
+        c.drawImage(this.softGoldGlow, box.x - gr, box.y - h * 0.75 - gr, gr * 2, gr * 2);
+        c.globalAlpha = 1;
       }
 
       if (boxAlpha > 0.01) {
@@ -7944,14 +10862,10 @@ export class SnowEngine {
       const k = fl.life / fl.maxLife;
       const flashA = Math.pow(Math.max(0, 1 - k), 1.65);
       const r = fl.maxR * (0.28 + 0.72 * Math.sqrt(k));
-      const grad = c.createRadialGradient(fl.x, fl.y, 0, fl.x, fl.y, r);
-      grad.addColorStop(0, `rgba(255, 254, 245, ${flashA * 0.95})`);
-      grad.addColorStop(0.28, rgbCss(fl.rgb, flashA * 0.72));
-      grad.addColorStop(1, rgbCss(fl.rgb, 0));
-      c.fillStyle = grad;
-      c.beginPath();
-      c.arc(fl.x, fl.y, r, 0, Math.PI * 2);
-      c.fill();
+      const fSprite = this.getColorGlowSprite(fl.rgb.r, fl.rgb.g, fl.rgb.b);
+      c.globalAlpha = Math.min(1, flashA * 0.96);
+      c.drawImage(fSprite, fl.x - r, fl.y - r, r * 2, r * 2);
+      c.globalAlpha = 1;
 
       // Subtle atmospheric shockwave ring right at detonation
       if (k < 0.45) {
@@ -7990,14 +10904,10 @@ export class SnowEngine {
         c.stroke();
       }
 
-      const headGlow = c.createRadialGradient(rk.x, rk.y, 0, rk.x, rk.y, 9 * this.d);
-      headGlow.addColorStop(0, 'rgba(255, 255, 245, 0.98)');
-      headGlow.addColorStop(0.45, 'rgba(255, 210, 120, 0.55)');
-      headGlow.addColorStop(1, 'rgba(255, 160, 60, 0)');
-      c.fillStyle = headGlow;
-      c.beginPath();
-      c.arc(rk.x, rk.y, 9 * this.d, 0, Math.PI * 2);
-      c.fill();
+      if (this.softGoldGlow) {
+        const hr = 9.5 * this.d;
+        c.drawImage(this.softGoldGlow, rk.x - hr, rk.y - hr, hr * 2, hr * 2);
+      }
     }
 
     // Incandescent star & spark trails
@@ -8031,14 +10941,15 @@ export class SnowEngine {
       if (tLen >= 1) {
         for (let tIdx = 0; tIdx < tLen; tIdx++) {
           const p0 = trailPoints[tIdx];
-          const p1 = tIdx + 1 < tLen ? trailPoints[tIdx + 1] : { x: sp.x, y: sp.y };
+          const p1x = tIdx + 1 < tLen ? trailPoints[tIdx + 1].x : sp.x;
+          const p1y = tIdx + 1 < tLen ? trailPoints[tIdx + 1].y : sp.y;
           const segFrac = (tIdx + 1) / (tLen + 1);
           const segRgb = lerpColor(coolEmber, headRgb, Math.min(1, 0.25 + segFrac * 0.75));
           c.strokeStyle = rgbCss(segRgb, alpha * segFrac * (sp.kind === 'willow' ? 0.92 : 0.78));
           c.lineWidth = Math.max(0.5 * this.d, sp.r * (0.35 + 0.65 * segFrac) * (1 - 0.35 * k));
           c.beginPath();
           c.moveTo(p0.x, p0.y);
-          c.lineTo(p1.x, p1.y);
+          c.lineTo(p1x, p1y);
           c.stroke();
         }
       }
@@ -8046,14 +10957,10 @@ export class SnowEngine {
       const headR = sp.r * (1 - 0.35 * k);
       if (sp.kind !== 'ember' && sp.kind !== 'propellant') {
         const haloR = headR * (k < 0.22 ? 4.4 : 3.2);
-        const halo = c.createRadialGradient(sp.x, sp.y, 0, sp.x, sp.y, haloR);
-        halo.addColorStop(0, rgbCss(hotWhite, alpha * 0.85));
-        halo.addColorStop(0.35, rgbCss(headRgb, alpha * 0.45));
-        halo.addColorStop(1, rgbCss(headRgb, 0));
-        c.fillStyle = halo;
-        c.beginPath();
-        c.arc(sp.x, sp.y, haloR, 0, Math.PI * 2);
-        c.fill();
+        const hSprite = this.getColorGlowSprite(headRgb.r, headRgb.g, headRgb.b);
+        c.globalAlpha = Math.min(1, alpha * 0.92);
+        c.drawImage(hSprite, sp.x - haloR, sp.y - haloR, haloR * 2, haloR * 2);
+        c.globalAlpha = 1;
       } else {
         c.fillStyle = rgbCss(headRgb, alpha);
         c.beginPath();
@@ -8284,7 +11191,123 @@ export class SnowEngine {
     }
   }
 
+  private drawSantaPreview(c: CanvasRenderingContext2D) {
+    const px = this.w * 0.5;
+    const py = this.h * this.santaHeightRatio;
+    const u = this.d * this.santaScale * 0.95;
+
+    // Subtle horizontal altitude guide line + percentage pill
+    c.save();
+    c.strokeStyle = 'rgba(255, 217, 125, 0.55)';
+    c.lineWidth = Math.max(1, 1.2 * this.d);
+    c.setLineDash([7 * this.d, 6 * this.d]);
+    c.beginPath();
+    c.moveTo(16 * this.d, py);
+    c.lineTo(this.w - 16 * this.d, py);
+    c.stroke();
+    c.setLineDash([]);
+
+    const pct = Math.round(this.santaHeightRatio * 100);
+    const label = `Traîneau : ${pct} %`;
+    c.font = `700 ${Math.round(12 * this.d)}px system-ui, sans-serif`;
+    const tw = c.measureText(label).width;
+    const bw = tw + 18 * this.d;
+    const bh = 24 * this.d;
+    const bx = Math.max(12 * this.d, Math.min(this.w - bw - 12 * this.d, px - bw * 0.5));
+    const by = py > bh + 44 * this.d ? py - 58 * this.d : py + 18 * this.d;
+    c.fillStyle = 'rgba(10, 28, 26, 0.85)';
+    c.strokeStyle = 'rgba(255, 217, 125, 0.65)';
+    c.lineWidth = 1.1;
+    c.beginPath();
+    c.roundRect(bx, by, bw, bh, bh * 0.5);
+    c.fill();
+    c.stroke();
+    c.fillStyle = '#FFE39A';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(label, bx + bw * 0.5, by + bh * 0.52);
+
+    // Subtle golden aura behind sleigh preview
+    if (this.softGoldGlow) {
+      c.globalAlpha = 0.28;
+      const gr = 78 * u;
+      c.drawImage(this.softGoldGlow, px - gr, py - 24 * u - gr * 0.65, gr * 2, gr * 1.3);
+      c.globalAlpha = 1;
+    }
+
+    // Soft stardust trail behind centered sleigh
+    for (let k = 1; k <= 16; k++) {
+      const tx = px - (26 + k * 5.2) * u;
+      const baseA = Math.max(0, 0.68 * (1 - k / 17));
+      const twinkle = 0.45 + 0.55 * Math.sin(this.t * 8 + k * 1.8);
+      c.fillStyle = `rgba(255, 246, 200, ${(baseA * twinkle).toFixed(3)})`;
+      c.beginPath();
+      c.arc(tx, py - 6 * u + Math.sin(this.t * 5 + k) * 2.5 * u, Math.max(0.6, (1.5 - k * 0.06) * u), 0, Math.PI * 2);
+      c.fill();
+    }
+
+    const sprite = this.santaPhoto;
+    const rig = this.santaRig;
+    const bob = Math.abs(Math.sin(this.t * 7.2)) * 1.4 * u;
+    if (sprite && sprite.width > 0 && sprite.height > 0) {
+      const sh = 64 * u;
+      const sw = sh * (sprite.width / sprite.height);
+      const dx = -0.5 * sw;
+      const dy = -0.84 * sh;
+      c.translate(px, py - bob);
+      if (rig) {
+        const rx = sw / 355;
+        const ry = sh / 138;
+        for (const leg of rig.legs) {
+          const phase = this.t * 7.2 + leg.deer * 1.15 + leg.phaseOffset;
+          const isFront = leg.phaseOffset > 2.5;
+          const stride = Math.sin(phase) + Math.sin(phase * 2) * 0.12;
+          const ang = stride * (leg.amp * 0.85) + (isFront ? 0.12 : -0.12);
+          c.save();
+          c.translate(dx + leg.px * rx, dy + leg.py * ry);
+          c.rotate(ang);
+          c.drawImage(leg.canvas, (leg.ox - leg.px) * rx, (leg.oy - leg.py) * ry, leg.w * rx, leg.h * ry);
+          c.restore();
+        }
+        c.drawImage(rig.body, dx, dy, sw, sh);
+      } else {
+        c.drawImage(sprite, dx, dy, sw, sh);
+      }
+    } else {
+      // Crisp fallback sleigh silhouette centered at (px, py)
+      c.translate(px, py - bob);
+      c.scale(u, u);
+      c.strokeStyle = '#FFD166';
+      c.lineWidth = 2.6;
+      c.beginPath();
+      c.moveTo(-42, 4);
+      c.lineTo(13, 4);
+      c.quadraticCurveTo(21, 3, 22, -4);
+      c.stroke();
+      c.fillStyle = '#C62828';
+      c.beginPath();
+      c.roundRect(-36, -14, 48, 15, 5);
+      c.fill();
+      c.fillStyle = '#F7EFE6';
+      c.beginPath();
+      c.arc(-10, -22, 6, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = '#C62828';
+      c.beginPath();
+      c.moveTo(-16, -24);
+      c.lineTo(-4, -24);
+      c.lineTo(-15, -34);
+      c.closePath();
+      c.fill();
+    }
+    c.restore();
+  }
+
   private drawSanta(c: CanvasRenderingContext2D) {
+    if (this.santaPreview) {
+      this.drawSantaPreview(c);
+      return;
+    }
     if (this.santaState === 0) return;
     const u = this.d * this.santaScale * this.santaDepth;
     const sleighAnchorY = this.santaFeetY;
@@ -9234,6 +12257,430 @@ export class SnowEngine {
     return candidates[Math.floor(Math.random() * candidates.length)];
   }
 
+  private drawVolumetricSnowball(
+    c: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    r: number,
+    sx: number,
+    sy: number,
+    rot: number,
+    showGroundShadow = false
+  ) {
+    if (r <= 0.4) return;
+    if (showGroundShadow) {
+      c.fillStyle = this.nightF > 0.45 ? 'rgba(18, 36, 62, 0.36)' : 'rgba(98, 134, 174, 0.28)';
+      c.beginPath();
+      c.ellipse(cx, cy + r * sy - 0.6, r * sx * 1.08, Math.max(1.2, r * 0.24), 0, 0, Math.PI * 2);
+      c.fill();
+    }
+    c.save();
+    c.translate(cx, cy);
+    c.scale(sx, sy);
+
+    // Base ivory snow body with cool ambient tint at night
+    c.fillStyle = this.nightF > 0.45 ? '#DCE8F8' : '#F8FBFF';
+    c.beginPath();
+    c.arc(0, 0, r, 0, Math.PI * 2);
+    c.fill();
+
+    // Soft cool ice-blue crescent shading along lower-right hemisphere (zero RadialGradient alloc!)
+    c.save();
+    c.beginPath();
+    c.arc(0, 0, r, 0, Math.PI * 2);
+    c.clip();
+    c.fillStyle = this.nightF > 0.45 ? 'rgba(116, 154, 202, 0.55)' : 'rgba(166, 200, 234, 0.52)';
+    c.beginPath();
+    c.arc(r * 0.32, r * 0.36, r * 0.96, 0, Math.PI * 2);
+    c.fill();
+    c.fillStyle = this.nightF > 0.45 ? '#EEF5FF' : '#FFFFFF';
+    c.beginPath();
+    c.arc(-r * 0.16, -r * 0.18, r * 0.86, 0, Math.PI * 2);
+    c.fill();
+
+    // Rotating compacted-snow dimples while rolling
+    if (Math.abs(rot) > 0.001) {
+      c.rotate(rot);
+      c.fillStyle = 'rgba(150, 186, 222, 0.42)';
+      c.beginPath();
+      c.arc(r * 0.35, -r * 0.12, Math.max(0.7, r * 0.13), 0, Math.PI * 2);
+      c.arc(-r * 0.28, r * 0.32, Math.max(0.6, r * 0.11), 0, Math.PI * 2);
+      c.arc(-r * 0.15, -r * 0.38, Math.max(0.6, r * 0.10), 0, Math.PI * 2);
+      c.fill();
+    }
+    c.restore();
+
+    // Crisp rim outline
+    c.strokeStyle = this.nightF > 0.45 ? 'rgba(130, 166, 208, 0.72)' : 'rgba(176, 206, 234, 0.82)';
+    c.lineWidth = Math.max(0.65, r * 0.08);
+    c.beginPath();
+    c.arc(0, 0, r, 0, Math.PI * 2);
+    c.stroke();
+
+    c.restore();
+  }
+
+  private drawElfSnowmanBuild(
+    c: CanvasRenderingContext2D,
+    spotX: number,
+    spotGy: number,
+    bp: number,
+    style: number,
+    isDuo: boolean,
+    workDir: number
+  ) {
+    // Seamless 0-pixel handoff: once bp >= 0.88 render the exact real full-size snowman!
+    if (bp >= 0.88) {
+      const savedX = this.snowmanX;
+      const savedY = this.snowmanY;
+      const savedJumpY = this.snowmanJumpY;
+      const savedCollapseP = this.collapseP;
+      const savedWobbleA = this.wobbleA;
+      const savedRollAngle = this.rollAngle;
+      const savedStandingUp = this.standingUp;
+      const savedCollapsed = this.collapsed;
+      const savedStyle = this.snowmanStyle;
+      const savedScale = this.snowmanScale;
+      const bounce = bp < 0.94 ? Math.sin(((bp - 0.88) / 0.06) * Math.PI) * 0.04 : 0;
+      try {
+        this.snowmanX = spotX;
+        this.snowmanY = spotGy;
+        this.snowmanJumpY = bounce * 35 * this.d;
+        this.collapseP = 0;
+        this.wobbleA = 0;
+        this.rollAngle = 0;
+        this.standingUp = false;
+        this.collapsed = false;
+        this.snowmanStyle = style;
+        this.snowmanScale = 1;
+        this.drawSnowman(c);
+      } finally {
+        this.snowmanX = savedX;
+        this.snowmanY = savedY;
+        this.snowmanJumpY = savedJumpY;
+        this.collapseP = savedCollapseP;
+        this.wobbleA = savedWobbleA;
+        this.rollAngle = savedRollAngle;
+        this.standingUp = savedStandingUp;
+        this.collapsed = savedCollapsed;
+        this.snowmanStyle = savedStyle;
+        this.snowmanScale = savedScale;
+      }
+      return;
+    }
+
+    const sc = this.snowmanSize * this.d;
+    c.save();
+    c.translate(spotX, spotGy);
+    c.scale(sc * workDir, sc);
+
+    const bx = 0;
+    const by = 0;
+    // Exact full-size snowman dimensions matching drawSnowman()!
+    const br = style === 2 ? 16 : 17.5;
+    const mr = style === 2 ? 11.8 : 12.6;
+    const hr = style === 4 ? 9.4 : 9.0;
+    const standBy = -15;
+    const standMy = standBy - 24.5;
+    const standHy = standMy - 17.5;
+
+    // Ground contact shadow + snow rolling trough during stage 1
+    if (bp < 0.30) {
+      const rp = bp / 0.30;
+      const rollOffset = -(1 - rp) * 34;
+      const curR = 6.2 + rp * (br - 6.2);
+      c.fillStyle = this.nightF > 0.45 ? 'rgba(72, 108, 152, 0.32)' : 'rgba(150, 186, 220, 0.42)';
+      c.beginPath();
+      c.roundRect(bx - 36, by - 3.6, Math.max(3, 36 + rollOffset), 5.2, 2.5);
+      c.fill();
+      this.drawVolumetricSnowball(c, bx + rollOffset, by - curR + 2.5, curR, 1, 1, rp * Math.PI * 2.8, true);
+      c.restore();
+      return;
+    }
+
+    // 1. Settled base snowball with subtle squash when middle ball lands (0.44–0.52)
+    const baseSquash = bp >= 0.44 && bp < 0.52 ? Math.sin(((bp - 0.44) / 0.08) * Math.PI) * 0.12 : 0;
+    this.drawVolumetricSnowball(c, bx, standBy, br, 1 + baseSquash, 1 - baseSquash, 0, true);
+
+    // 2. Middle torso snowball lifted in an arc onto the base (0.30–0.44), then patted smooth (0.44–0.54)
+    if (bp >= 0.30) {
+      if (bp < 0.44) {
+        const lp = (bp - 0.30) / 0.14;
+        const ease = 1 - Math.pow(1 - lp, 2);
+        const mx = bx - (1 - ease) * 24;
+        const my = standMy + (1 - ease) * 16 - Math.sin(lp * Math.PI) * 18;
+        this.drawVolumetricSnowball(c, mx, my, mr * (0.72 + 0.28 * ease), 1, 1, (1 - ease) * 1.4);
+      } else {
+        const sq = bp < 0.52 ? Math.sin(((bp - 0.44) / 0.08) * Math.PI) * 0.14 : 0;
+        const pat = bp < 0.54 ? Math.sin(this.t * 28) * 0.03 : 0;
+        this.drawVolumetricSnowball(c, bx, standMy, mr, 1 + sq + pat, 1 - sq - pat, 0);
+      }
+    }
+
+    // 3. Head snowball lifted onto the torso (0.54–0.68) — from helper side in duo!
+    if (bp >= 0.54) {
+      if (bp < 0.68) {
+        const hp = (bp - 0.54) / 0.14;
+        const ease = 1 - Math.pow(1 - hp, 2);
+        const fromSide = isDuo ? 1 : -1;
+        const hx = bx + fromSide * (1 - ease) * 24;
+        const hy = standHy + (1 - ease) * 12 - Math.sin(hp * Math.PI) * 20;
+        this.drawVolumetricSnowball(c, hx, hy, hr * (0.8 + 0.2 * ease), 1, 1, -fromSide * (1 - ease) * 1.5);
+      } else {
+        const hSq = bp < 0.75 ? Math.sin(((bp - 0.68) / 0.07) * Math.PI) * 0.13 : 0;
+        this.drawVolumetricSnowball(c, bx, standHy, hr, 1 + hSq, 1 - hSq, 0);
+      }
+    }
+
+    const torsoRestY = standMy;
+    const headRestY = standHy;
+    const accScale = 1.76;
+    c.save();
+    c.scale(accScale, accScale);
+    const abx = 0;
+    const aTorsoY = torsoRestY / accScale;
+    const aHeadY = headRestY / accScale;
+    const amr = mr / accScale;
+    const ahr = hr / accScale;
+
+    // 4. Progressive accessories matching the real upcoming ElfSnowman style!
+    // 4a. Twig arms planted left & right (0.72–0.76)
+    if (bp >= 0.72) {
+      const ap = Math.min(1, (bp - 0.72) / 0.04);
+      c.strokeStyle = '#6B4226';
+      c.lineWidth = 1.4;
+      c.lineCap = 'round';
+      for (const side of [-1, 1]) {
+        const ax0 = abx + side * (amr - 1.2);
+        const ay0 = aTorsoY - 1;
+        const ax1 = ax0 + side * 8.2 * ap;
+        const ay1 = ay0 - 4.2 * ap;
+        c.beginPath();
+        c.moveTo(ax0, ay0);
+        c.lineTo(ax1, ay1);
+        if (ap > 0.6) {
+          c.moveTo(ax1 - side * 2.2, ay1 + 1.1);
+          c.lineTo(ax1 - side * 1.0, ay1 - 2.6);
+        }
+        c.stroke();
+      }
+    }
+
+    // 4b. Coal eyes, dotted smile & 3 buttons (0.76–0.80)
+    if (bp >= 0.76) {
+      const cp = Math.min(1, (bp - 0.76) / 0.04);
+      c.fillStyle = '#1E2430';
+      if (cp > 0.15) {
+        c.beginPath();
+        c.arc(abx - 1.7, aHeadY - 1.0, 0.8, 0, Math.PI * 2);
+        c.arc(abx + 1.7, aHeadY - 1.0, 0.8, 0, Math.PI * 2);
+        c.fill();
+      }
+      if (cp > 0.45) {
+        for (let si = -2; si <= 2; si++) {
+          c.beginPath();
+          c.arc(abx + si * 0.95, aHeadY + 1.4 - Math.abs(si) * 0.18, 0.42, 0, Math.PI * 2);
+          c.fill();
+        }
+      }
+      if (cp > 0.7) {
+        for (let bi = 0; bi < 3; bi++) {
+          c.beginPath();
+          c.arc(abx, aTorsoY - 2.4 + bi * 2.6, 0.72, 0, Math.PI * 2);
+          c.fill();
+        }
+      }
+    }
+
+    // 4c. Carrot nose sliding gently into place (0.80–0.83)
+    if (bp >= 0.80) {
+      const np = Math.min(1, (bp - 0.80) / 0.03);
+      const slide = (1 - np) * 3.5;
+      c.fillStyle = '#F27D23';
+      c.beginPath();
+      c.moveTo(abx + slide, aHeadY - 0.2);
+      c.lineTo(abx + 5.4 + slide, aHeadY + 0.6);
+      c.lineTo(abx + slide, aHeadY + 1.6);
+      c.closePath();
+      c.fill();
+    }
+
+    // 4d. Scarf / bow tie matching buildStyle (0.83–0.86)
+    if (bp >= 0.83) {
+      const sp = Math.min(1, (bp - 0.83) / 0.03);
+      const scarfHex =
+        style === 1 ? '#2E9E5B' : style === 3 ? '#2B6CB0' : style === 4 ? '#1D3557' :
+        style === 5 ? '#B91C1C' : style === 6 ? '#6D28D9' : style === 7 ? '#9F1239' :
+        style === 8 ? '#C2410C' : style === 9 ? '#0E7490' : '#D64550';
+      const stripeHex =
+        style === 1 ? '#D62F3A' : style === 3 ? '#90CDF4' : style === 4 ? '#FFD166' :
+        style === 5 ? '#1F2937' : style === 6 ? '#FFD166' : style === 7 ? '#FFF7ED' :
+        style === 8 ? '#FEF3C7' : style === 9 ? '#FCD34D' : '#B02A37';
+      const neckY = aHeadY + ahr - 1.2;
+      c.save();
+      c.translate(abx, neckY);
+      c.scale(sp, 1);
+      if (style === 2) {
+        c.fillStyle = '#C62828';
+        c.beginPath();
+        c.moveTo(0, 1);
+        c.lineTo(-3.6, -0.8);
+        c.lineTo(-3.6, 2.8);
+        c.closePath();
+        c.moveTo(0, 1);
+        c.lineTo(3.6, -0.8);
+        c.lineTo(3.6, 2.8);
+        c.closePath();
+        c.fill();
+        c.beginPath();
+        c.arc(0, 1, 1.1, 0, Math.PI * 2);
+        c.fill();
+      } else {
+        c.fillStyle = scarfHex;
+        c.beginPath();
+        c.roundRect(-5.2, -0.8, 10.4, 2.9, 1);
+        c.roundRect(1.8, 0.8, 2.8, 5.2 * sp, 1);
+        c.fill();
+        c.fillStyle = stripeHex;
+        c.fillRect(-2.8, -0.5, 1.4, 2.3);
+        c.fillRect(1.0, -0.5, 1.4, 2.3);
+      }
+      c.restore();
+    }
+
+    // 4e. Hat / headgear lowered gently onto the head with a tiny settle bounce (0.86–0.88+)
+    if (bp >= 0.86) {
+      const hp = Math.min(1, (bp - 0.86) / 0.03);
+      const ease = 1 - Math.pow(1 - hp, 2);
+      const dropY = (1 - ease) * 9;
+      const bounce = bp >= 0.89 && bp < 0.94 ? Math.sin(((bp - 0.89) / 0.05) * Math.PI) * 1.4 : 0;
+      const hatY = aHeadY - ahr + 1.0 - dropY - bounce;
+      c.save();
+      c.translate(abx, hatY);
+      if (style === 1) {
+        c.fillStyle = '#D32F2F';
+        c.beginPath();
+        c.moveTo(-5.2, 0);
+        c.quadraticCurveTo(0, -10.5, 5.2, 0);
+        c.closePath();
+        c.fill();
+        c.fillStyle = '#FFFFFF';
+        c.beginPath();
+        c.roundRect(-5.8, -1.4, 11.6, 2.6, 1.2);
+        c.fill();
+        c.beginPath();
+        c.arc(1.6, -7.8, 1.7, 0, Math.PI * 2);
+        c.fill();
+      } else if (style === 2) {
+        c.fillStyle = '#3B2A22';
+        c.beginPath();
+        c.ellipse(0, 0, 6.4, 1.4, 0, 0, Math.PI * 2);
+        c.fill();
+        c.beginPath();
+        c.arc(0, -0.6, 4.4, Math.PI, 0);
+        c.fill();
+        c.fillStyle = '#FFD166';
+        c.fillRect(-4.3, -1.7, 8.6, 1.1);
+      } else if (style === 3) {
+        c.fillStyle = '#2B6CB0';
+        c.beginPath();
+        c.roundRect(-5.0, -6.5, 10.0, 6.5, 2.4);
+        c.fill();
+        c.fillStyle = '#DCE8F5';
+        c.beginPath();
+        c.roundRect(-6.0, -2.5, 2.6, 5.2, 1.2);
+        c.roundRect(3.4, -2.5, 2.6, 5.2, 1.2);
+        c.roundRect(-4.8, -3.4, 9.6, 3.0, 1.2);
+        c.fill();
+      } else if (style === 4) {
+        c.fillStyle = '#FFD166';
+        c.beginPath();
+        c.moveTo(-4.6, 0);
+        c.lineTo(-5.2, -5.0);
+        c.lineTo(-2.3, -2.2);
+        c.lineTo(0, -6.5);
+        c.lineTo(2.3, -2.2);
+        c.lineTo(5.2, -5.0);
+        c.lineTo(4.6, 0);
+        c.closePath();
+        c.fill();
+        c.fillStyle = '#38BDF8';
+        c.beginPath();
+        c.arc(0, -2.0, 1.0, 0, Math.PI * 2);
+        c.fill();
+      } else if (style === 5) {
+        c.fillStyle = '#1E1B24';
+        c.beginPath();
+        c.moveTo(-7.6, -0.6);
+        c.quadraticCurveTo(-4.8, -5.6, 0, -6.5);
+        c.quadraticCurveTo(4.8, -5.6, 7.6, -0.6);
+        c.closePath();
+        c.fill();
+        c.fillStyle = '#C81E1E';
+        c.fillRect(-5.0, -1.0, 10.0, 1.4);
+      } else if (style === 6) {
+        c.fillStyle = '#1E2B6B';
+        c.beginPath();
+        c.ellipse(0, 0, 7.4, 1.5, 0, 0, Math.PI * 2);
+        c.fill();
+        c.beginPath();
+        c.moveTo(-4.4, -0.3);
+        c.quadraticCurveTo(-0.5, -6.5, 2.8, -11.4);
+        c.quadraticCurveTo(2.3, -5.8, 4.4, -0.3);
+        c.closePath();
+        c.fill();
+        c.fillStyle = '#F59E0B';
+        c.fillRect(-4.2, -1.5, 8.4, 1.2);
+      } else if (style === 7) {
+        c.fillStyle = '#FFFDF9';
+        c.beginPath();
+        c.arc(-2.6, -5.8, 2.6, 0, Math.PI * 2);
+        c.arc(2.6, -5.8, 2.6, 0, Math.PI * 2);
+        c.arc(0, -7.0, 3.0, 0, Math.PI * 2);
+        c.roundRect(-4.4, -5.2, 8.8, 5.4, 1.0);
+        c.fill();
+        c.fillStyle = '#DC2626';
+        c.fillRect(-4.2, -1.4, 8.4, 1.1);
+      } else if (style === 8) {
+        c.fillStyle = '#6B4226';
+        c.beginPath();
+        c.ellipse(0, 0, 7.4, 1.4, 0, 0, Math.PI * 2);
+        c.fill();
+        c.fillRect(-4.0, -5.2, 8.0, 5.0);
+        c.fillStyle = '#FFD166';
+        c.fillRect(-1.2, -2.0, 2.4, 1.5);
+      } else if (style === 9) {
+        c.fillStyle = '#94A3B8';
+        c.beginPath();
+        c.arc(0, 0, 4.8, Math.PI, 0);
+        c.fill();
+        c.fillStyle = '#F5EFE0';
+        c.beginPath();
+        c.moveTo(-4.6, -2.6);
+        c.lineTo(-7.2, -5.8);
+        c.lineTo(-3.4, -4.0);
+        c.closePath();
+        c.moveTo(4.6, -2.6);
+        c.lineTo(7.2, -5.8);
+        c.lineTo(3.4, -4.0);
+        c.closePath();
+        c.fill();
+      } else {
+        // Classic black top hat with red band
+        c.fillStyle = '#1E2430';
+        c.beginPath();
+        c.roundRect(-7.2, -1.2, 14.4, 2.2, 1);
+        c.roundRect(-4.6, -8.8, 9.2, 8.0, 1);
+        c.fill();
+        c.fillStyle = '#DC2626';
+        c.fillRect(-4.6, -2.6, 9.2, 1.6);
+      }
+      c.restore();
+    }
+    c.restore(); // close accScale
+    c.restore(); // close world-space snowman transform
+  }
+
   private drawElves(c: CanvasRenderingContext2D) {
     if (this.snowmanOn && this.elfSnowmen.length > 0) {
       const savedX = this.snowmanX;
@@ -9251,8 +12698,8 @@ export class SnowEngine {
         for (const m of this.elfSnowmen) {
           const gy = this.h - 4 * this.d - this.pileAt(m.x);
           this.snowmanX = m.x;
-          this.snowmanY = gy;
-          this.snowmanJumpY = 0;
+          this.snowmanY = m.y ?? gy;
+          this.snowmanJumpY = m.jumpY ?? 0;
           this.wobbleA = m.lean;
           this.rollAngle = 0;
           this.standingUp = false;
@@ -9406,21 +12853,545 @@ export class SnowEngine {
       }
     }
 
+    // Draw lingering frozen fishing holes icing over gently after elves depart
+    if (this.frozenHoles.length > 0) {
+      for (const fh of this.frozenHoles) {
+        const prog = fh.life / fh.maxLife;
+        const fade = prog < 0.72 ? 1 : Math.max(0, 1 - (prog - 0.72) / 0.28);
+        if (fade <= 0.02) continue;
+        const hgy = this.h - 4 * this.d - this.pileAt(fh.x);
+        const rx = fh.rx;
+        const ry = rx * 0.34;
+        const freezeP = Math.min(1, prog * 1.45);
+        c.save();
+        c.globalAlpha = fade;
+        // Raised snow rim
+        c.fillStyle = this.nightF > 0.45 ? 'rgba(198, 222, 248, 0.76)' : 'rgba(255, 255, 255, 0.88)';
+        c.beginPath();
+        c.ellipse(fh.x, hgy + 1.5 * this.d, rx * 1.24, ry * 1.32, 0, 0, Math.PI * 2);
+        c.fill();
+        // Arctic water base
+        c.fillStyle = this.nightF > 0.45 ? 'rgba(18, 56, 98, 0.88)' : 'rgba(34, 102, 148, 0.84)';
+        c.beginPath();
+        c.ellipse(fh.x, hgy + 1.8 * this.d, rx, ry, 0, 0, Math.PI * 2);
+        c.fill();
+        // Growing translucent frost ice crust from edge
+        c.fillStyle = `rgba(210, 238, 255, ${0.25 + 0.55 * freezeP})`;
+        c.beginPath();
+        c.ellipse(fh.x, hgy + 1.8 * this.d, rx * (0.4 + 0.6 * freezeP), ry * (0.4 + 0.6 * freezeP), 0, 0, Math.PI * 2);
+        c.fill();
+        // Subtle frost crack lines
+        c.strokeStyle = `rgba(255, 255, 255, ${0.35 + 0.45 * freezeP})`;
+        c.lineWidth = Math.max(0.7, 0.9 * this.d);
+        c.beginPath();
+        for (let k = 0; k < 4; k++) {
+          const ang = fh.seed + k * 1.57;
+          c.moveTo(fh.x, hgy + 1.8 * this.d);
+          c.lineTo(fh.x + Math.cos(ang) * rx * 0.78, hgy + 1.8 * this.d + Math.sin(ang) * ry * 0.78);
+        }
+        c.stroke();
+        if (fh.ripple > 0) {
+          c.strokeStyle = `rgba(235, 250, 255, ${(1 - fh.ripple) * 0.7})`;
+          c.lineWidth = Math.max(0.8, 1.1 * this.d);
+          c.beginPath();
+          c.ellipse(fh.x, hgy + 1.8 * this.d, rx * (0.3 + fh.ripple * 0.9), ry * (0.3 + fh.ripple * 0.9), 0, 0, Math.PI * 2);
+          c.stroke();
+        }
+        c.restore();
+      }
+    }
+
+    // Draw cozy campfires (stone ring, snow melt depression, stacked logs, flickering flames & cached gold glow)
+    if (this.campfires.length > 0) {
+      this.ensurePerfSprites();
+      for (const cf of this.campfires) {
+        const cgy = this.h - 4 * this.d - this.pileAt(cf.x);
+        const fs = cf.size * this.d;
+        const flicker = 0.88 + 0.12 * Math.sin(this.t * 11.5 + cf.seed) * Math.cos(this.t * 7.2);
+        const heat = cf.burnLevel * (1 + cf.flare * 0.55) * flicker;
+        c.save();
+        // Warm golden light pool on snow and surrounding elves (cached sprite, zero RadialGradient)
+        if (this.softGoldGlow && heat > 0.04) {
+          const gr = (58 + 38 * Math.min(1.4, heat)) * fs;
+          c.globalAlpha = Math.min(0.85, (0.28 + 0.42 * this.nightF) * Math.min(1.25, heat));
+          c.drawImage(this.softGoldGlow, cf.x - gr, cgy - 12 * fs - gr * 0.72, gr * 2, gr * 1.55);
+          c.globalAlpha = 1;
+        }
+        // Melted snow depression appears only once the fire begins warming the ground
+        if (heat > 0.06) {
+          const meltA = Math.min(1, (heat - 0.06) * 2.2);
+          c.fillStyle = this.nightF > 0.45
+            ? `rgba(32, 26, 24, ${0.82 * meltA})`
+            : `rgba(62, 48, 38, ${0.65 * meltA})`;
+          c.beginPath();
+          c.ellipse(cf.x, cgy + 1.4 * fs, 16 * fs * Math.min(1, 0.55 + 0.45 * meltA), 4.6 * fs, 0, 0, Math.PI * 2);
+          c.fill();
+        }
+        // Ring of smooth river stones appearing one by one as elves place them!
+        const stones = Math.max(0, Math.min(7, cf.stones));
+        for (let si = 0; si < stones; si++) {
+          const ang = (si / 7) * Math.PI * 2 + 0.2;
+          const sx = cf.x + Math.cos(ang) * 14.5 * fs;
+          const sy = cgy + 1.4 * fs + Math.sin(ang) * 3.6 * fs;
+          const sr = (2.8 + (si % 2) * 0.7) * fs;
+          c.fillStyle = '#525B66';
+          c.beginPath();
+          c.ellipse(sx, sy, sr * 1.15, sr * 0.72, 0, 0, Math.PI * 2);
+          c.fill();
+          if (heat > 0.08) {
+            c.fillStyle = `rgba(255, 168, 72, ${Math.min(0.65, heat * 0.55)})`;
+            c.beginPath();
+            c.ellipse(sx + (cf.x - sx) * 0.16, sy - sr * 0.12, sr * 0.65, sr * 0.42, 0, 0, Math.PI * 2);
+            c.fill();
+          }
+        }
+        // Stacked firewood logs growing as elves bring them
+        const logCount = Math.max(0, Math.min(6, cf.logs));
+        const isCharred = cf.state === 'dying';
+        const barkCol = isCharred ? '#2E2320' : '#6B4226';
+        const endCol = isCharred ? '#5A3422' : '#D4A373';
+        const logSpecs = [
+          { x: -1, y: -1.5, len: 18, ang: 0.16 },
+          { x: 1, y: -2.0, len: 18, ang: -0.22 },
+          { x: -3.5, y: -4.2, len: 16, ang: 0.62 },
+          { x: 3.5, y: -4.2, len: 16, ang: -0.62 },
+          { x: 0, y: -5.5, len: 15, ang: 0.92 },
+          { x: 0, y: -5.2, len: 15, ang: -0.92 },
+        ];
+        for (let li = 0; li < logCount; li++) {
+          const sp = logSpecs[li];
+          c.save();
+          c.translate(cf.x + sp.x * fs, cgy + sp.y * fs);
+          c.rotate(sp.ang);
+          c.fillStyle = barkCol;
+          c.beginPath();
+          c.roundRect(-sp.len * 0.5 * fs, -2.1 * fs, sp.len * fs, 4.2 * fs, 1.8 * fs);
+          c.fill();
+          c.fillStyle = endCol;
+          c.beginPath();
+          c.arc(sp.len * 0.5 * fs, 0, 1.8 * fs, 0, Math.PI * 2);
+          c.fill();
+          c.restore();
+        }
+        // Glowing dying coals on charred wood
+        if (heat > 0.05) {
+          for (let ci = 0; ci < 5; ci++) {
+            const ex = cf.x + (-6 + ci * 3) * fs;
+            const ey = cgy - (1.2 + (ci % 2) * 1.4) * fs;
+            c.fillStyle = ci % 2 === 0
+              ? `rgba(255, 110, 30, ${Math.min(0.95, 0.45 + 0.5 * heat)})`
+              : `rgba(255, 210, 90, ${Math.min(0.9, 0.3 + 0.5 * heat)})`;
+            c.beginPath();
+            c.arc(ex, ey, (1.4 + (ci % 2) * 0.5) * fs, 0, Math.PI * 2);
+            c.fill();
+          }
+        }
+        // Multi-layer crackling flames when burning (or flickering briefly on flare)
+        if (heat > 0.14 && cf.state !== 'build') {
+          const fScale = Math.min(1.55, heat * (cf.state === 'dying' ? 0.65 : 1.0));
+          const sway1 = Math.sin(this.t * 10.5 + cf.seed) * 2.6 * fs;
+          const sway2 = Math.sin(this.t * 14.2 + cf.seed + 1.4) * 2.0 * fs;
+          const drawTongue = (ox: number, h: number, w: number, sway: number, color: string) => {
+            c.fillStyle = color;
+            c.beginPath();
+            c.moveTo(cf.x + ox - w, cgy - 2 * fs);
+            c.quadraticCurveTo(cf.x + ox - w * 0.9, cgy - h * 0.55, cf.x + ox + sway, cgy - h);
+            c.quadraticCurveTo(cf.x + ox + w * 0.9, cgy - h * 0.55, cf.x + ox + w, cgy - 2 * fs);
+            c.closePath();
+            c.fill();
+          };
+          drawTongue(-3.5 * fs, 18 * fs * fScale, 5.5 * fs * fScale, sway2 * 0.8, '#D93B14');
+          drawTongue(3.5 * fs, 16 * fs * fScale, 5.0 * fs * fScale, -sway1 * 0.7, '#E84A1A');
+          drawTongue(0, 26 * fs * fScale, 7.6 * fs * fScale, sway1, '#FF6D00');
+          drawTongue(0, 19 * fs * fScale, 5.2 * fs * fScale, sway2, '#FFA91F');
+          drawTongue(0, 11.5 * fs * fScale, 3.2 * fs * fScale, sway1 * 0.5, '#FFF3B0');
+        }
+        c.restore();
+      }
+    }
+
+    // Draw natural frozen skating rinks with sculpted snow rims, aurora reflection, carved tracks & night lanterns
+    if (this.skatingRinks.length > 0) {
+      this.ensurePerfSprites();
+      const crestOpt = AURORA_COLOR_OPTIONS[this.auroraColor] ?? AURORA_COLOR_OPTIONS[0];
+      for (const rk of this.skatingRinks) {
+        const rgy = this.h - 4 * this.d - this.pileAt(rk.x);
+        const fade =
+          rk.state === 'cover'
+            ? rk.life / rk.maxCoverLife < 0.65
+              ? 1
+              : Math.max(0, 1 - (rk.life / rk.maxCoverLife - 0.65) / 0.35)
+            : Math.min(1, rk.openProg * 1.15);
+        if (fade <= 0.02) continue;
+        const snowCover = rk.state === 'cover' ? Math.min(1, (rk.life / rk.maxCoverLife) * 1.1) : 0;
+        const rx = rk.rx * (0.65 + 0.35 * Math.min(1, rk.openProg * 1.2));
+        const ry = rk.ry;
+
+        c.save();
+        c.globalAlpha = fade;
+
+        // Soft sculpted snow rims left/right/back framing the ice pond with cool underside shadow
+        c.fillStyle = this.nightF > 0.45 ? 'rgba(130, 162, 200, 0.72)' : 'rgba(182, 208, 232, 0.82)';
+        c.beginPath();
+        c.ellipse(rk.x, rgy + 2.4 * this.d, rx * 1.11, ry * 1.44, 0, 0, Math.PI * 2);
+        c.fill();
+        c.fillStyle = this.nightF > 0.45 ? 'rgba(192, 218, 244, 0.9)' : 'rgba(232, 242, 252, 0.96)';
+        c.beginPath();
+        c.ellipse(rk.x, rgy + 1.0 * this.d, rx * 1.08, ry * 1.34, 0, 0, Math.PI * 2);
+        c.fill();
+        c.fillStyle = this.nightF > 0.45 ? 'rgba(218, 236, 255, 0.92)' : 'rgba(255, 255, 255, 0.98)';
+        c.beginPath();
+        c.ellipse(rk.x - rx * 0.95, rgy + 0.1 * this.d, 18 * this.d, 6 * this.d, 0, Math.PI, Math.PI * 2);
+        c.ellipse(rk.x + rx * 0.95, rgy + 0.1 * this.d, 18 * this.d, 6 * this.d, 0, Math.PI, Math.PI * 2);
+        c.fill();
+
+        // Translucent deep ice thickness lip & layered glacial subsurface depth
+        c.fillStyle = this.nightF > 0.45 ? 'rgba(28, 72, 118, 0.92)' : 'rgba(92, 152, 198, 0.9)';
+        c.beginPath();
+        c.ellipse(rk.x, rgy + 1.8 * this.d, rx, ry * 1.02, 0, 0, Math.PI * 2);
+        c.fill();
+        c.fillStyle = this.nightF > 0.45 ? 'rgba(58, 122, 174, 0.9)' : 'rgba(138, 198, 236, 0.9)';
+        c.beginPath();
+        c.ellipse(rk.x, rgy + 1.45 * this.d, rx * 0.96, ry * 0.9, 0, 0, Math.PI * 2);
+        c.fill();
+        c.fillStyle = this.nightF > 0.45 ? 'rgba(104, 168, 214, 0.34)' : 'rgba(196, 234, 255, 0.48)';
+        c.beginPath();
+        c.ellipse(rk.x, rgy + 0.9 * this.d, rx * 0.72, ry * 0.56, 0, 0, Math.PI * 2);
+        c.fill();
+
+        // Brighter frozen sheen, aurora shimmer, skater reflections, fractures & dual blade tracks
+        c.save();
+        c.beginPath();
+        c.ellipse(rk.x, rgy + 1.6 * this.d, rx * 0.96, ry * 0.94, 0, 0, Math.PI * 2);
+        c.clip();
+        c.fillStyle = this.nightF > 0.45 ? 'rgba(176, 224, 255, 0.28)' : 'rgba(255, 255, 255, 0.46)';
+        for (let hi = -1; hi <= 1; hi++) {
+          const hx = rk.x + hi * rx * 0.48 + Math.sin(this.t * 0.6 + rk.seed) * 6 * this.d;
+          c.beginPath();
+          c.moveTo(hx - 14 * this.d, rgy - ry);
+          c.lineTo(hx + 8 * this.d, rgy - ry);
+          c.lineTo(hx - 12 * this.d, rgy + ry + 3 * this.d);
+          c.lineTo(hx - 34 * this.d, rgy + ry + 3 * this.d);
+          c.closePath();
+          c.fill();
+        }
+        // Subtle aurora shimmer on the ice at night
+        if (this.nightF > 0.45 && this.auroraOn) {
+          c.fillStyle = `rgba(${crestOpt.crest[0]}, ${crestOpt.crest[1]}, ${crestOpt.crest[2]}, ${0.16 + 0.09 * Math.sin(this.t * 1.4 + rk.seed)})`;
+          c.beginPath();
+          c.ellipse(
+            rk.x + Math.sin(this.t * 0.8) * rx * 0.25,
+            rgy + 1.4 * this.d,
+            rx * 0.44,
+            ry * 0.68,
+            0,
+            0,
+            Math.PI * 2
+          );
+          c.fill();
+        }
+
+        // Inverted soft skater silhouettes reflected in the polished ice!
+        for (const sk of this.elves) {
+          if (sk.mode !== 5 || sk.phase !== 1 || sk.skateRinkId !== rk.id) continue;
+          const rW = 7.5 * this.d * Math.max(0.75, sk.size);
+          const rH = Math.min(ry * 0.9, 10.5 * this.d * Math.max(0.75, sk.size));
+          const wave = Math.sin(this.t * 6.2 + sk.x * 0.08) * 1.1 * this.d;
+          c.fillStyle = this.nightF > 0.45 ? 'rgba(18, 38, 66, 0.26)' : 'rgba(62, 114, 158, 0.22)';
+          c.beginPath();
+          c.ellipse(sk.x + wave, rgy + 3.2 * this.d, rW, rH * 0.42, 0, 0, Math.PI * 2);
+          c.fill();
+          c.beginPath();
+          c.ellipse(sk.x + wave * 1.3, rgy + 5.8 * this.d, rW * 0.56, rH * 0.28, 0, 0, Math.PI * 2);
+          c.fill();
+        }
+
+        // Delicate branching crystalline ice fractures & subtle old scuff lines
+        c.strokeStyle = 'rgba(240, 250, 255, 0.42)';
+        c.lineWidth = Math.max(0.65, 0.8 * this.d);
+        c.beginPath();
+        for (let k = 0; k < 4; k++) {
+          const fx = rk.x + (k - 1.5) * rx * 0.38;
+          c.moveTo(fx - 12 * this.d, rgy + 0.6 * this.d);
+          c.lineTo(fx + 2 * this.d, rgy + 2.5 * this.d);
+          c.lineTo(fx + 14 * this.d, rgy + 0.4 * this.d);
+          c.moveTo(fx + 2 * this.d, rgy + 2.5 * this.d);
+          c.lineTo(fx + 6 * this.d, rgy + 5.2 * this.d);
+        }
+        c.stroke();
+
+        // Dynamic carved white dual skate blade tracks
+        c.lineCap = 'round';
+        for (const tr of this.skateTracks) {
+          if (tr.rinkId !== rk.id) continue;
+          const tp = tr.life / tr.maxLife;
+          const ta = Math.max(0, (1 - tp) * 0.66);
+          if (ta <= 0.02) continue;
+          c.strokeStyle = `rgba(255, 255, 255, ${ta.toFixed(3)})`;
+          c.lineWidth = Math.max(0.75, 0.95 * this.d);
+          c.beginPath();
+          c.moveTo(tr.x1, rgy + tr.y1);
+          c.lineTo(tr.x2, rgy + tr.y2);
+          c.stroke();
+        }
+
+        // Tiny sparkling ice-crystal glints twinkling across the rink
+        for (let gIdx = 0; gIdx < 5; gIdx++) {
+          const tw = Math.pow(Math.max(0, Math.sin(this.t * (2.5 + gIdx * 0.5) + rk.seed + gIdx * 2.1)), 6);
+          if (tw > 0.1) {
+            const gx = rk.x + Math.sin(gIdx * 2.9 + rk.seed) * rx * 0.72;
+            const gy = rgy + 1.2 * this.d + Math.cos(gIdx * 1.7 + rk.seed) * ry * 0.52;
+            c.fillStyle = `rgba(255, 255, 255, ${(tw * 0.92).toFixed(3)})`;
+            c.beginPath();
+            c.arc(gx, gy, (1.0 + tw * 1.1) * this.d, 0, Math.PI * 2);
+            c.fill();
+          }
+        }
+
+        // Gentle snow dusting covering the rink after elves leave
+        if (snowCover > 0.04) {
+          c.fillStyle = `rgba(235, 244, 255, ${snowCover * 0.88})`;
+          c.fillRect(rk.x - rx, rgy - ry, rx * 2, ry * 2.5);
+        }
+        c.restore();
+
+        // Cozy miniature golden lanterns at left & right rink borders at night
+        if (this.nightF > 0.45 && rk.openProg > 0.25) {
+          const ls = Math.max(0.75, rk.size) * this.d;
+          for (const side of [-1, 1]) {
+            const lx = rk.x + side * (rx + 8 * this.d);
+            const lgy = this.h - 4 * this.d - this.pileAt(lx);
+            if (this.softGoldGlow) {
+              const gr = 24 * ls;
+              c.globalAlpha = fade * (0.42 + 0.08 * Math.sin(this.t * 5.2 + side));
+              c.drawImage(this.softGoldGlow, lx - gr, lgy - 10 * ls - gr * 0.7, gr * 2, gr * 1.4);
+              c.globalAlpha = fade;
+            }
+            c.strokeStyle = '#5C3D2E';
+            c.lineWidth = Math.max(1.4, 1.8 * ls);
+            c.beginPath();
+            c.moveTo(lx, lgy + 1 * ls);
+            c.lineTo(lx, lgy - 14 * ls);
+            c.lineTo(lx - side * 4 * ls, lgy - 14 * ls);
+            c.stroke();
+            const bx = lx - side * 4 * ls;
+            c.fillStyle = '#FFE484';
+            c.strokeStyle = '#9C6214';
+            c.lineWidth = 0.8 * ls;
+            c.beginPath();
+            c.roundRect(bx - 2.3 * ls, lgy - 12.2 * ls, 4.6 * ls, 5.2 * ls, 1 * ls);
+            c.fill();
+            c.stroke();
+            c.fillStyle = '#FFF9D6';
+            c.beginPath();
+            c.arc(bx, lgy - 9.6 * ls, 1.2 * ls, 0, Math.PI * 2);
+            c.fill();
+          }
+        }
+        c.restore();
+      }
+    }
+
+    // Draw red/gold (left) & blue/silver (right) team pennant flags when a snowball fight is active
+    if (this.elves.some((el) => el.mode === 6)) {
+      const leftX = this.w * 0.20;
+      const rightX = this.w * 0.80;
+      const drawFlag = (fx: number, mainCol: string, trimCol: string, waveDir: number) => {
+        const fgy = this.h - 4 * this.d - this.pileAt(fx);
+        const fs = Math.max(0.75, Math.min(1.25, this.elfScale)) * this.d;
+        const poleH = 38 * fs;
+        const wave = Math.sin(this.t * 5.2 + waveDir) * 2.8 * fs;
+        c.save();
+        c.strokeStyle = '#6B4226';
+        c.lineWidth = Math.max(1.8, 2.4 * fs);
+        c.lineCap = 'round';
+        c.beginPath();
+        c.moveTo(fx, fgy + 2 * this.d);
+        c.lineTo(fx, fgy - poleH);
+        c.stroke();
+        c.fillStyle = trimCol;
+        c.beginPath();
+        c.arc(fx, fgy - poleH - 1.5 * fs, 2.2 * fs, 0, Math.PI * 2);
+        c.fill();
+        c.fillStyle = mainCol;
+        c.beginPath();
+        c.moveTo(fx, fgy - poleH + 1 * fs);
+        c.quadraticCurveTo(fx + waveDir * 12 * fs, fgy - poleH + 3 * fs + wave * 0.6, fx + waveDir * 22 * fs, fgy - poleH + 7 * fs + wave);
+        c.lineTo(fx, fgy - poleH + 13 * fs);
+        c.closePath();
+        c.fill();
+        c.strokeStyle = trimCol;
+        c.lineWidth = Math.max(0.8, 1.1 * fs);
+        c.stroke();
+        c.restore();
+      };
+      drawFlag(leftX, '#E63946', '#FFD166', 1);
+      drawFlag(rightX, '#2563EB', '#E2E8F0', -1);
+    }
+
     for (const e of this.elves) {
       const groundY = this.h - 4 * this.d - this.pileAt(e.x);
       const liftY = e.jumpY ?? 0;
       const gy = groundY - liftY;
+      const iceReact = e.iceReact ?? 'none';
+      const isBattling = !e.dragging && e.phase === 1 && e.mode === 6;
+      const isBattleCheer = isBattling && e.battleSubPhase === 'cheer';
+      const isBattleThrow = isBattling && e.battleSubPhase !== 'cheer' && (e.battleHitTimer ?? 0) <= 0.12;
       const isRunning =
         Boolean(e.dragging) ||
         e.phase === 0 ||
         e.phase === 2 ||
-        (e.phase === 1 && e.mode === 2 && e.pushSubPhase === 'approach');
-      const isThrowing = !e.dragging && e.phase === 1 && e.mode === 0;
+        iceReact === 'flee' ||
+        (e.phase === 1 && e.mode === 2 && e.pushSubPhase === 'approach') ||
+        (e.phase === 1 && e.mode === 4 && e.campSubPhase === 'fetch');
+      const isThrowing =
+        (!e.dragging && e.phase === 1 && e.mode === 0) ||
+        isBattleThrow ||
+        iceReact === 'revenge';
       const isRolling = !e.dragging && e.phase === 1 && e.mode === 1;
       const isPushing = !e.dragging && e.phase === 1 && e.mode === 2 && e.pushSubPhase === 'push';
-      const blink = e.blinkTimer < 0.14 ? 1 : 0;
-      const breathAlpha =
-        e.breathTimer < 0.85 ? Math.sin((e.breathTimer / 0.85) * Math.PI) : 0;
+      const isFishing = !e.dragging && e.phase === 1 && e.mode === 3;
+      const fishPhase = e.fishSubPhase ?? 'drill';
+      const isCamping = !e.dragging && e.phase === 1 && e.mode === 4;
+      const campPhase = e.campSubPhase ?? 'warm';
+      const isSkating = !e.dragging && e.phase === 1 && e.mode === 5;
+      const skatePhase = e.skateSubPhase ?? 'glide';
+      const blink = iceReact === 'dizzy' || iceReact === 'freeze' || e.blinkTimer < 0.14 ? 1 : 0;
+      const breathA = e.breathTimer < 0.85 ? Math.sin((e.breathTimer / 0.85) * Math.PI) : 0;
+      const breathAlpha = isCamping && campPhase === 'warm' ? breathA * 0.25 : breathA;
+
+      // Active ice fishing hole + wooden stool + night lantern drawn right on the snow
+      if (e.mode === 3 && e.phase === 1 && e.fishHoleX !== undefined) {
+        const holeX = e.fishHoleX;
+        const hgy = this.h - 4 * this.d - this.pileAt(holeX);
+        const openP = e.fishOpenProg ?? 0;
+        const rx = (5 + 12.5 * openP) * this.d * Math.max(0.7, e.size);
+        const ry = rx * 0.34;
+        const crestOpt = AURORA_COLOR_OPTIONS[this.auroraColor] ?? AURORA_COLOR_OPTIONS[0];
+
+        c.save();
+        // Sculpted twin snow mounds pushed left & right as the auger digs deeper
+        if (openP > 0.05) {
+          const moundH = (2.0 + 4.4 * openP) * this.d * Math.max(0.7, e.size);
+          const moundW = rx * 0.62;
+          const shadeCol = this.nightF > 0.45 ? 'rgba(138, 174, 214, 0.85)' : 'rgba(196, 222, 244, 0.90)';
+          const capCol = this.nightF > 0.45 ? 'rgba(210, 230, 250, 0.92)' : 'rgba(255, 255, 255, 0.97)';
+          for (const side of [-1, 1]) {
+            const mx = holeX + side * rx * 1.12;
+            c.fillStyle = shadeCol;
+            c.beginPath();
+            c.ellipse(mx, hgy + 1.0 * this.d, moundW, moundH * 0.65, 0, Math.PI, Math.PI * 2);
+            c.fill();
+            c.fillStyle = capCol;
+            c.beginPath();
+            c.ellipse(mx, hgy + 0.2 * this.d, moundW * 0.82, moundH * 0.45, 0, Math.PI, Math.PI * 2);
+            c.fill();
+          }
+        }
+        // Snow rim pushed around the hole
+        c.fillStyle = this.nightF > 0.45 ? 'rgba(196, 220, 246, 0.82)' : 'rgba(255, 255, 255, 0.92)';
+        c.beginPath();
+        c.ellipse(holeX, hgy + 1.4 * this.d, rx * 1.28, ry * 1.38, 0, 0, Math.PI * 2);
+        c.fill();
+        if (openP < 0.52) {
+          // Stage 1: compacted frosty snow pit — NO dark water yet!
+          c.fillStyle = this.nightF > 0.45 ? 'rgba(132, 168, 208, 0.78)' : 'rgba(182, 214, 238, 0.85)';
+          c.beginPath();
+          c.ellipse(holeX, hgy + 1.7 * this.d, rx * 1.04, ry * 1.06, 0, 0, Math.PI * 2);
+          c.fill();
+          c.fillStyle = this.nightF > 0.45 ? 'rgba(92, 134, 182, 0.76)' : 'rgba(138, 188, 224, 0.82)';
+          c.beginPath();
+          c.ellipse(holeX, hgy + 1.9 * this.d, rx * 0.68, ry * 0.68, 0, 0, Math.PI * 2);
+          c.fill();
+        } else if (openP < 0.88) {
+          // Stage 2: cracked translucent blue ice layer with radial fractures & tiny dark peekhole
+          const frac = (openP - 0.52) / 0.36;
+          c.fillStyle = this.nightF > 0.45 ? 'rgba(96, 146, 198, 0.86)' : 'rgba(134, 190, 230, 0.90)';
+          c.beginPath();
+          c.ellipse(holeX, hgy + 1.8 * this.d, rx * 1.06, ry * 1.08, 0, 0, Math.PI * 2);
+          c.fill();
+          // Growing dark water peekhole in the center
+          c.fillStyle = this.nightF > 0.45 ? 'rgba(14, 48, 86, 0.92)' : 'rgba(28, 102, 152, 0.88)';
+          c.beginPath();
+          c.ellipse(holeX, hgy + 2.0 * this.d, rx * (0.28 + 0.58 * frac), ry * (0.26 + 0.56 * frac), 0, 0, Math.PI * 2);
+          c.fill();
+          // Crisp radial ice fracture lines
+          c.strokeStyle = 'rgba(235, 250, 255, 0.9)';
+          c.lineWidth = Math.max(0.7, 1.0 * this.d);
+          for (let ci = 0; ci < 5; ci++) {
+            const ang = (ci / 5) * Math.PI * 2 + 0.35;
+            c.beginPath();
+            c.moveTo(holeX + Math.cos(ang) * rx * 0.25, hgy + 1.9 * this.d + Math.sin(ang) * ry * 0.25);
+            c.lineTo(holeX + Math.cos(ang) * rx * 0.96, hgy + 1.9 * this.d + Math.sin(ang) * ry * 0.96);
+            c.stroke();
+          }
+        } else {
+          // Stage 3: open arctic water hole
+          // Shadowed ice wall rim
+          c.fillStyle = this.nightF > 0.45 ? 'rgba(102, 148, 198, 0.78)' : 'rgba(148, 196, 232, 0.82)';
+          c.beginPath();
+          c.ellipse(holeX, hgy + 1.8 * this.d, rx * 1.06, ry * 1.08, 0, 0, Math.PI * 2);
+          c.fill();
+          // Deep arctic water surface
+          c.fillStyle = this.nightF > 0.45 ? 'rgba(14, 48, 86, 0.94)' : 'rgba(28, 102, 152, 0.90)';
+          c.beginPath();
+          c.ellipse(holeX, hgy + 2.1 * this.d, rx * 0.94, ry * 0.92, 0, 0, Math.PI * 2);
+          c.fill();
+          // Subtle aurora or sky shimmer on the water
+          if (this.auroraOn && this.nightF > 0.25) {
+            c.fillStyle = `rgba(${crestOpt.crest[0]}, ${crestOpt.crest[1]}, ${crestOpt.crest[2]}, ${0.22 + 0.14 * Math.sin(this.t * 2.1)})`;
+            c.beginPath();
+            c.ellipse(holeX - rx * 0.18, hgy + 1.9 * this.d, rx * 0.48, ry * 0.44, 0, 0, Math.PI * 2);
+            c.fill();
+          } else {
+            c.fillStyle = 'rgba(215, 240, 255, 0.28)';
+            c.beginPath();
+            c.ellipse(holeX - rx * 0.2, hgy + 1.8 * this.d, rx * 0.42, ry * 0.34, 0, 0, Math.PI * 2);
+            c.fill();
+          }
+          // Ambient water ripples (ambient or tap/bite triggered)
+          const rp = (e.fishRipple ?? 0) > 0 ? (e.fishRipple ?? 0) : ((this.t * 0.55) % 1);
+          const rpAlpha = (e.fishRipple ?? 0) > 0 ? (1 - rp) * 0.85 : (1 - rp) * 0.38;
+          c.strokeStyle = `rgba(235, 250, 255, ${rpAlpha})`;
+          c.lineWidth = Math.max(0.7, 1.0 * this.d);
+          c.beginPath();
+          c.ellipse(holeX, hgy + 2.1 * this.d, rx * (0.2 + rp * 0.72), ry * (0.2 + rp * 0.72), 0, 0, Math.PI * 2);
+          c.stroke();
+        }
+
+        // Cozy night lantern resting beside the fishing hole
+        if (this.nightF > 0.35 && fishPhase !== 'drill') {
+          const lx = e.x - e.dir * 16 * this.d * e.size;
+          const ly = this.h - 4 * this.d - this.pileAt(lx);
+          this.ensurePerfSprites();
+          if (this.softGoldGlow) {
+            const lr = 24 * this.d * Math.max(0.8, e.size);
+            c.globalAlpha = Math.min(1, 0.5 * (this.nightF - 0.2) * (0.9 + 0.1 * Math.sin(this.t * 8.5)));
+            c.drawImage(this.softGoldGlow, lx - lr, ly - 5 * this.d - lr, lr * 2, lr * 2);
+            c.globalAlpha = 1;
+          }
+          c.fillStyle = '#9C6214';
+          c.fillRect(lx - 3 * this.d, ly - 9 * this.d, 6 * this.d, 1.6 * this.d);
+          c.fillStyle = '#FFD666';
+          c.fillRect(lx - 2.4 * this.d, ly - 7.4 * this.d, 4.8 * this.d, 6 * this.d);
+          c.fillStyle = '#7A4B10';
+          c.fillRect(lx - 3.2 * this.d, ly - 1.5 * this.d, 6.4 * this.d, 1.8 * this.d);
+        }
+
+        // Little wooden stool while fishing
+        if (fishPhase === 'fish' || fishPhase === 'bite' || fishPhase === 'reel' || fishPhase === 'celebrate') {
+          const stoolX = e.x - e.dir * 2 * this.d * e.size;
+          const stS = e.size * this.d;
+          c.fillStyle = '#6B4226';
+          c.fillRect(stoolX - 6 * stS, hgy - 8 * stS, 2.2 * stS, 9 * stS);
+          c.fillRect(stoolX + 3.8 * stS, hgy - 8 * stS, 2.2 * stS, 9 * stS);
+          c.fillStyle = '#9A6338';
+          c.fillRect(stoolX - 8 * stS, hgy - 10.5 * stS, 16 * stS, 3 * stS);
+          c.fillStyle = 'rgba(255,255,255,0.6)';
+          c.fillRect(stoolX - 7 * stS, hgy - 10.5 * stS, 14 * stS, 0.9 * stS);
+        }
+        c.restore();
+      }
 
       // Ground shadow shrinks softly as the elf hops or is lifted into the air
       const shadowScale = Math.max(0.35, 1 - liftY / (140 * this.d));
@@ -9434,8 +13405,14 @@ export class SnowEngine {
       c.restore();
 
       c.save();
-      c.translate(e.x, gy);
-      c.scale(e.size * this.d * e.dir, e.size * this.d);
+      const freezeShiver = iceReact === 'freeze' ? Math.sin(this.t * 42 + e.x) * 1.35 * e.size * this.d : 0;
+      c.translate(e.x + freezeShiver, gy);
+      let spinSX = 1;
+      if (isSkating && skatePhase === 'spin') {
+        const sp = Math.cos(e.skateSpinPhase ?? 0);
+        spinSX = Math.abs(sp) < 0.22 ? (sp < 0 ? -0.22 : 0.22) : sp;
+      }
+      c.scale(e.size * this.d * e.dir * spinSX, e.size * this.d);
       if (e.dragging) {
         c.translate(0, -32);
         c.rotate(Math.sin(this.t * 14) * 0.14);
@@ -9445,6 +13422,21 @@ export class SnowEngine {
         c.translate(0, -24);
         c.rotate(fp * Math.PI * 2);
         c.translate(0, 24);
+      } else if (iceReact === 'dizzy') {
+        const rt = e.iceReactTimer ?? 0;
+        const squash = rt < 0.35 ? 1 - Math.sin((rt / 0.35) * Math.PI) * 0.12 : 1;
+        c.scale(2 - squash, squash);
+        c.rotate(Math.sin(rt * 11) * 0.15 * Math.max(0.25, 1 - rt / Math.max(0.5, e.iceReactDur ?? 2.35)));
+      } else if (isBattling && (e.battleHitTimer ?? 0) > 0) {
+        c.rotate(-0.26 * Math.min(1, (e.battleHitTimer ?? 0) / 0.25));
+      } else if (isSkating && skatePhase === 'fall') {
+        const ft = Math.min(1, (e.skateTimer ?? 0) / 1.55);
+        const tilt = ft < 0.22 ? ft / 0.22 : ft < 0.72 ? 1 : Math.max(0, (1 - ft) / 0.28);
+        c.translate(0, tilt * 8);
+        c.rotate(-tilt * 0.52);
+      } else if (isSkating && skatePhase === 'glide') {
+        const vxRatio = Math.max(-1, Math.min(1, (e.skateVx ?? 0) / Math.max(1, 120 * this.d)));
+        c.rotate(Math.abs(vxRatio) * 0.08);
       }
 
       let crouch = 0;
@@ -9452,9 +13444,14 @@ export class SnowEngine {
       let lookY = 0;
       let holdBall = 0;
       let snowHands = 0;
-      const throwProg = Math.max(0, Math.min(1, e.actionCycle));
+      const throwProg =
+        iceReact === 'revenge'
+          ? Math.max(0, Math.min(1, (e.iceReactTimer ?? 0) / 1.0))
+          : isBattleThrow
+            ? Math.max(0, Math.min(1, e.battleCycle ?? 0))
+            : Math.max(0, Math.min(1, e.actionCycle));
 
-      if (isThrowing && e.throwCount < 4) {
+      if (isThrowing && (iceReact === 'revenge' || isBattleThrow || e.throwCount < 4)) {
         const p = throwProg;
         if (p < 0.36) {
           // Crouch down low to scoop snow from the ground
@@ -9491,39 +13488,132 @@ export class SnowEngine {
         }
       } else if (isRolling) {
         const bp = e.buildProgress;
-        if (bp < 0.42) {
-          // Deep crouch & forward lean rolling the large base snowball
-          crouch = 0.9 + Math.sin(this.t * 8.5) * 0.05;
-          lean = 0.92;
-          lookY = 0.9;
+        if (bp < 0.30) {
+          // Deep crouch & forward lean rolling the growing base snowball
+          crouch = 0.88 + Math.sin(this.t * 8.5) * 0.05;
+          lean = 0.88;
+          lookY = 0.86;
           snowHands = 0.95;
-        } else if (bp < 0.76) {
-          // Half-crouch lifting and sculpting the middle ball
-          const u = (bp - 0.42) / 0.34;
-          crouch = 0.78 - 0.45 * u;
-          lean = 0.78 - 0.44 * u;
-          lookY = 0.65 - 0.45 * u;
+        } else if (bp < 0.54) {
+          // Lifting torso ball, then brisk smoothing pats
+          const u = (bp - 0.30) / 0.24;
+          crouch = 0.72 - 0.42 * u;
+          lean = 0.72 - 0.38 * u;
+          lookY = 0.56 - 0.38 * u;
           snowHands = 0.85;
+        } else if (bp < 0.72) {
+          // Lifting & placing the head snowball
+          const u = (bp - 0.54) / 0.18;
+          crouch = Math.max(0.06, 0.30 * (1 - u));
+          lean = 0.34 - 0.16 * u;
+          lookY = 0.18 * (1 - u);
+          snowHands = 0.65;
+        } else if (bp < 0.88) {
+          // Delicate taps placing twig arms, coal, carrot, scarf & hat
+          crouch = 0.08 + Math.sin(this.t * 10) * 0.03;
+          lean = 0.18;
+          lookY = -0.05;
+          snowHands = 0.35;
         } else {
-          // Straightening up & reaching high to place the head, carrot & eyes
-          const u = (bp - 0.76) / 0.24;
-          crouch = Math.max(0, 0.33 * (1 - u * 1.4));
-          lean = Math.max(0.08, 0.34 * (1 - u));
-          lookY = 0.15 * (1 - u);
-          snowHands = 0.5 * (1 - u);
+          // Proud upright admiring & joyful celebration!
+          crouch = 0;
+          lean = -0.08 + Math.sin(this.t * 12) * 0.05;
+          lookY = -0.18;
+          snowHands = 0.12;
+        }
+      } else if (isFishing) {
+        if (fishPhase === 'drill') {
+          crouch = 0.25 + 0.08 * Math.sin(this.t * 18);
+          lean = 0.34;
+          lookY = 0.82;
+        } else if (fishPhase === 'fish') {
+          crouch = 0.42;
+          lean = 0.2 + 0.04 * Math.sin(this.t * 2.2);
+          lookY = 0.52;
+        } else if (fishPhase === 'bite') {
+          crouch = 0.35;
+          lean = -0.22 + 0.08 * Math.sin(this.t * 26);
+          lookY = 0.35;
+        } else if (fishPhase === 'reel') {
+          crouch = 0.2;
+          lean = -0.34;
+          lookY = -0.05;
+        } else if (fishPhase === 'celebrate') {
+          crouch = 0;
+          lean = -0.06 + 0.06 * Math.sin(this.t * 7);
+          lookY = -0.15;
+        } else {
+          crouch = 0.15;
+          lean = 0.18;
+          lookY = 0.4;
+        }
+      } else if (isCamping) {
+        if (campPhase === 'stones' || campPhase === 'place' || campPhase === 'light') {
+          crouch = campPhase === 'light' ? 0.72 : 0.66;
+          lean = campPhase === 'light' ? 0.68 : 0.60;
+          lookY = 0.74;
+        } else if (campPhase === 'fetch') {
+          crouch = 0.14;
+          lean = 0.28;
+          lookY = 0.12;
+        } else if (campPhase === 'eat') {
+          const ep = Math.min(1, (e.campTimer ?? 0) / 1.48);
+          const chew = ep >= 0.4 && ep <= 0.98 ? Math.sin(this.t * 28) * 0.08 : 0;
+          crouch = 0.14;
+          lean = 0.08 + chew;
+          lookY = -0.06 + chew * 0.5;
+        } else {
+          crouch = 0.22 + 0.04 * Math.sin(this.t * 2.1 + (e.campIndex ?? 0));
+          lean = 0.18 + 0.05 * Math.sin(this.t * 1.9 + (e.campIndex ?? 0) * 1.7);
+          lookY = 0.25;
+        }
+      } else if (isSkating) {
+        if (skatePhase === 'lace') {
+          crouch = 0.72;
+          lean = 0.62;
+          lookY = 0.78;
+        } else if (skatePhase === 'glide') {
+          crouch = 0.22 + 0.06 * Math.abs(Math.sin(e.stridePhase));
+          lean = 0.28 + 0.04 * Math.sin(e.stridePhase);
+          lookY = 0.06;
+        } else if (skatePhase === 'spin') {
+          crouch = 0.05;
+          lean = 0.02;
+          lookY = -0.18;
+        } else if (skatePhase === 'brake') {
+          crouch = 0.48;
+          lean = -0.24;
+          lookY = 0.20;
+        } else if (skatePhase === 'fall') {
+          crouch = 0.60;
+          lean = -0.26;
+          lookY = 0.12;
         }
       }
 
+      const isDrilling = isFishing && fishPhase === 'drill' && e.fishHoleX !== undefined;
+      const drillOpenP = e.fishOpenProg ?? 0;
+      const drillInIce = drillOpenP >= 0.52 && drillOpenP < 0.88;
+      const drillReach = isDrilling
+        ? Math.max(11.5, Math.min(24, Math.abs((e.fishHoleX ?? e.x) - e.x) / Math.max(0.25, e.size * this.d) - 4.5))
+        : 15;
+
       drawStyledElfVector(c, e.style, {
-        running: isRunning,
+        running: isRunning && !isSkating,
         stridePhase: e.stridePhase,
-        throwing: isThrowing && e.throwCount < 4,
+        throwing: isThrowing && (iceReact === 'revenge' || isBattleThrow || e.throwCount < 4),
         throwProg,
         rolling: isRolling,
         rollPhase: this.t * 8.5,
         buildStage: e.buildProgress,
         pushing: isPushing,
         pushPhase: e.timer * 8.0,
+        drilling: isDrilling,
+        drillPhase: this.t * (drillInIce ? 22 : 16),
+        drillReach,
+        skates: Boolean(e.skateHasSkates),
+        skating: isSkating,
+        skatePose: skatePhase === 'depart' ? 'glide' : skatePhase,
         crouch,
         lean,
         lookY,
@@ -9535,43 +13625,461 @@ export class SnowEngine {
         t: this.t,
       });
 
-      if (isRolling && (e.sharedSnowman || !this.elves.some((o) => o !== e && o.sharedSnowman))) {
-        const spotLocalX = e.snowmanSpotX !== undefined ? ((e.snowmanSpotX - e.x) / (e.size * this.d * e.dir)) : 24;
-        const bx = spotLocalX;
-        const by = -2;
-        c.fillStyle = 'rgb(235, 243, 252)';
-        if (e.buildProgress > 0.12) {
-          c.beginPath();
-          c.arc(bx, by - 7, 9 * Math.min(1, e.buildProgress * 2), 0, Math.PI * 2);
-          c.fill();
-        }
-        if (e.buildProgress > 0.45) {
-          c.beginPath();
-          c.arc(bx, by - 20, 6.5 * Math.min(1, (e.buildProgress - 0.35) * 3), 0, Math.PI * 2);
-          c.fill();
-        }
-        if (e.buildProgress > 0.78) {
-          c.beginPath();
-          c.arc(bx, by - 30, 4.8 * Math.min(1, (e.buildProgress - 0.65) * 3), 0, Math.PI * 2);
-          c.fill();
-        }
-        if (e.buildProgress > 0.9) {
-          c.fillStyle = 'rgb(30, 30, 40)';
-          c.beginPath();
-          c.arc(bx - 1.5, by - 31, 0.7, 0, Math.PI * 2);
-          c.arc(bx + 1.5, by - 31, 0.7, 0, Math.PI * 2);
-          c.fill();
-          c.fillStyle = 'rgb(242, 125, 35)';
-          c.beginPath();
-          c.moveTo(bx, by - 30);
-          c.lineTo(bx + 5, by - 29);
-          c.lineTo(bx, by - 28);
-          c.closePath();
-          c.fill();
-        }
+      const isCreator =
+        e.sharedSnowman || !this.elves.some((o) => o !== e && o.sharedSnowman && o.mode === 1);
+      if (isRolling && !isCreator && e.buildProgress < 0.54) {
+        // Duo helper forms & carries the future full-size head snowball in front of its mittens!
+        const grow = Math.min(1, 0.45 + (e.buildProgress / 0.54) * 0.55);
+        this.drawVolumetricSnowball(c, 12.5, -24 + Math.sin(this.t * 6) * 0.9, 8.2 * grow, 1, 1, 0);
       }
 
       c.restore();
+
+      // Team color badge dot for two-team snowball fight
+      if (e.mode === 6) {
+        const bs = e.size * this.d;
+        c.save();
+        c.fillStyle = e.team === 0 ? '#E63946' : '#2563EB';
+        c.beginPath();
+        c.arc(e.x, gy - 47 * bs, 3.2 * bs, 0, Math.PI * 2);
+        c.fill();
+        c.strokeStyle = e.team === 0 ? '#FFD166' : '#E2E8F0';
+        c.lineWidth = Math.max(0.9, 1.1 * bs);
+        c.stroke();
+        c.restore();
+      }
+
+      // Falling stalactite hit visual overlays (ice cube, orbiting dizzy stars, '!' bubble)
+      if (iceReact === 'freeze') {
+        const es = e.size * this.d;
+        const rt = e.iceReactTimer ?? 0;
+        const bw = 30 * es;
+        const bh = 54 * es;
+        const cx = e.x + freezeShiver;
+        const top = gy - bh + 2 * es;
+        c.save();
+        c.fillStyle = 'rgba(130, 224, 255, 0.42)';
+        c.beginPath();
+        c.roundRect(cx - bw * 0.5, top, bw, bh, 5 * es);
+        c.fill();
+        // Diagonal glossy shine
+        c.fillStyle = 'rgba(255, 255, 255, 0.36)';
+        c.beginPath();
+        c.moveTo(cx - bw * 0.34, top + 4 * es);
+        c.lineTo(cx - bw * 0.08, top + 4 * es);
+        c.lineTo(cx - bw * 0.36, top + bh * 0.62);
+        c.closePath();
+        c.fill();
+        // Crisp frost rim
+        c.strokeStyle = 'rgba(220, 248, 255, 0.88)';
+        c.lineWidth = Math.max(1.2, 1.8 * es);
+        c.beginPath();
+        c.roundRect(cx - bw * 0.5, top, bw, bh, 5 * es);
+        c.stroke();
+        // Cracking lines after 1.65s right before shatter
+        if (rt >= 1.65) {
+          c.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+          c.lineWidth = Math.max(0.9, 1.2 * es);
+          c.beginPath();
+          c.moveTo(cx - bw * 0.12, top + bh * 0.25);
+          c.lineTo(cx + bw * 0.08, top + bh * 0.44);
+          c.lineTo(cx - bw * 0.16, top + bh * 0.64);
+          c.moveTo(cx + bw * 0.08, top + bh * 0.44);
+          c.lineTo(cx + bw * 0.30, top + bh * 0.58);
+          c.stroke();
+        }
+        c.restore();
+      } else if (iceReact === 'dizzy') {
+        const es = e.size * this.d;
+        const headY = gy - 50 * es;
+        c.save();
+        for (let si = 0; si < 3; si++) {
+          const ang = this.t * 6.5 + (si * Math.PI * 2) / 3;
+          const sx = e.x + Math.cos(ang) * 14 * es;
+          const sy = headY + Math.sin(ang) * 4.5 * es;
+          c.fillStyle = si === 1 ? '#FFE66D' : '#FFD166';
+          c.beginPath();
+          for (let p = 0; p < 10; p++) {
+            const pa = (p * Math.PI) / 5 - Math.PI / 2;
+            const pr = (p % 2 === 0 ? 4.4 : 2.0) * es;
+            const px = sx + Math.cos(pa) * pr;
+            const py = sy + Math.sin(pa) * pr;
+            if (p === 0) c.moveTo(px, py);
+            else c.lineTo(px, py);
+          }
+          c.closePath();
+          c.fill();
+        }
+        c.restore();
+      }
+      const showBang =
+        (iceReact === 'flee' && (e.iceReactTimer ?? 0) < 0.9) ||
+        (iceReact === 'revenge' && (e.iceReactTimer ?? 0) < 0.72) ||
+        (iceReact === 'startle' && (e.iceReactTimer ?? 0) < 0.85) ||
+        (isBattling && !isBattleCheer && (e.battleHitTimer ?? 0) > 0.16);
+      if (showBang) {
+        const es = e.size * this.d;
+        const bx = e.x;
+        const by = gy - 58 * es;
+        c.save();
+        c.fillStyle = '#FFFFFF';
+        c.strokeStyle = '#E63946';
+        c.lineWidth = Math.max(1.0, 1.3 * es);
+        c.beginPath();
+        c.arc(bx, by, 7.2 * es, 0, Math.PI * 2);
+        c.fill();
+        c.stroke();
+        c.fillStyle = '#E63946';
+        c.font = `bold ${Math.round(10 * es)}px sans-serif`;
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        c.fillText('!', bx, by + 0.5 * es);
+        c.restore();
+      }
+
+      if (isRolling && isCreator) {
+        const isDuo = this.elves.some(
+          (o) =>
+            o !== e &&
+            o.mode === 1 &&
+            o.phase === 1 &&
+            Math.abs((o.snowmanSpotX ?? o.targetX) - (e.snowmanSpotX ?? e.targetX)) < 12 * this.d
+        );
+        const spotX = e.snowmanSpotX ?? e.targetX + e.workDir * 24 * this.d * e.size;
+        const spotGy = this.h - 4 * this.d - this.pileAt(spotX);
+        this.drawElfSnowmanBuild(c, spotX, spotGy, e.buildProgress, e.buildStyle ?? 0, isDuo, e.workDir);
+      }
+
+      // Ice fishing props drawn in crisp world coords (auger, flexing rod, bobber, surprise catch!)
+      if (isFishing && e.fishHoleX !== undefined) {
+        const holeX = e.fishHoleX;
+        const hgy = this.h - 4 * this.d - this.pileAt(holeX);
+        const es = e.size * this.d;
+        const fTimer = e.fishTimer ?? 0;
+
+        c.save();
+        if (fishPhase === 'drill') {
+          // Realistic spinning ice auger progressively sinking into snow & hard ice
+          const openP = e.fishOpenProg ?? 0;
+          const inIce = openP >= 0.52 && openP < 0.88;
+          const spin = this.t * (inIce ? 22 : 16);
+          const jitterX = inIce ? Math.sin(this.t * 48) * 0.75 * es : 0;
+          const ax = holeX + jitterX;
+          const sink = (2 + 12 * openP) * es;
+          const topY = hgy - (34 * es - sink) + Math.sin(this.t * 15) * (inIce ? 1.6 : 0.9) * es;
+          // Contact shadow right beneath the auger blades
+          c.fillStyle = 'rgba(20, 46, 78, 0.28)';
+          c.beginPath();
+          c.ellipse(holeX, hgy + 1.8 * this.d, 5.2 * es, 1.8 * es, 0, 0, Math.PI * 2);
+          c.fill();
+          // Vertical steel shaft with bright metallic sheen stripe
+          c.strokeStyle = '#185A85';
+          c.lineWidth = Math.max(2.0, 3.2 * es);
+          c.lineCap = 'round';
+          c.beginPath();
+          c.moveTo(ax, hgy + 2 * this.d);
+          c.lineTo(ax, topY);
+          c.stroke();
+          c.strokeStyle = 'rgba(220, 245, 255, 0.65)';
+          c.lineWidth = Math.max(0.7, 1.0 * es);
+          c.beginPath();
+          c.moveTo(ax - 0.6 * es, hgy + 1.2 * this.d);
+          c.lineTo(ax - 0.6 * es, topY + 2 * es);
+          c.stroke();
+          // Helical spiral blades visibly lifting upward with riding snow slush crumbs
+          const bladeSpan = Math.max(10 * es, hgy - topY - 4 * es);
+          for (let b = 0; b < 5; b++) {
+            const frac = ((b / 5) + ((this.t * 2.2) % 1)) % 1;
+            const by = hgy - frac * bladeSpan;
+            const bw = (3.6 + 0.9 * Math.sin(spin + b * 1.4)) * es;
+            c.strokeStyle = '#8CCAE6';
+            c.lineWidth = Math.max(1.4, 2.1 * es);
+            c.beginPath();
+            c.moveTo(ax - bw, by + 1.4 * es);
+            c.lineTo(ax + bw, by - 1.4 * es);
+            c.stroke();
+            c.strokeStyle = '#F2FAFF';
+            c.lineWidth = Math.max(0.8, 1.0 * es);
+            c.beginPath();
+            c.moveTo(ax - bw * 0.85, by + 0.8 * es);
+            c.lineTo(ax + bw * 0.85, by - 1.6 * es);
+            c.stroke();
+            // Snow slush crumb riding upward along blade edge
+            c.fillStyle = '#FFFFFF';
+            c.beginPath();
+            c.arc(ax + bw * (b % 2 === 0 ? 0.82 : -0.82), by - 0.5 * es, 1.15 * es, 0, Math.PI * 2);
+            c.fill();
+          }
+          // Rotating ergonomic red T-crank handle with rounded grips
+          const hdx = Math.cos(spin) * 7.8 * es;
+          c.strokeStyle = '#C92A37';
+          c.lineWidth = Math.max(2.0, 2.8 * es);
+          c.beginPath();
+          c.moveTo(ax - hdx, topY);
+          c.lineTo(ax + hdx, topY);
+          c.stroke();
+          c.fillStyle = '#1E293B';
+          c.beginPath();
+          c.arc(ax - hdx, topY, 1.6 * es, 0, Math.PI * 2);
+          c.arc(ax + hdx, topY, 1.6 * es, 0, Math.PI * 2);
+          c.fill();
+        } else if (fishPhase === 'fish' || fishPhase === 'bite' || fishPhase === 'reel' || fishPhase === 'celebrate') {
+          const handX = e.x + e.dir * 8 * es;
+          const handY = gy - 22 * es;
+          const rodBend =
+            fishPhase === 'bite'
+              ? 14 * es + Math.sin(this.t * 28) * 3.5 * es
+              : fishPhase === 'reel'
+              ? 10 * es
+              : fishPhase === 'celebrate'
+              ? 2 * es
+              : 1.5 * es * Math.sin(this.t * 2.4);
+          const tipX = fishPhase === 'celebrate' ? e.x + e.dir * 16 * es : holeX + e.dir * (fishPhase === 'reel' ? -6 * es : 2 * es);
+          const tipY = (fishPhase === 'reel' ? hgy - 48 * es : fishPhase === 'celebrate' ? hgy - 42 * es : hgy - 34 * es) + rodBend;
+          const ctrlX = (handX + tipX) * 0.5;
+          const ctrlY = Math.min(handY, tipY) - 8 * es;
+
+          // Curved wooden fishing rod
+          c.strokeStyle = '#7C4A21';
+          c.lineWidth = Math.max(1.5, 2.2 * es);
+          c.lineCap = 'round';
+          c.beginPath();
+          c.moveTo(handX, handY);
+          c.quadraticCurveTo(ctrlX, ctrlY, tipX, tipY);
+          c.stroke();
+
+          // Bobber & fishing line
+          const bobberY =
+            fishPhase === 'bite'
+              ? hgy + 2.2 * this.d + Math.abs(Math.sin(this.t * 22)) * 3.2 * this.d
+              : hgy + 1.4 * this.d + Math.sin(this.t * 3.2) * 1.1 * this.d;
+          const bobberX = holeX;
+
+          if (fishPhase === 'fish' || fishPhase === 'bite') {
+            c.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+            c.lineWidth = Math.max(0.7, 0.9 * this.d);
+            c.beginPath();
+            c.moveTo(tipX, tipY);
+            c.lineTo(bobberX, bobberY);
+            c.stroke();
+
+            // Red & white fishing bobber
+            const br = Math.max(2.2, 3.0 * es);
+            c.fillStyle = '#FFFFFF';
+            c.beginPath();
+            c.arc(bobberX, bobberY, br, 0, Math.PI * 2);
+            c.fill();
+            c.fillStyle = '#E63946';
+            c.beginPath();
+            c.arc(bobberX, bobberY, br, Math.PI, Math.PI * 2);
+            c.fill();
+          }
+
+          // Reeled catch flying up & proudly held up!
+          if (fishPhase === 'reel' || fishPhase === 'celebrate') {
+            const p = fishPhase === 'reel' ? Math.min(1, fTimer / 1.0) : 1;
+            const ease = 1 - Math.pow(1 - p, 2);
+            const showX = e.x + e.dir * 12 * es;
+            const showY = hgy - 36 * es + (fishPhase === 'celebrate' ? Math.sin(this.t * 6) * 2 * es : 0);
+            const cx = holeX + (showX - holeX) * ease;
+            const cy = hgy + (showY - hgy) * ease - Math.sin(p * Math.PI) * 18 * es;
+            const ck = e.fishCatchKind ?? 0;
+
+            c.strokeStyle = 'rgba(255, 255, 255, 0.8)';
+            c.lineWidth = Math.max(0.7, 0.9 * this.d);
+            c.beginPath();
+            c.moveTo(tipX, tipY);
+            c.lineTo(cx, cy - 3 * es);
+            c.stroke();
+
+            c.save();
+            c.translate(cx, cy);
+            if (fishPhase === 'celebrate' && ck !== 3) {
+              c.rotate(Math.sin(this.t * 10) * 0.24);
+            }
+            if (ck === 2) {
+              // Funny old snowy boot
+              c.fillStyle = '#5C3A21';
+              c.beginPath();
+              c.roundRect(-4 * es, -5 * es, 6 * es, 8 * es, 1.5 * es);
+              c.roundRect(-4 * es, 1 * es, 10 * es, 4.5 * es, 2 * es);
+              c.fill();
+              c.fillStyle = 'rgba(255,255,255,0.85)';
+              c.fillRect(-4.5 * es, -5.5 * es, 7 * es, 2 * es);
+            } else if (ck === 3) {
+              // Glowing mini festive gift box
+              const gs = 9.5 * es;
+              c.fillStyle = '#E63946';
+              c.beginPath();
+              c.roundRect(-gs * 0.5, -gs * 0.5, gs, gs, 1.6 * es);
+              c.fill();
+              c.fillStyle = '#FFD166';
+              c.fillRect(-gs * 0.14, -gs * 0.5, gs * 0.28, gs);
+              c.fillRect(-gs * 0.5, -gs * 0.14, gs, gs * 0.28);
+            } else {
+              // Sparkling fish (0=silver, 1=gold, 4=giant splashy blue)
+              const fScale = ck === 4 ? 1.55 : ck === 1 ? 1.15 : 1.0;
+              const fCol = ck === 1 ? '#FFB703' : ck === 4 ? '#3A86FF' : '#90E0EF';
+              const fFin = ck === 1 ? '#FB8500' : ck === 4 ? '#023E8A' : '#48CAE4';
+              c.scale(fScale * e.dir, fScale);
+              c.fillStyle = fFin;
+              c.beginPath();
+              c.moveTo(-6 * es, 0);
+              c.lineTo(-10.5 * es, -4 * es);
+              c.lineTo(-10.5 * es, 4 * es);
+              c.closePath();
+              c.fill();
+              c.fillStyle = fCol;
+              c.beginPath();
+              c.ellipse(0, 0, 7 * es, 3.8 * es, 0, 0, Math.PI * 2);
+              c.fill();
+              c.fillStyle = 'rgba(255,255,255,0.65)';
+              c.beginPath();
+              c.ellipse(1 * es, -1.2 * es, 3.5 * es, 1.2 * es, -0.1, 0, Math.PI * 2);
+              c.fill();
+              c.fillStyle = '#0F172A';
+              c.beginPath();
+              c.arc(4 * es, -0.8 * es, 0.85 * es, 0, Math.PI * 2);
+              c.fill();
+            }
+            c.restore();
+          }
+        }
+        c.restore();
+      }
+
+      // Campfire props carried by elves: river stones first, then firewood log bundle, then marshmallow roasting stick!
+      if (e.mode === 4 && !e.dragging && (e.phase === 0 || (e.phase === 1 && campPhase === 'stones'))) {
+        const es = e.size * this.d;
+        const bob = e.phase === 0 ? Math.abs(Math.sin(e.stridePhase)) * 2.2 * es : Math.sin(this.t * 8 + (e.campIndex ?? 0)) * 1.4 * es;
+        const sx = e.x + e.dir * 8.2 * es;
+        const sy = gy - (e.phase === 0 ? 16.5 : 13.5) * es - bob;
+        c.save();
+        c.fillStyle = '#525B66';
+        c.beginPath();
+        c.ellipse(sx, sy, 3.6 * es, 2.4 * es, 0.1, 0, Math.PI * 2);
+        c.fill();
+        c.fillStyle = '#6C7785';
+        c.beginPath();
+        c.ellipse(sx - 2.2 * es, sy - 1.8 * es, 2.6 * es, 1.8 * es, -0.2, 0, Math.PI * 2);
+        c.fill();
+        c.fillStyle = 'rgba(255,255,255,0.28)';
+        c.beginPath();
+        c.ellipse(sx - 0.8 * es, sy - 0.9 * es, 1.5 * es, 0.7 * es, 0, 0, Math.PI * 2);
+        c.fill();
+        c.restore();
+      } else if (
+        e.mode === 4 &&
+        !e.dragging &&
+        e.phase === 1 &&
+        ((campPhase === 'fetch' && !e.campFetchOut) || (campPhase === 'place' && !e.campLogDropped))
+      ) {
+        const es = e.size * this.d;
+        const bob = campPhase === 'fetch' ? Math.abs(Math.sin(e.stridePhase)) * 2.4 * es : 3.2 * es;
+        const lx = e.x + e.dir * 8.5 * es;
+        const ly = gy - 17 * es - bob;
+        c.save();
+        c.translate(lx, ly);
+        c.rotate(e.dir * 0.16);
+        const draws = [
+          { y: -3.2, len: 15, bark: '#6B4226', end: '#D4A373' },
+          { y: 0.4, len: 16, bark: '#58351E', end: '#C69262' },
+          { y: -1.4, len: 14, bark: '#7A4C2B', end: '#DFB285' },
+        ];
+        for (const lg of draws) {
+          c.fillStyle = lg.bark;
+          c.beginPath();
+          c.roundRect(-lg.len * 0.5 * es, (lg.y - 1.7) * es, lg.len * es, 3.4 * es, 1.4 * es);
+          c.fill();
+          c.fillStyle = lg.end;
+          c.beginPath();
+          c.arc(lg.len * 0.5 * es, lg.y * es, 1.45 * es, 0, Math.PI * 2);
+          c.fill();
+        }
+        // Twine tying the firewood bundle
+        c.strokeStyle = '#C9A25B';
+        c.lineWidth = Math.max(0.9, 1.1 * es);
+        c.beginPath();
+        c.moveTo(0, -5.2 * es);
+        c.lineTo(0, 2.4 * es);
+        c.stroke();
+        c.restore();
+      } else if (isCamping && (campPhase === 'warm' || campPhase === 'eat') && e.campRoast) {
+        const es = e.size * this.d;
+        const handX = e.x + e.dir * 8 * es;
+        const handY = gy - 19 * es;
+        const sway = Math.sin(this.t * 2.2 + (e.campIndex ?? 0)) * 2.2 * es;
+        let tipX = e.x + e.dir * 23 * es;
+        let tipY = gy - 15 * es + sway;
+        let mallowScale = 1;
+        if (campPhase === 'eat') {
+          const ep = Math.min(1, (e.campTimer ?? 0) / 1.48);
+          const mouthX = e.x + e.dir * 3.5 * es;
+          const mouthY = gy - 33 * es;
+          if (ep < 0.42) {
+            // Pull stick back smoothly up toward the elf's mouth
+            const u = ep / 0.42;
+            const ease = u * u * (3 - 2 * u);
+            tipX = tipX + (mouthX - tipX) * ease;
+            tipY = tipY + (mouthY - tipY) * ease;
+            mallowScale = 1;
+          } else if (ep < 0.98) {
+            // Bite & chew the toasted marshmallow until gone!
+            const u = (ep - 0.42) / 0.56;
+            tipX = mouthX + Math.sin(u * Math.PI * 5) * 0.9 * es;
+            tipY = mouthY + Math.abs(Math.sin(u * Math.PI * 5)) * 1.1 * es;
+            mallowScale = Math.max(0, 1 - u * 1.35);
+          } else {
+            // Lower empty stick cleanly before turning to leave
+            const u = (ep - 0.98) / 0.5;
+            const ease = u * u * (3 - 2 * u);
+            tipX = mouthX + (e.x + e.dir * 16 * es - mouthX) * ease;
+            tipY = mouthY + (gy - 18 * es - mouthY) * ease;
+            mallowScale = 0;
+          }
+        }
+        c.save();
+        c.strokeStyle = '#6B4226';
+        c.lineWidth = Math.max(1.0, 1.4 * es);
+        c.lineCap = 'round';
+        c.beginPath();
+        c.moveTo(handX, handY);
+        c.lineTo(tipX, tipY);
+        c.stroke();
+        // Toasted marshmallow at tip (shrinks & disappears as elf eats it!)
+        if (mallowScale > 0.06) {
+          c.fillStyle = '#FFF8EE';
+          c.beginPath();
+          c.ellipse(tipX, tipY, 2.4 * es * mallowScale, 1.9 * es * mallowScale, 0, 0, Math.PI * 2);
+          c.fill();
+          c.fillStyle = 'rgba(205, 130, 62, 0.55)';
+          c.beginPath();
+          c.arc(tipX + e.dir * 0.7 * es * mallowScale, tipY + 0.3 * es, 1.2 * es * mallowScale, 0, Math.PI * 2);
+          c.fill();
+        }
+        c.restore();
+      }
+    }
+
+    // Floating warm campfire embers & drifting soft smoke puffs
+    if (this.campEmbers.length > 0) {
+      const smokeSp = this.smokeSoftSprite;
+      for (const em of this.campEmbers) {
+        const p = em.life / em.maxLife;
+        const alpha = em.isSmoke ? (1 - p) * 0.24 : (1 - p) * (0.75 + 0.25 * Math.sin(this.t * 18 + em.life * 10));
+        if (alpha <= 0.01) continue;
+        c.save();
+        c.globalAlpha = Math.max(0, Math.min(1, alpha));
+        if (em.isSmoke && smokeSp) {
+          c.drawImage(smokeSp, em.x - em.r, em.y - em.r, em.r * 2, em.r * 2);
+        } else {
+          c.fillStyle = em.color;
+          c.beginPath();
+          c.arc(em.x, em.y, em.r * (1 - p * 0.4), 0, Math.PI * 2);
+          c.fill();
+        }
+        c.restore();
+      }
     }
 
     const brightSnow = multiplyRgb(C_BALL, this.lightMul);
@@ -9638,6 +14146,29 @@ export class SnowEngine {
         c.fill();
       }
 
+      c.restore();
+    }
+
+    // Arcing snowballs between the two opposing elf teams (layered fills, zero per-frame RadialGradient)
+    for (const tb of this.teamBalls) {
+      const br = Math.max(2.5, tb.r);
+      c.save();
+      c.fillStyle = rgbCss(shadeSnow, 0.45);
+      c.beginPath();
+      c.arc(tb.x + 0.6 * this.d, tb.y + 0.9 * this.d, br, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = rgbCss(brightSnow);
+      c.beginPath();
+      c.arc(tb.x, tb.y, br, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = tb.team === 0 ? 'rgba(230, 57, 70, 0.30)' : 'rgba(37, 99, 235, 0.30)';
+      c.beginPath();
+      c.arc(tb.x, tb.y, br * 0.95, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = 'rgba(255, 255, 255, 0.88)';
+      c.beginPath();
+      c.arc(tb.x - br * 0.28, tb.y - br * 0.28, br * 0.34, 0, Math.PI * 2);
+      c.fill();
       c.restore();
     }
   }
@@ -9992,11 +14523,24 @@ export class SnowEngine {
     const lanR2 = lanR * lanR;
     const landDist = 10 * this.d;
 
-    const layers: Flake[][] = [[], [], []];
+    this.ensurePerfSprites();
+    const glowWhite = this.softWhiteGlow;
+    const glowGold = this.softGoldGlow;
+
+    // Reusable layer buckets (0 array allocations/frame)
+    const l0 = this.flakeLayer0;
+    const l1 = this.flakeLayer1;
+    const l2 = this.flakeLayer2;
+    l0.length = 0;
+    l1.length = 0;
+    l2.length = 0;
     for (let i = 0; i < this.flakes.length; i++) {
       const f = this.flakes[i];
-      layers[f.depth < 0.34 ? 0 : f.depth < 0.78 ? 1 : 2].push(f);
+      if (f.depth < 0.34) l0.push(f);
+      else if (f.depth < 0.78) l1.push(f);
+      else l2.push(f);
     }
+    const layers = [l0, l1, l2];
 
     for (let layer = 0; layer < 3; layer++) {
       const bucket = layers[layer];
@@ -10004,8 +14548,8 @@ export class SnowEngine {
         const f = bucket[i];
 
         const pileY = this.h - 4 * this.d - this.pileAt(f.x);
-        const distSnow = Math.max(0, pileY - f.y);
-        const landFade = distSnow < landDist ? distSnow / landDist : 1;
+        const distSnow = pileY - f.y;
+        const landFade = distSnow <= 0 ? 0 : distSnow < landDist ? distSnow / landDist : 1;
         if (landFade <= 0.02) continue;
 
         const depthAlpha =
@@ -10017,13 +14561,14 @@ export class SnowEngine {
         const alpha = Math.max(0.06, Math.min(0.95, depthAlpha * landFade));
 
         let col = layer === 0 ? coolMist : baseSnow;
+        let warmProx = 0;
         if (hasLanternGlow) {
           const dx = f.x - lanX;
           const dy = f.y - lanY;
           const d2 = dx * dx + dy * dy;
           if (d2 < lanR2) {
-            const prox = 1 - Math.sqrt(d2) / (95 * this.d);
-            col = lerpColor(col, warmLantern, prox * 0.56 * this.nightF);
+            warmProx = 1 - Math.sqrt(d2) / lanR;
+            col = lerpColor(col, warmLantern, warmProx * 0.56 * this.nightF);
           }
         }
 
@@ -10035,53 +14580,51 @@ export class SnowEngine {
             : 1.25 + (f.depth - 0.78) * 2.15;
         const r = f.r * sizeScale;
 
-        // Close foreground camera bokeh flakes (velvety out-of-focus soft circles)
+        // Close foreground camera bokeh flakes (single soft radial sprite blit instead of 3 arc fills)
         if (layer === 2) {
-          c.fillStyle = rgbCss(col, alpha * 0.18);
-          c.beginPath();
-          c.arc(f.x, f.y, r * 1.85, 0, Math.PI * 2);
-          c.fill();
-
-          c.fillStyle = rgbCss(col, alpha * 0.42);
-          c.beginPath();
-          c.arc(f.x, f.y, r * 1.22, 0, Math.PI * 2);
-          c.fill();
-
-          c.fillStyle = rgbCss(col, alpha * 0.72);
-          c.beginPath();
-          c.arc(f.x, f.y, r * 0.62, 0, Math.PI * 2);
-          c.fill();
+          if (glowWhite) {
+            const br = r * 1.9;
+            c.globalAlpha = alpha * 0.85;
+            c.drawImage(
+              warmProx > 0.25 && glowGold ? glowGold : glowWhite,
+              f.x - br,
+              f.y - br,
+              br * 2,
+              br * 2
+            );
+            c.globalAlpha = 1;
+          } else {
+            c.fillStyle = rgbCss(col, alpha * 0.42);
+            c.beginPath();
+            c.arc(f.x, f.y, r * 1.22, 0, Math.PI * 2);
+            c.fill();
+          }
           continue;
         }
 
         if (f.kind === 0) {
-          // Organic fluffy multi-lobe snow tuft with soft powdery halo
-          c.save();
-          c.translate(f.x, f.y);
-          c.rotate(f.rot);
-
-          c.fillStyle = rgbCss(col, alpha * 0.24);
-          c.beginPath();
-          c.arc(0, 0, r * 1.48, 0, Math.PI * 2);
-          c.fill();
-
-          c.fillStyle = rgbCss(col, alpha * 0.68);
-          c.beginPath();
-          for (let l = 0; l < 4; l++) {
-            const ang = (l * Math.PI) * 0.5 + Math.sin(f.seed + l * 2.1) * 0.4;
-            const ox = Math.cos(ang) * r * (0.28 + 0.14 * Math.cos(f.seed * 1.7 + l));
-            const oy = Math.sin(ang) * r * (0.28 + 0.14 * Math.sin(f.seed * 2.3 + l));
-            const lr = r * (0.58 + 0.18 * Math.sin(f.seed + l * 3.1));
-            c.moveTo(ox + lr, oy);
-            c.arc(ox, oy, lr, 0, Math.PI * 2);
+          // Organic fluffy snow tuft with single pre-baked powdery halo
+          if (glowWhite) {
+            const hr = r * 1.55;
+            c.globalAlpha = alpha * 0.55;
+            c.drawImage(
+              warmProx > 0.28 && glowGold ? glowGold : glowWhite,
+              f.x - hr,
+              f.y - hr,
+              hr * 2,
+              hr * 2
+            );
+            c.globalAlpha = 1;
           }
-          c.fill();
-
-          c.fillStyle = rgbCss({ r: 255, g: 255, b: 255 }, alpha * 0.85);
+          c.fillStyle = rgbCss(col, alpha * 0.78);
           c.beginPath();
-          c.arc(0, 0, r * 0.48, 0, Math.PI * 2);
+          const cr = Math.max(0.75 * this.d, r * 0.82);
+          c.arc(f.x, f.y, cr, 0, Math.PI * 2);
           c.fill();
-          c.restore();
+          c.fillStyle = rgbCss({ r: 255, g: 255, b: 255 }, alpha * 0.88);
+          c.beginPath();
+          c.arc(f.x, f.y, Math.max(0.5 * this.d, r * 0.44), 0, Math.PI * 2);
+          c.fill();
         } else if (f.kind === 1) {
           // 3D tumbling frosted ice wafer / plate with facet glint
           const tumbleCos = Math.cos(f.tumble);
@@ -10094,21 +14637,29 @@ export class SnowEngine {
           const rx = r * 1.48;
           const ry = Math.max(0.65 * this.d, r * tiltScale);
 
+          if (glowWhite) {
+            const hr = rx * 1.15;
+            c.globalAlpha = alpha * 0.32;
+            c.drawImage(
+              warmProx > 0.28 && glowGold ? glowGold : glowWhite,
+              f.x - hr,
+              f.y - hr,
+              hr * 2,
+              hr * 2
+            );
+            c.globalAlpha = 1;
+          }
+
           c.save();
           c.translate(f.x, f.y);
           c.rotate(bank);
-          c.fillStyle = rgbCss(col, alpha * 0.2);
-          c.beginPath();
-          c.ellipse(0, 0, rx * 1.32, ry * 1.48, 0, 0, Math.PI * 2);
-          c.fill();
-
-          c.fillStyle = rgbCss(col, alpha * (0.76 + 0.22 * glint));
+          c.fillStyle = rgbCss(col, alpha * (0.78 + 0.22 * glint));
           c.beginPath();
           c.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
           c.fill();
 
-          if (glint > 0.35) {
-            c.fillStyle = `rgba(255, 255, 255, ${(alpha * glint * 0.65).toFixed(3)})`;
+          if (glint > 0.38) {
+            c.fillStyle = `rgba(255, 255, 255, ${alpha * glint * 0.65})`;
             c.beginPath();
             c.ellipse(-rx * 0.16, 0, rx * 0.42, ry * 0.55, 0, 0, Math.PI * 2);
             c.fill();
@@ -10121,44 +14672,51 @@ export class SnowEngine {
           const glint = Math.pow(Math.max(0, tumbleCos), 4);
           const arm = r * 1.44;
 
+          if (glowWhite) {
+            const hr = arm * 1.08;
+            c.globalAlpha = alpha * 0.3;
+            c.drawImage(
+              warmProx > 0.28 && glowGold ? glowGold : glowWhite,
+              f.x - hr,
+              f.y - hr,
+              hr * 2,
+              hr * 2
+            );
+            c.globalAlpha = 1;
+          }
+
           c.save();
           c.translate(f.x, f.y);
           c.rotate(f.rot);
           c.scale(1, yForeshorten);
 
-          c.fillStyle = rgbCss(col, alpha * 0.18);
-          c.beginPath();
-          c.arc(0, 0, arm * 1.02, 0, Math.PI * 2);
-          c.fill();
-
           c.strokeStyle = rgbCss(col, alpha * (0.82 + 0.16 * glint));
           c.lineCap = 'round';
           c.lineWidth = Math.max(0.65 * this.d, r * 0.24);
-          const detailed = r >= 1.75 * this.d;
+          const detailed = r >= 1.85 * this.d;
+          c.beginPath();
           for (let k = 0; k < 3; k++) {
             const ang = (k * Math.PI) / 3;
             const ca = Math.cos(ang);
             const sa = Math.sin(ang);
-            c.beginPath();
             c.moveTo(-ca * arm, -sa * arm);
             c.lineTo(ca * arm, sa * arm);
-            c.stroke();
             if (detailed) {
               const bLen = arm * 0.36;
-              for (const dir of [-1, 1]) {
-                const bx = dir * ca * arm * 0.56;
-                const by = dir * sa * arm * 0.56;
+              for (let di = -1; di <= 1; di += 2) {
+                const bx = di * ca * arm * 0.56;
+                const by = di * sa * arm * 0.56;
                 const a1 = ang + 0.6;
                 const a2 = ang - 0.6;
-                c.beginPath();
                 c.moveTo(bx, by);
-                c.lineTo(bx + dir * Math.cos(a1) * bLen, by + dir * Math.sin(a1) * bLen);
+                c.lineTo(bx + di * Math.cos(a1) * bLen, by + di * Math.sin(a1) * bLen);
                 c.moveTo(bx, by);
-                c.lineTo(bx + dir * Math.cos(a2) * bLen, by + dir * Math.sin(a2) * bLen);
-                c.stroke();
+                c.lineTo(bx + di * Math.cos(a2) * bLen, by + di * Math.sin(a2) * bLen);
               }
             }
           }
+          c.stroke();
+
           c.fillStyle = rgbCss({ r: 255, g: 255, b: 255 }, alpha * (0.78 + 0.22 * glint));
           c.beginPath();
           c.arc(0, 0, Math.max(0.55 * this.d, r * (0.26 + 0.14 * glint)), 0, Math.PI * 2);
