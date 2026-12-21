@@ -333,7 +333,10 @@ class ChairliftChair(
     var rightWheelHit: Boolean,
     var laughTimer: Float,
     val seed: Float,
-    var snowCap: Float
+    var snowCap: Float,
+    var hopY: Float = 0f,
+    var hopVy: Float = 0f,
+    var waveHit: Boolean = false
 )
 
 class ChairSnowDrop(
@@ -425,6 +428,11 @@ class ElfSnowman(var x: Float, var size: Float, var style: Int = 0) {
     var standingUp = false
     var collapseP = 0f
     var collapseWait = 0f
+    var giantLevel = 0
+    var giantScale = 1f
+    var giantTargetScale = 1f
+    var giantTimer = 0f
+    var stressCrack = 0f
 }
 
 class FrozenHole(
@@ -893,6 +901,69 @@ private class CozySoundPlayer {
                 bp0 = 0.62f * bp0 + 0.38f * (n - prev)
                 prev = n
                 mix[i] += bp0 * 0.20f * env
+            }
+            playMix(sr, mix, (durSec * 1000).toLong())
+        }
+    }
+
+    fun playCableCreak() {
+        if (!enabled || !visible || released) return
+        exec.execute {
+            if (!enabled || !visible || released) return@execute
+            val sr = 22050
+            val durSec = 0.11f
+            val mix = FloatArray((sr * durSec).toInt())
+            val f0 = 210f + Random.nextFloat() * 55f
+            addTone(mix, sr, 0f, f0, 0.055f, 0.09f, false)
+            addTone(mix, sr, 0.02f, f0 * 2.4f, 0.035f, 0.07f, false)
+            playMix(sr, mix, (durSec * 1000).toLong())
+        }
+    }
+
+    fun playCableTwang(slingshot: Boolean = false) {
+        if (!enabled || !visible || released) return
+        exec.execute {
+            if (!enabled || !visible || released) return@execute
+            val sr = 22050
+            val durSec = if (slingshot) 0.72f else 0.48f
+            val mix = FloatArray((sr * durSec).toInt())
+            val baseF = if (slingshot) 96f else 128f
+            val peak = if (slingshot) 0.24f else 0.14f
+            addTone(mix, sr, 0f, baseF * 1.15f, peak, durSec * 0.9f, false)
+            addTone(mix, sr, 0f, baseF * 2.02f, peak * 0.55f, durSec * 0.7f, false)
+            addTone(mix, sr, 0f, baseF * 3.04f, peak * 0.25f, durSec * 0.45f, false)
+            if (slingshot) {
+                var bp0 = 0f
+                var prev = 0f
+                for (i in mix.indices) {
+                    val tLoc = i.toFloat() / sr
+                    if (tLoc > 0.42f) break
+                    val env = if (tLoc < 0.03f) tLoc / 0.03f else exp(-6.5f * (tLoc - 0.03f))
+                    val n = Random.nextFloat() * 2f - 1f
+                    bp0 = 0.65f * bp0 + 0.35f * (n - prev)
+                    prev = n
+                    mix[i] += bp0 * 0.16f * env
+                }
+            }
+            playMix(sr, mix, (durSec * 1000).toLong())
+        }
+    }
+
+    fun playSnowThump(heavy: Boolean = false) {
+        if (!enabled || !visible || released) return
+        exec.execute {
+            if (!enabled || !visible || released) return@execute
+            val sr = 22050
+            val durSec = if (heavy) 0.46f else 0.26f
+            val mix = FloatArray((sr * durSec).toInt())
+            addTone(mix, sr, 0f, if (heavy) 95f else 130f, if (heavy) 0.36f else 0.24f, if (heavy) 0.30f else 0.18f, false)
+            var lp0 = 0f
+            for (i in mix.indices) {
+                val tLoc = i.toFloat() / sr
+                val env = exp(-(if (heavy) 5.5f else 8.5f) * tLoc)
+                val n = Random.nextFloat() * 2f - 1f
+                lp0 = 0.88f * lp0 + 0.12f * n
+                mix[i] += lp0 * (if (heavy) 0.28f else 0.16f) * env
             }
             playMix(sr, mix, (durSec * 1000).toLong())
         }
@@ -1471,6 +1542,11 @@ class SnowWallpaperService : WallpaperService() {
         private var dragTiltTarget = 0f
         private var breakOnLand = false
         private var lastSnowmanTapMs = 0L
+        private var snowmanGiantLevel = 0
+        private var snowmanGiantScale = 1f
+        private var snowmanGiantTargetScale = 1f
+        private var snowmanGiantTimer = 0f
+        private var snowmanStressCrack = 0f
         private var wobbleA = 0f
         private var wobbleV = 0f
         private var collapsed = false
@@ -1560,6 +1636,16 @@ class SnowWallpaperService : WallpaperService() {
         private var chairliftEmptyStreak = 0
         private var chairliftWheelPhase = 0f
         private var chairliftCableBounce = 0f
+        private var chairCableDragging = false
+        private var chairCableDragX = 0f
+        private var chairCableDragY = 0f
+        private var chairCableDragBaseY = 0f
+        private var chairCableDragPull = 0f
+        private var chairCableDragCreakCd = 0f
+        private var chairCableWaveActive = false
+        private var chairCableWaveX = 0f
+        private var chairCableWaveAmp = 0f
+        private var chairCableWaveAge = 0f
         private val chairliftChairs = ArrayList<ChairliftChair>()
         private val chairSnowDrops = ArrayList<ChairSnowDrop>()
         private var draggingChairRider: ChairDragState? = null
@@ -1842,6 +1928,24 @@ class SnowWallpaperService : WallpaperService() {
                                 return
                             }
                         }
+                        // Grab the chairlift haul cable directly to pluck it like a guitar string (or slingshot a rider!)
+                        val leftX = 18f * d
+                        val rightX = max(leftX + 10f, w.toFloat() - 18f * d)
+                        if (event.x >= leftX + 6f * d && event.x <= rightX - 6f * d) {
+                            val cabY = chairliftCableY(event.x)
+                            if (abs(event.y - cabY) <= 18f * d) {
+                                chairCableDragging = true
+                                chairCableDragX = event.x
+                                chairCableDragBaseY = cabY
+                                chairCableDragY = cabY
+                                chairCableDragPull = 0f
+                                chairCableDragCreakCd = 0.08f
+                                chairCableWaveActive = false
+                                soundPlayer.playCableCreak()
+                                vibratePattern(longArrayOf(0L, 10L))
+                                return
+                            }
+                        }
                     }
                     // Interactive tap on active fishing hole/bobber (instant bite!) or lingering frozen hole
                     if (elvesOn) {
@@ -1991,6 +2095,43 @@ class SnowWallpaperService : WallpaperService() {
                         }
                         return
                     }
+                    if (chairCableDragging) {
+                        val leftX = 18f * d
+                        val rightX = max(leftX + 10f, w.toFloat() - 18f * d)
+                        val px = event.x.coerceIn(leftX + 14f * d, max(leftX + 15f * d, rightX - 14f * d))
+                        val anchor = chairliftAnchorY()
+                        val sag = min(26f * d, h * 0.032f)
+                        val u = ((px - leftX) / (rightX - leftX)).coerceIn(0f, 1f)
+                        val baseY = anchor + sag * 4f * u * (1f - u)
+                        val maxPullDown = min(92f * d, h * 0.16f)
+                        val maxPullUp = 36f * d
+                        val clampedPull = (event.y - baseY).coerceIn(-maxPullUp, maxPullDown)
+                        val prevPull = chairCableDragPull
+                        chairCableDragX = px
+                        chairCableDragBaseY = baseY
+                        chairCableDragPull = clampedPull
+                        chairCableDragY = baseY + clampedPull
+
+                        if (abs(clampedPull - prevPull) > 3.5f * d && chairCableDragCreakCd <= 0f) {
+                            chairCableDragCreakCd = 0.24f
+                            soundPlayer.playCableCreak()
+                            if (clampedPull >= 46f * d && prevPull < 46f * d) {
+                                vibratePattern(longArrayOf(0L, 18L, 12L, 18L))
+                            }
+                        }
+                        val tension = min(1f, abs(clampedPull) / (46f * d))
+                        if (tension > 0.35f) {
+                            for (ch in chairliftChairs) {
+                                val dist = abs(ch.x - px)
+                                if (dist < 140f * d) {
+                                    val wgt = 1f - dist / (140f * d)
+                                    ch.swingVel += (if (ch.x < px) 1f else -1f) * wgt * tension * 0.09f
+                                    ch.skiVel += sin(t * 18f + ch.seed) * wgt * tension * 0.35f
+                                }
+                            }
+                        }
+                        return
+                    }
                     val heldElf = draggingElf
                     if (heldElf != null) {
                         val dx = event.x - elfDragLastX
@@ -2127,6 +2268,81 @@ class SnowWallpaperService : WallpaperService() {
                         }
                         return
                     }
+                    if (chairCableDragging) {
+                        chairCableDragging = false
+                        val pull = chairCableDragPull
+                        val pullX = chairCableDragX
+                        val pullY = chairCableDragY
+                        chairCableDragPull = 0f
+                        val absPull = abs(pull)
+                        val isSlingshot = pull >= 46f * d
+                        chairCableWaveActive = absPull > 4f * d
+                        chairCableWaveX = pullX
+                        chairCableWaveAmp = (pull * 0.72f).coerceIn(-56f * d, 72f * d)
+                        chairCableWaveAge = 0f
+                        chairliftCableBounce = max(chairliftCableBounce, min(1.2f, absPull / (30f * d)))
+                        for (ch in chairliftChairs) {
+                            ch.waveHit = false
+                        }
+                        if (absPull > 10f * d) {
+                            val anchor = chairliftAnchorY()
+                            emitSnowBurstAt(22f * d, anchor + 2f * d, if (isSlingshot) 12 else 6, (if (isSlingshot) 88f else 54f) * d)
+                            emitSnowBurstAt(w.toFloat() - 22f * d, anchor + 2f * d, if (isSlingshot) 12 else 6, (if (isSlingshot) 88f else 54f) * d)
+                            emitSnowBurstAt(pullX, pullY, if (isSlingshot) 16 else 8, (if (isSlingshot) 98f else 62f) * d)
+                            soundPlayer.playCableTwang(isSlingshot)
+                        }
+                        if (isSlingshot) {
+                            var bestCh: ChairliftChair? = null
+                            var bestDist = max(w * 0.52f, 230f * d)
+                            for (ch in chairliftChairs) {
+                                if (ch.frosted || ch.riders.isEmpty()) continue
+                                val dist = abs(ch.x - pullX)
+                                if (dist < bestDist) {
+                                    bestDist = dist
+                                    bestCh = ch
+                                }
+                            }
+                            if (bestCh != null) {
+                                val chScale = (elfScale * 0.92f).coerceIn(0.76f, 1.18f) * d
+                                val riderIdx = bestCh.riders.size - 1
+                                val rider = bestCh.riders.removeAt(riderIdx)
+                                val anchorPos = chairRiderWorldAnchor(bestCh, riderIdx, chScale)
+                                bestCh.hopVy = -min(230f * d, (160f + pull * 0.8f) * d)
+                                bestCh.swingVel += (if (bestCh.x < pullX) -1f else 1f) * 3.8f
+                                bestCh.skiVel += 4.2f
+                                bestCh.laughTimer = 2.0f
+                                bestCh.snowCap = max(0f, bestCh.snowCap - 0.65f)
+                                emitSnowBurstAt(bestCh.x, anchorPos[1], 16, 102f * d)
+                                emitFunPopups(anchorPos[0], anchorPos[1] - 16f * chScale, 6, true)
+                                if (parachuteElves.size >= 10) {
+                                    val dropIdx = parachuteElves.indexOfFirst { it.state == "landed" || it.state == "walk" }
+                                    parachuteElves.removeAt(if (dropIdx >= 0) dropIdx else 0)
+                                }
+                                val launchDir = if (bestCh.x - pullX != 0f) (if (bestCh.x > pullX) 1f else -1f) else bestCh.dir.toFloat()
+                                val pe = ParachuteElf(
+                                    rider = rider,
+                                    dir = bestCh.dir,
+                                    x = anchorPos[0],
+                                    y = anchorPos[1] - 8f * chScale,
+                                    vx = (launchDir * (28f + Random.nextFloat() * 24f) + bestCh.dir * 16f) * d,
+                                    vy = -min(340f * d, (215f + pull * 1.45f) * d),
+                                    scale = chScale,
+                                    state = "fall",
+                                    swayVel = launchDir * 2.2f,
+                                    walkDir = if (anchorPos[0] < w * 0.5f) -1 else 1
+                                )
+                                pe.stateTimer = -0.22f
+                                parachuteElves.add(pe)
+                                soundPlayer.playElfGiggle()
+                                vibratePattern(longArrayOf(0L, 28L, 18L, 22L, 18L))
+                            } else {
+                                vibratePattern(longArrayOf(0L, 20L, 14L))
+                            }
+                        } else if (absPull > 10f * d) {
+                            vibratePattern(longArrayOf(0L, 14L))
+                        }
+                        return
+                    }
                     val heldElfSm = draggingElfSnowman
                     if (heldElfSm != null) {
                         draggingElfSnowman = null
@@ -2199,7 +2415,11 @@ class SnowWallpaperService : WallpaperService() {
                                     snowmanIceSlideVx = 0f
                                     snowmanIceSpin = 0f
                                     emitSnowmanPowder(5, 0f)
-                                } else if (!trySplashSnowmanInHole(180f * d) && !tryMeltSnowmanOnFire()) {
+                                } else if (
+                                    !tryMergeMainSnowmanWithElf() &&
+                                    !trySplashSnowmanInHole(180f * d) &&
+                                    !tryMeltSnowmanOnFire()
+                                ) {
                                     trySlideSnowmanOnRink(180f * d, true)
                                 }
                             }
@@ -2306,6 +2526,7 @@ class SnowWallpaperService : WallpaperService() {
         }
 
         private fun handleElfSnowmanLand(m: ElfSnowman, impactVy: Float): Boolean {
+            if (tryMergeElfSnowmanWithOthers(m)) return true
             val snowGroundY = h - 4f * d - pileAt(m.x)
             val giftTop = giftSurfaceYAt(m.x)
             if (giftTop != null) {
@@ -2853,17 +3074,106 @@ class SnowWallpaperService : WallpaperService() {
                 }
         }
 
+        private fun tryMergeMainSnowmanWithElf(): Boolean {
+            if (!snowmanOn || collapsed || standingUp || snowmanSinking || snowmanMelted || snowmanScale < 0.35f) {
+                return false
+            }
+            val hitW = 46f * d * snowmanSize * max(1f, snowmanGiantScale * 0.85f)
+            for (i in elfSnowmen.size - 1 downTo 0) {
+                val m = elfSnowmen[i]
+                if (m.endMode != 0 || m.collapsed || m.standingUp) continue
+                if (abs(m.x - snowmanX) <= hitW) {
+                    val addedLevels = 1 + m.giantLevel
+                    elfSnowmen.removeAt(i)
+                    snowmanGiantLevel = min(3, snowmanGiantLevel + addedLevels)
+                    snowmanGiantTargetScale = min(2.15f, 1.48f + 0.24f * snowmanGiantLevel)
+                    snowmanGiantTimer = 10.0f
+                    snowmanStressCrack = 0f
+                    wobbleV = (if (Random.nextBoolean()) 1f else -1f) * 160f
+                    snowmanJumpY = 0f
+                    snowmanJumpVy = 0f
+                    breakOnLand = false
+                    emitSnowBurstAt(snowmanX, snowmanY - 34f * d * snowmanSize, 22, 118f * d)
+                    emitFunPopups(snowmanX, snowmanY - 58f * d * snowmanSize * snowmanGiantTargetScale, 6, true)
+                    soundPlayer.playSnowThump(true)
+                    vibratePattern(longArrayOf(0L, 26L, 20L, 32L))
+                    return true
+                }
+            }
+            return false
+        }
+
+        private fun tryMergeElfSnowmanWithOthers(m: ElfSnowman): Boolean {
+            if (!snowmanOn || m.endMode != 0 || m.collapsed || m.standingUp) return false
+            val hitW = 46f * d * snowmanSize * max(1f, m.giantScale * 0.85f)
+            if (!collapsed && !standingUp && !snowmanSinking && !snowmanMelted && snowmanScale >= 0.35f) {
+                if (abs(m.x - snowmanX) <= hitW) {
+                    elfSnowmen.remove(m)
+                    val addedLevels = 1 + m.giantLevel
+                    snowmanGiantLevel = min(3, snowmanGiantLevel + addedLevels)
+                    snowmanGiantTargetScale = min(2.15f, 1.48f + 0.24f * snowmanGiantLevel)
+                    snowmanGiantTimer = 10.0f
+                    snowmanStressCrack = 0f
+                    wobbleV = (if (Random.nextBoolean()) 1f else -1f) * 160f
+                    emitSnowBurstAt(snowmanX, snowmanY - 34f * d * snowmanSize, 22, 118f * d)
+                    emitFunPopups(snowmanX, snowmanY - 58f * d * snowmanSize * snowmanGiantTargetScale, 6, true)
+                    soundPlayer.playSnowThump(true)
+                    vibratePattern(longArrayOf(0L, 26L, 20L, 32L))
+                    return true
+                }
+            }
+            for (i in elfSnowmen.size - 1 downTo 0) {
+                val target = elfSnowmen[i]
+                if (target === m || target.endMode != 0 || target.collapsed || target.standingUp) continue
+                if (abs(m.x - target.x) <= hitW) {
+                    elfSnowmen.remove(m)
+                    val addedLevels = 1 + m.giantLevel
+                    target.giantLevel = min(3, target.giantLevel + addedLevels)
+                    target.giantTargetScale = min(2.15f, 1.48f + 0.24f * target.giantLevel)
+                    target.giantTimer = 10.0f
+                    target.stressCrack = 0f
+                    target.life = 0f
+                    target.lean = (if (Random.nextBoolean()) 1f else -1f) * 10f
+                    val gy = target.y ?: (h - 4f * d - pileAt(target.x))
+                    emitSnowBurstAt(target.x, gy - 34f * d * snowmanSize, 22, 118f * d)
+                    emitFunPopups(target.x, gy - 58f * d * snowmanSize * target.giantTargetScale, 6, true)
+                    soundPlayer.playSnowThump(true)
+                    vibratePattern(longArrayOf(0L, 26L, 20L, 32L))
+                    return true
+                }
+            }
+            return false
+        }
+
         private fun collapseSnowman(impactSpeed: Float = 0f, dirHint: Float = 0f) {
+            val giantMul = max(1f, snowmanGiantScale)
             collapsed = true
             standingUp = false
             collapseP = 0f
             collapseWait = 0f
+            snowmanGiantLevel = 0
+            snowmanGiantScale = 1f
+            snowmanGiantTargetScale = 1f
+            snowmanGiantTimer = 0f
+            snowmanStressCrack = 0f
             if (snowmanOn && w > 0) {
-                emitSnowmanCollapseDebris(snowmanX, snowmanY, max(0.5f, snowmanScale * snowmanSize), impactSpeed, dirHint)
+                emitSnowmanCollapseDebris(
+                    snowmanX,
+                    snowmanY,
+                    max(0.5f, snowmanScale * snowmanSize * giantMul),
+                    max(impactSpeed, if (giantMul > 1.2f) 320f * d else 0f),
+                    dirHint
+                )
+                if (giantMul > 1.2f) {
+                    emitSnowBurstAt(snowmanX, snowmanY - 36f * d * snowmanSize, 28, 138f * d)
+                    soundPlayer.playSnowThump(true)
+                    vibratePattern(longArrayOf(0L, 38L, 22L, 28L))
+                }
             }
         }
 
         private fun collapseElfSnowman(m: ElfSnowman, impactSpeed: Float = 0f, dirHint: Float = 0f) {
+            val giantMul = max(1f, m.giantScale)
             m.collapsed = true
             m.standingUp = false
             m.collapseP = 0f
@@ -2871,9 +3181,25 @@ class SnowWallpaperService : WallpaperService() {
             m.breakOnLand = false
             m.vx = 0f
             m.lean = 0f
+            m.giantLevel = 0
+            m.giantScale = 1f
+            m.giantTargetScale = 1f
+            m.giantTimer = 0f
+            m.stressCrack = 0f
             if (snowmanOn && w > 0) {
                 val gy = m.y ?: (h - 4f * d - pileAt(m.x))
-                emitSnowmanCollapseDebris(m.x, gy, max(0.5f, snowmanSize), impactSpeed, dirHint)
+                emitSnowmanCollapseDebris(
+                    m.x,
+                    gy,
+                    max(0.5f, snowmanSize * giantMul),
+                    max(impactSpeed, if (giantMul > 1.2f) 320f * d else 0f),
+                    dirHint
+                )
+                if (giantMul > 1.2f) {
+                    emitSnowBurstAt(m.x, gy - 36f * d * snowmanSize, 28, 138f * d)
+                    soundPlayer.playSnowThump(true)
+                    vibratePattern(longArrayOf(0L, 38L, 22L, 28L))
+                }
             }
         }
 
@@ -6188,7 +6514,26 @@ class SnowWallpaperService : WallpaperService() {
                                 if (abs(m.lean) < 0.2f) m.lean = 0f
                             }
                         }
-                        if (m !== draggingElfSnowman && m.life >= 30f) {
+                        if (m.giantLevel > 0 && m.giantTimer > 0f) {
+                            m.giantScale += (m.giantTargetScale - m.giantScale) * min(1f, dt * 7.5f)
+                            m.giantTimer -= dt
+                            if (m.giantTimer <= 4.0f) {
+                                val pCrack = ((4.0f - m.giantTimer) / 4.0f).coerceIn(0f, 1f)
+                                m.stressCrack = pCrack
+                                m.lean += sin(t * (20f + pCrack * 18f)) * (0.28f + pCrack * 0.65f) * 6f * dt
+                                if (Random.nextFloat() < dt * (2f + pCrack * 7f)) {
+                                    val mgy = m.y ?: (h - 4f * d - pileAt(m.x))
+                                    emitSnowBurstAt(m.x + (Random.nextFloat() - 0.5f) * 24f * d * m.giantScale, mgy - (18f + Random.nextFloat() * 28f) * d * m.giantScale, 1, 38f * d)
+                                }
+                            } else {
+                                m.stressCrack = 0f
+                            }
+                            if (m.giantTimer <= 0f && m !== draggingElfSnowman) {
+                                collapseElfSnowman(m, 340f * d, 0f)
+                                continue
+                            }
+                        }
+                        if (m !== draggingElfSnowman && m.giantLevel == 0 && m.life >= 30f) {
                             m.endMode = if (nightF > 0.45f) 2 else 1
                             m.endProg = 0f
                             m.debrisStep = 0
@@ -6540,6 +6885,31 @@ class SnowWallpaperService : WallpaperService() {
                     }
                 } else if (!draggingSnowman && snowmanScale > 0.35f) {
                     tryMeltSnowmanOnFire()
+                }
+                if (snowmanGiantLevel > 0 && snowmanGiantTimer > 0f && !collapsed && !standingUp && !snowmanSinking && !snowmanMelted) {
+                    snowmanGiantScale += (snowmanGiantTargetScale - snowmanGiantScale) * min(1f, dt * 7.5f)
+                    snowmanGiantTimer -= dt
+                    if (snowmanGiantTimer <= 4.0f) {
+                        val pCrack = ((4.0f - snowmanGiantTimer) / 4.0f).coerceIn(0f, 1f)
+                        snowmanStressCrack = pCrack
+                        wobbleV += sin(t * (20f + pCrack * 18f)) * (95f + pCrack * 260f) * dt
+                        if (Random.nextFloat() < dt * (2f + pCrack * 7f)) {
+                            emitSnowBurstAt(
+                                snowmanX + (Random.nextFloat() - 0.5f) * 26f * d * snowmanGiantScale,
+                                snowmanY - (20f + Random.nextFloat() * 34f) * d * snowmanGiantScale,
+                                1,
+                                42f * d
+                            )
+                        }
+                    } else {
+                        snowmanStressCrack = 0f
+                    }
+                    if (snowmanGiantTimer <= 0f && !draggingSnowman) {
+                        collapseSnowman(340f * d, 0f)
+                    }
+                } else if (snowmanGiantLevel == 0) {
+                    snowmanGiantScale += (1f - snowmanGiantScale) * min(1f, dt * 8f)
+                    snowmanStressCrack = 0f
                 }
 
                 if (!draggingSnowman && !snowmanSinking && !snowmanMelted && abs(snowmanIceSlideVx) > 2f * d) {
@@ -9223,7 +9593,7 @@ class SnowWallpaperService : WallpaperService() {
             val gy = snowmanY - snowmanJumpY
             val p = collapseP
             val q = p * p * (3f - 2f * p)
-            val sc = snowmanScale * snowmanSize
+            val sc = snowmanScale * snowmanSize * max(1f, snowmanGiantScale)
             val style = snowmanStyle
             val showSunglasses = nightF <= 0.45f
             val nightGlow = if (nightF > 0.45f) min(1f, (nightF - 0.45f) / 0.25f) else 0f
@@ -9513,21 +9883,30 @@ class SnowWallpaperService : WallpaperService() {
             }
             paint.style = Paint.Style.FILL
 
-            // Fissures de fracture pendant l'eclatement
-            if (!isRebuilding && q > 0.03f && q < 0.6f) {
-                val crackA = min(1f, q * 4f) * max(0f, 1f - max(0f, q - 0.25f) / 0.35f)
+            // Fissures de fracture pendant l'eclatement ou la surcharge d'un bonhomme geant
+            if (!isRebuilding && ((q > 0.03f && q < 0.6f) || snowmanStressCrack > 0.02f)) {
+                val shatterA = if (q > 0.03f && q < 0.6f) min(1f, q * 4f) * max(0f, 1f - max(0f, q - 0.25f) / 0.35f) else 0f
+                val crackA = max(shatterA, snowmanStressCrack)
                 paint.style = Paint.Style.STROKE
-                paint.strokeWidth = 1.35f * d
+                paint.strokeWidth = (1.35f + snowmanStressCrack * 0.55f) * d
                 paint.color = withAlpha(lineC, (crackA * 0.95f * 255f).toInt().coerceIn(0, 255))
                 path.reset()
                 path.moveTo(bcx - 7f * d, bcy - ry * 0.75f)
                 path.lineTo(bcx - 2f * d, bcy - ry * 0.15f)
                 path.lineTo(bcx + 5f * d, bcy + ry * 0.28f)
-                path.moveTo(bcx + 4f * d, bcy - ry * 0.55f)
-                path.lineTo(bcx - 1f * d, bcy - ry * 0.1f)
-                path.moveTo(mcx + 4f * d, mcy - mry * 0.65f)
-                path.lineTo(mcx - 1.5f * d, mcy - mry * 0.05f)
-                path.lineTo(mcx + 3f * d, mcy + mry * 0.4f)
+                if (crackA > 0.28f) {
+                    path.moveTo(bcx + 4f * d, bcy - ry * 0.55f)
+                    path.lineTo(bcx - 1f * d, bcy - ry * 0.1f)
+                    path.moveTo(mcx + 4f * d, mcy - mry * 0.65f)
+                    path.lineTo(mcx - 1.5f * d, mcy - mry * 0.05f)
+                    path.lineTo(mcx + 3f * d, mcy + mry * 0.4f)
+                }
+                if (snowmanStressCrack > 0.55f) {
+                    path.moveTo(bcx - 2f * d, bcy - ry * 0.15f)
+                    path.lineTo(bcx - 8f * d, bcy + ry * 0.35f)
+                    path.moveTo(mcx - 1.5f * d, mcy - mry * 0.05f)
+                    path.lineTo(mcx - 7f * d, mcy + mry * 0.28f)
+                }
                 c.drawPath(path, paint)
                 paint.style = Paint.Style.FILL
             }
@@ -13429,6 +13808,8 @@ class SnowWallpaperService : WallpaperService() {
                 val savedStyle = snowmanStyle
                 val savedScale = snowmanScale
                 val savedSize = snowmanSize
+                val savedGiantScale = snowmanGiantScale
+                val savedStressCrack = snowmanStressCrack
                 try {
                     for (m in elfSnowmen) {
                         val gy = this.h - 4f * d - pileAt(m.x)
@@ -13441,6 +13822,8 @@ class SnowWallpaperService : WallpaperService() {
                         snowmanStyle = if (m.style == savedStyle) pickElfSnowmanStyle() else m.style
                         snowmanScale = 1f
                         snowmanSize = savedSize
+                        snowmanGiantScale = max(1f, m.giantScale)
+                        snowmanStressCrack = m.stressCrack
 
                         when (m.endMode) {
                             1 -> {
@@ -13599,6 +13982,8 @@ class SnowWallpaperService : WallpaperService() {
                     snowmanStyle = savedStyle
                     snowmanScale = savedScale
                     snowmanSize = savedSize
+                    snowmanGiantScale = savedGiantScale
+                    snowmanStressCrack = savedStressCrack
                 }
             }
             paint.colorFilter = null
@@ -16521,7 +16906,31 @@ class SnowWallpaperService : WallpaperService() {
             val u = ((x - leftX) / (rightX - leftX)).coerceIn(0f, 1f)
             val arc = 4f * u * (1f - u)
             val bounce = chairliftCableBounce * sin(t * 20f + u * PI.toFloat()) * 2.2f * d * arc
-            return anchor + sag * arc + bounce
+            var extra = 0f
+            if (chairCableDragging) {
+                val px = chairCableDragX
+                val pull = chairCableDragPull
+                val shape = if (x <= px) {
+                    ((x - leftX) / max(1f, px - leftX)).coerceIn(0f, 1f)
+                } else {
+                    ((rightX - x) / max(1f, rightX - px)).coerceIn(0f, 1f)
+                }
+                val taut = shape.pow(0.9f)
+                val slingRatio = max(0f, (abs(pull) - 38f * d) / (46f * d))
+                val tremor = if (slingRatio > 0f) {
+                    sin(t * 48f + u * 18f) * 1.1f * d * slingRatio * taut
+                } else {
+                    0f
+                }
+                extra = pull * taut + tremor
+            } else if (chairCableWaveActive) {
+                val dist = abs(x - chairCableWaveX)
+                val cWave = 540f * d
+                val front = ((chairCableWaveAge * cWave - dist) / (72f * d)).coerceIn(0f, 1f)
+                val decay = exp(-chairCableWaveAge * 2.15f)
+                extra = chairCableWaveAmp * decay * cos(chairCableWaveAge * 30f - dist / (58f * d)) * front * max(0.2f, arc)
+            }
+            return anchor + sag * arc + bounce + extra
         }
 
         private fun chairliftNextGap(): Float {
@@ -16716,6 +17125,16 @@ class SnowWallpaperService : WallpaperService() {
         private fun updateChairlift(dt: Float) {
             if (!chairliftOn || w == 0) return
             chairliftCableBounce = max(0f, chairliftCableBounce - dt * 2.4f)
+            if (chairCableDragCreakCd > 0f) {
+                chairCableDragCreakCd = max(0f, chairCableDragCreakCd - dt)
+            }
+            if (chairCableWaveActive) {
+                chairCableWaveAge += dt
+                if (chairCableWaveAge > 2.4f || abs(chairCableWaveAmp * exp(-chairCableWaveAge * 2.15f)) < 0.35f * d) {
+                    chairCableWaveActive = false
+                    chairCableWaveAmp = 0f
+                }
+            }
 
             if (chairliftDir == 2 && chairliftBatchLeft <= 0 && chairliftChairs.isEmpty()) {
                 chairliftActiveDir = -chairliftActiveDir
@@ -16766,6 +17185,53 @@ class SnowWallpaperService : WallpaperService() {
 
                 ch.skiVel += (-18.0f * (ch.skiSwing - ch.swingAng * 0.65f) - 2.8f * ch.skiVel) * dt
                 ch.skiSwing = (ch.skiSwing + ch.skiVel * dt).coerceIn(-0.62f, 0.62f)
+
+                // Elastic traveling cable wave shakes each chair & sheds snow as the crest arrives!
+                if (chairCableWaveActive && !ch.waveHit) {
+                    val dist = abs(ch.x - chairCableWaveX)
+                    val waveFront = chairCableWaveAge * 540f * d
+                    if (dist <= waveFront) {
+                        ch.waveHit = true
+                        val power = min(1.4f, (abs(chairCableWaveAmp) / (28f * d)) * exp(-chairCableWaveAge * 1.1f))
+                        val pushDir = if (ch.x >= chairCableWaveX) 1f else -1f
+                        ch.swingVel += pushDir * (2.2f + power * 2.4f)
+                        ch.skiVel += pushDir * (2.5f + power * 2.6f)
+                        ch.laughTimer = max(ch.laughTimer, 1.45f)
+                        if (ch.snowCap > 0.1f || ch.frosted) {
+                            val seatY = chairliftCableY(ch.x) + 32f * (elfScale * 0.92f).coerceIn(0.76f, 1.18f) * d
+                            emitSnowBurstAt(ch.x, seatY - 4f * d, if (ch.frosted) 10 else 6, (54f + power * 36f) * d)
+                            ch.snowCap = max(0f, ch.snowCap - 0.35f)
+                            if (chairSnowDrops.size < 58 && (ch.frosted || power > 0.65f)) {
+                                val drops = if (ch.frosted) 2 else 1
+                                for (k in 0 until drops) {
+                                    if (chairSnowDrops.size >= 60) break
+                                    chairSnowDrops.add(
+                                        ChairSnowDrop(
+                                            x = ch.x + (Random.nextFloat() - 0.5f) * 22f * d,
+                                            y = seatY,
+                                            vx = (Random.nextFloat() - 0.5f) * 32f * d,
+                                            vy = (16f + Random.nextFloat() * 28f) * d,
+                                            r = (2.0f + Random.nextFloat() * 1.8f) * d,
+                                            maxLife = 4.5f
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Chair upward recoil hop physics (from slingshot release!)
+                if (ch.hopY != 0f || ch.hopVy != 0f) {
+                    var hy = ch.hopY + ch.hopVy * dt
+                    var hvy = ch.hopVy + (-140f * hy - 12f * ch.hopVy) * dt
+                    if (abs(hy) < 0.25f && abs(hvy) < 4f) {
+                        hy = 0f
+                        hvy = 0f
+                    }
+                    ch.hopY = hy
+                    ch.hopVy = hvy
+                }
 
                 val wf = max(1f, w.toFloat())
                 val prog = if (ch.dir > 0) ch.x / wf else 1f - ch.x / wf
@@ -16828,7 +17294,7 @@ class SnowWallpaperService : WallpaperService() {
                         pe.x += pe.vx * dt
                         pe.y += pe.vy * dt
                         pe.swayAng = sin(t * 10f + pe.rider.phase) * 0.25f
-                        if (pe.stateTimer >= 0.42f || gy - pe.y < 110f * d) {
+                        if ((pe.stateTimer >= 0.42f && pe.vy >= -25f * d) || (pe.vy > 0f && gy - pe.y < 110f * d)) {
                             pe.state = "parachute"
                             pe.stateTimer = 0f
                             pe.vy = min(pe.vy, 68f * d)
@@ -16955,20 +17421,27 @@ class SnowWallpaperService : WallpaperService() {
             for (pass in 0..1) {
                 val yOff = if (pass == 0) 0f else -0.7f * d
                 if (pass == 0) {
-                    paint.color = if (nightF > 0.45f) Color.argb(224, 51, 65, 85) else Color.argb(184, 30, 41, 59)
-                    paint.strokeWidth = max(1.3f, 1.85f * d)
+                    val slingHot = chairCableDragging && chairCableDragPull >= 46f * d
+                    paint.color = if (slingHot) {
+                        Color.argb(235, 251, 191, 36)
+                    } else if (nightF > 0.45f) {
+                        Color.argb(224, 51, 65, 85)
+                    } else {
+                        Color.argb(184, 30, 41, 59)
+                    }
+                    paint.strokeWidth = max(1.3f, (if (slingHot) 2.15f else 1.85f) * d)
                 } else {
                     paint.color = if (nightF > 0.45f) Color.argb(87, 186, 214, 245) else Color.argb(115, 255, 255, 255)
                     paint.strokeWidth = max(0.6f, 0.8f * d)
                 }
                 path.reset()
-                if (chairliftCableBounce < 0.008f) {
+                if (!chairCableDragging && !chairCableWaveActive && chairliftCableBounce < 0.008f) {
                     path.moveTo(0f, anchorY + yOff)
                     path.lineTo(leftX, anchorY + yOff)
                     path.quadTo((leftX + rightX) * 0.5f, anchorY + sag * 2f + yOff, rightX, anchorY + yOff)
                     path.lineTo(wf, anchorY + yOff)
                 } else {
-                    val steps = 18
+                    val steps = if (chairCableDragging || chairCableWaveActive) 28 else 18
                     path.moveTo(0f, anchorY + yOff)
                     for (s in 0..steps) {
                         val px = leftX + (s / steps.toFloat()) * (rightX - leftX)
@@ -17031,7 +17504,7 @@ class SnowWallpaperService : WallpaperService() {
 
             // 3. Hanging chairlift seats with riders, dangling skis, goggles, cocoa & safety bar
             for (ch in chairliftChairs) {
-                val cableY = chairliftCableY(ch.x)
+                val cableY = chairliftCableY(ch.x) + ch.hopY
                 val isDuo = ch.riders.size == 2
                 val benchW = if (isDuo) 44f else 28f
                 val dir = ch.dir.toFloat()

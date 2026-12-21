@@ -498,6 +498,9 @@ interface ChairliftChair {
   laughTimer: number;
   seed: number;
   snowCap: number;
+  hopY?: number;
+  hopVy?: number;
+  waveHit?: boolean;
 }
 
 interface ChairSnowDrop {
@@ -696,6 +699,11 @@ interface ElfSnowman {
   standingUp?: boolean;
   collapseP?: number;
   collapseWait?: number;
+  giantLevel?: number;
+  giantScale?: number;
+  giantTargetScale?: number;
+  giantTimer?: number;
+  stressCrack?: number;
 }
 
 interface Icicle {
@@ -958,6 +966,11 @@ export class SnowEngine {
   private waterSplashes: WaterSplash[] = [];
   private snowmanJumpVy = 0;
   private lastSnowmanTapMs = 0;
+  private snowmanGiantLevel = 0;
+  private snowmanGiantScale = 1;
+  private snowmanGiantTargetScale = 1;
+  private snowmanGiantTimer = 0;
+  private snowmanStressCrack = 0;
 
   // Christmas audio & vibrations
   private audio = new CozyAudio();
@@ -1138,6 +1151,16 @@ export class SnowEngine {
   private chairliftEmptyStreak = 0;
   private chairliftWheelPhase = 0;
   private chairliftCableBounce = 0;
+  private chairCableDragging = false;
+  private chairCableDragX = 0;
+  private chairCableDragY = 0;
+  private chairCableDragBaseY = 0;
+  private chairCableDragPull = 0;
+  private chairCableDragCreakCd = 0;
+  private chairCableWaveActive = false;
+  private chairCableWaveX = 0;
+  private chairCableWaveAmp = 0;
+  private chairCableWaveAge = 0;
   private chairliftChairs: ChairliftChair[] = [];
   private chairSnowDrops: ChairSnowDrop[] = [];
   private draggingChairRider: ChairDragState | null = null;
@@ -1833,6 +1856,24 @@ export class SnowEngine {
           return;
         }
       }
+      // Grab the chairlift haul cable directly to pluck it like a guitar string (or slingshot a rider!)
+      const leftX = 18 * this.d;
+      const rightX = Math.max(leftX + 10, this.w - 18 * this.d);
+      if (x >= leftX + 6 * this.d && x <= rightX - 6 * this.d) {
+        const cabY = this.chairliftCableY(x);
+        if (Math.abs(y - cabY) <= 18 * this.d) {
+          this.chairCableDragging = true;
+          this.chairCableDragX = x;
+          this.chairCableDragBaseY = cabY;
+          this.chairCableDragY = cabY;
+          this.chairCableDragPull = 0;
+          this.chairCableDragCreakCd = 0.08;
+          this.chairCableWaveActive = false;
+          this.audio.playCableCreak();
+          this.vibratePattern([10]);
+          return;
+        }
+      }
     }
 
     // Interactive tap on an active fishing hole / bobber -> ripples + instant bite!
@@ -1992,6 +2033,48 @@ export class SnowEngine {
       return;
     }
 
+    if (this.chairCableDragging) {
+      const leftX = 18 * this.d;
+      const rightX = Math.max(leftX + 10, this.w - 18 * this.d);
+      const px = Math.max(leftX + 14 * this.d, Math.min(rightX - 14 * this.d, x));
+      // Rest cable Y (without active drag offset)
+      const anchor = this.chairliftAnchorY();
+      const sag = Math.min(26 * this.d, this.h * 0.032);
+      const u = Math.max(0, Math.min(1, (px - leftX) / (rightX - leftX)));
+      const baseY = anchor + sag * 4 * u * (1 - u);
+      const maxPullDown = Math.min(92 * this.d, this.h * 0.16);
+      const maxPullUp = 36 * this.d;
+      const rawPull = y - baseY;
+      const clampedPull = Math.max(-maxPullUp, Math.min(maxPullDown, rawPull));
+      const prevPull = this.chairCableDragPull;
+      this.chairCableDragX = px;
+      this.chairCableDragBaseY = baseY;
+      this.chairCableDragPull = clampedPull;
+      this.chairCableDragY = baseY + clampedPull;
+
+      // Subtle frost creak feedback as tension grows
+      if (Math.abs(clampedPull - prevPull) > 3.5 * this.d && this.chairCableDragCreakCd <= 0) {
+        this.chairCableDragCreakCd = 0.24;
+        this.audio.playCableCreak();
+        if (clampedPull >= 46 * this.d && prevPull < 46 * this.d) {
+          this.vibratePattern([18, 12, 18]);
+        }
+      }
+      // Nervous swing & frost dusting on nearby chairs while pulling taut
+      const tension = Math.min(1, Math.abs(clampedPull) / (46 * this.d));
+      if (tension > 0.35) {
+        for (const ch of this.chairliftChairs) {
+          const dist = Math.abs(ch.x - px);
+          if (dist < 140 * this.d) {
+            const wgt = 1 - dist / (140 * this.d);
+            ch.swingVel += (ch.x < px ? 1 : -1) * wgt * tension * 0.09;
+            ch.skiVel += Math.sin(this.t * 18 + ch.seed) * wgt * tension * 0.35;
+          }
+        }
+      }
+      return;
+    }
+
     if (this.draggingElf) {
       const e = this.draggingElf;
       const dx = x - this.elfDragLastX;
@@ -2138,6 +2221,87 @@ export class SnowEngine {
       }
       return;
     }
+    if (this.chairCableDragging) {
+      this.chairCableDragging = false;
+      const pull = this.chairCableDragPull;
+      const pullX = this.chairCableDragX;
+      const pullY = this.chairCableDragY;
+      this.chairCableDragPull = 0;
+      const absPull = Math.abs(pull);
+      const slingThreshold = 46 * this.d;
+      const isSlingshot = pull >= slingThreshold;
+      // Launch decaying elastic guitar-string wave traveling outward from pluck point
+      this.chairCableWaveActive = absPull > 4 * this.d;
+      this.chairCableWaveX = pullX;
+      this.chairCableWaveAmp = Math.max(-56 * this.d, Math.min(72 * this.d, pull * 0.72));
+      this.chairCableWaveAge = 0;
+      this.chairliftCableBounce = Math.max(this.chairliftCableBounce, Math.min(1.2, absPull / (30 * this.d)));
+      for (const ch of this.chairliftChairs) {
+        ch.waveHit = false;
+      }
+      // Snow puffs knocked loose from both side pulley wheels on release
+      if (absPull > 10 * this.d) {
+        const anchor = this.chairliftAnchorY();
+        this.emitSnowBurstAt(22 * this.d, anchor + 2 * this.d, isSlingshot ? 12 : 6, (isSlingshot ? 88 : 54) * this.d);
+        this.emitSnowBurstAt(this.w - 22 * this.d, anchor + 2 * this.d, isSlingshot ? 12 : 6, (isSlingshot ? 88 : 54) * this.d);
+        this.emitSnowBurstAt(pullX, pullY, isSlingshot ? 16 : 8, (isSlingshot ? 98 : 62) * this.d);
+        this.audio.playCableTwang(isSlingshot);
+      }
+      // Slingshot launch: if pulled very low, recoil nearest occupied chair upward & catapult one rider into parachute!
+      if (isSlingshot) {
+        let bestCh: ChairliftChair | null = null;
+        let bestDist = Math.max(this.w * 0.52, 230 * this.d);
+        for (const ch of this.chairliftChairs) {
+          if (ch.frosted || ch.riders.length === 0) continue;
+          const dist = Math.abs(ch.x - pullX);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestCh = ch;
+          }
+        }
+        if (bestCh) {
+          const chScale = Math.max(0.76, Math.min(1.18, this.elfScale * 0.92)) * this.d;
+          const riderIdx = bestCh.riders.length - 1;
+          const rider = bestCh.riders.splice(riderIdx, 1)[0];
+          const anchorPos = this.chairRiderWorldAnchor(bestCh, riderIdx, chScale);
+          bestCh.hopVy = -Math.min(230 * this.d, (160 + pull * 0.8) * this.d);
+          bestCh.swingVel += (bestCh.x < pullX ? -1 : 1) * 3.8;
+          bestCh.skiVel += 4.2;
+          bestCh.laughTimer = 2.0;
+          bestCh.snowCap = Math.max(0, bestCh.snowCap - 0.65);
+          this.emitSnowBurstAt(bestCh.x, anchorPos.y, 16, 102 * this.d);
+          this.emitFunPopups(anchorPos.x, anchorPos.y - 16 * chScale, 6, true);
+          if (this.parachuteElves.length >= 10) {
+            const dropIdx = this.parachuteElves.findIndex((p) => p.state === 'landed' || p.state === 'walk');
+            this.parachuteElves.splice(dropIdx >= 0 ? dropIdx : 0, 1);
+          }
+          const launchDir = Math.sign(bestCh.x - pullX || bestCh.dir);
+          this.parachuteElves.push({
+            rider,
+            dir: bestCh.dir,
+            x: anchorPos.x,
+            y: anchorPos.y - 8 * chScale,
+            vx: (launchDir * (28 + Math.random() * 24) + bestCh.dir * 16) * this.d,
+            vy: -Math.min(340 * this.d, (215 + pull * 1.45) * this.d),
+            scale: chScale,
+            state: 'fall',
+            stateTimer: -0.22, // gives a clean upward comic arc before umbrella pops open!
+            swayAng: 0,
+            swayVel: launchDir * 2.2,
+            chuteOpen: 0,
+            starTimer: 0,
+            walkDir: anchorPos.x < this.w * 0.5 ? -1 : 1,
+          });
+          this.audio.playElfGiggle();
+          this.vibratePattern([28, 18, 22, 18]);
+        } else {
+          this.vibratePattern([20, 14]);
+        }
+      } else if (absPull > 10 * this.d) {
+        this.vibratePattern([14]);
+      }
+      return;
+    }
     if (this.draggingElfSnowman) {
       const m = this.draggingElfSnowman;
       this.draggingElfSnowman = null;
@@ -2207,7 +2371,11 @@ export class SnowEngine {
             this.snowmanIceSlideVx = 0;
             this.snowmanIceSpin = 0;
             this.emitSnowmanPowder(5, 0);
-          } else if (!this.trySplashSnowmanInHole(180 * this.d) && !this.tryMeltSnowmanOnFire()) {
+          } else if (
+            !this.tryMergeMainSnowmanWithElf() &&
+            !this.trySplashSnowmanInHole(180 * this.d) &&
+            !this.tryMeltSnowmanOnFire()
+          ) {
             this.trySlideSnowmanOnRink(180 * this.d, true);
           }
         }
@@ -2311,6 +2479,9 @@ export class SnowEngine {
   }
 
   private handleElfSnowmanLand(m: ElfSnowman, impactVy: number): boolean {
+    if (this.tryMergeElfSnowmanWithOthers(m)) {
+      return true;
+    }
     const snowGroundY = this.h - 4 * this.d - this.pileAt(m.x);
     const giftTop = this.giftSurfaceYAt(m.x);
     if (giftTop !== null) {
@@ -2599,23 +2770,110 @@ export class SnowEngine {
       }
   }
 
+  private tryMergeMainSnowmanWithElf(): boolean {
+    if (!this.snowmanOn || this.collapsed || this.standingUp || this.snowmanSinking || this.snowmanMelted || this.snowmanScale < 0.35) {
+      return false;
+    }
+    const hitW = 46 * this.d * this.snowmanSize * Math.max(1, this.snowmanGiantScale * 0.85);
+    for (let i = this.elfSnowmen.length - 1; i >= 0; i--) {
+      const m = this.elfSnowmen[i];
+      if (m.endMode !== 0 || m.collapsed || m.standingUp) continue;
+      if (Math.abs(m.x - this.snowmanX) <= hitW) {
+        const addedLevels = 1 + (m.giantLevel ?? 0);
+        this.elfSnowmen.splice(i, 1);
+        this.snowmanGiantLevel = Math.min(3, this.snowmanGiantLevel + addedLevels);
+        this.snowmanGiantTargetScale = Math.min(2.15, 1.48 + 0.24 * this.snowmanGiantLevel);
+        this.snowmanGiantTimer = 10.0;
+        this.snowmanStressCrack = 0;
+        this.wobbleV = (Math.random() < 0.5 ? 1 : -1) * 160;
+        this.snowmanJumpY = 0;
+        this.snowmanJumpVy = 0;
+        this.breakOnLand = false;
+        this.emitSnowBurstAt(this.snowmanX, this.snowmanY - 34 * this.d * this.snowmanSize, 22, 118 * this.d);
+        this.emitFunPopups(this.snowmanX, this.snowmanY - 58 * this.d * this.snowmanSize * this.snowmanGiantTargetScale, 6, true);
+        this.audio.playSnowThump(true);
+        this.vibratePattern([26, 20, 32]);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private tryMergeElfSnowmanWithOthers(m: ElfSnowman): boolean {
+    if (!this.snowmanOn || m.endMode !== 0 || m.collapsed || m.standingUp) return false;
+    const hitW = 46 * this.d * this.snowmanSize * Math.max(1, (m.giantScale ?? 1) * 0.85);
+    // 1. Check dropping onto the main snowman
+    if (!this.collapsed && !this.standingUp && !this.snowmanSinking && !this.snowmanMelted && this.snowmanScale >= 0.35) {
+      if (Math.abs(m.x - this.snowmanX) <= hitW) {
+        const idx = this.elfSnowmen.indexOf(m);
+        if (idx >= 0) this.elfSnowmen.splice(idx, 1);
+        const addedLevels = 1 + (m.giantLevel ?? 0);
+        this.snowmanGiantLevel = Math.min(3, this.snowmanGiantLevel + addedLevels);
+        this.snowmanGiantTargetScale = Math.min(2.15, 1.48 + 0.24 * this.snowmanGiantLevel);
+        this.snowmanGiantTimer = 10.0;
+        this.snowmanStressCrack = 0;
+        this.wobbleV = (Math.random() < 0.5 ? 1 : -1) * 160;
+        this.emitSnowBurstAt(this.snowmanX, this.snowmanY - 34 * this.d * this.snowmanSize, 22, 118 * this.d);
+        this.emitFunPopups(this.snowmanX, this.snowmanY - 58 * this.d * this.snowmanSize * this.snowmanGiantTargetScale, 6, true);
+        this.audio.playSnowThump(true);
+        this.vibratePattern([26, 20, 32]);
+        return true;
+      }
+    }
+    // 2. Check dropping onto another elf-built snowman
+    for (let i = this.elfSnowmen.length - 1; i >= 0; i--) {
+      const target = this.elfSnowmen[i];
+      if (target === m || target.endMode !== 0 || target.collapsed || target.standingUp) continue;
+      if (Math.abs(m.x - target.x) <= hitW) {
+        const idx = this.elfSnowmen.indexOf(m);
+        if (idx >= 0) this.elfSnowmen.splice(idx, 1);
+        const addedLevels = 1 + (m.giantLevel ?? 0);
+        target.giantLevel = Math.min(3, (target.giantLevel ?? 0) + addedLevels);
+        target.giantTargetScale = Math.min(2.15, 1.48 + 0.24 * target.giantLevel);
+        target.giantTimer = 10.0;
+        target.stressCrack = 0;
+        target.life = 0; // keep alive for full 10s giant countdown
+        target.lean = (Math.random() < 0.5 ? 1 : -1) * 10;
+        const gy = target.y ?? (this.h - 4 * this.d - this.pileAt(target.x));
+        this.emitSnowBurstAt(target.x, gy - 34 * this.d * this.snowmanSize, 22, 118 * this.d);
+        this.emitFunPopups(target.x, gy - 58 * this.d * this.snowmanSize * target.giantTargetScale, 6, true);
+        this.audio.playSnowThump(true);
+        this.vibratePattern([26, 20, 32]);
+        return true;
+      }
+    }
+    return false;
+  }
+
   private collapseSnowman(impactSpeed = 0, dirHint = 0) {
+    const giantMul = Math.max(1, this.snowmanGiantScale);
     this.collapsed = true;
     this.standingUp = false;
     this.collapseP = 0;
     this.collapseWait = 0;
+    this.snowmanGiantLevel = 0;
+    this.snowmanGiantScale = 1;
+    this.snowmanGiantTargetScale = 1;
+    this.snowmanGiantTimer = 0;
+    this.snowmanStressCrack = 0;
     if (this.snowmanOn && this.w > 0) {
       this.emitSnowmanCollapseDebris(
         this.snowmanX,
         this.snowmanY,
-        Math.max(0.5, this.snowmanScale * this.snowmanSize),
-        impactSpeed,
+        Math.max(0.5, this.snowmanScale * this.snowmanSize * giantMul),
+        Math.max(impactSpeed, giantMul > 1.2 ? 320 * this.d : 0),
         dirHint
       );
+      if (giantMul > 1.2) {
+        this.emitSnowBurstAt(this.snowmanX, this.snowmanY - 36 * this.d * this.snowmanSize, 28, 138 * this.d);
+        this.audio.playSnowThump(true);
+        this.vibratePattern([38, 22, 28]);
+      }
     }
   }
 
   private collapseElfSnowman(m: ElfSnowman, impactSpeed = 0, dirHint = 0) {
+    const giantMul = Math.max(1, m.giantScale ?? 1);
     m.collapsed = true;
     m.standingUp = false;
     m.collapseP = 0;
@@ -2623,9 +2881,25 @@ export class SnowEngine {
     m.breakOnLand = false;
     m.vx = 0;
     m.lean = 0;
+    m.giantLevel = 0;
+    m.giantScale = 1;
+    m.giantTargetScale = 1;
+    m.giantTimer = 0;
+    m.stressCrack = 0;
     if (this.snowmanOn && this.w > 0) {
       const gy = m.y ?? (this.h - 4 * this.d - this.pileAt(m.x));
-      this.emitSnowmanCollapseDebris(m.x, gy, Math.max(0.5, this.snowmanSize), impactSpeed, dirHint);
+      this.emitSnowmanCollapseDebris(
+        m.x,
+        gy,
+        Math.max(0.5, this.snowmanSize * giantMul),
+        Math.max(impactSpeed, giantMul > 1.2 ? 320 * this.d : 0),
+        dirHint
+      );
+      if (giantMul > 1.2) {
+        this.emitSnowBurstAt(m.x, gy - 36 * this.d * this.snowmanSize, 28, 138 * this.d);
+        this.audio.playSnowThump(true);
+        this.vibratePattern([38, 22, 28]);
+      }
     }
   }
 
@@ -6674,8 +6948,30 @@ export class SnowEngine {
           m.lean += (0 - m.lean) * Math.min(1, 8 * dt);
           if (Math.abs(m.lean) < 0.2) m.lean = 0;
         }
-        // After 30 seconds: melt in the sun (day), break apart gradually at night (never while held!)
-        if (m !== this.draggingElfSnowman && m.life >= 30) {
+        // Giant overload timer: swells up, trembles/cracks for final 4s, then breaks apart at 10s!
+        if ((m.giantLevel ?? 0) > 0 && (m.giantTimer ?? 0) > 0) {
+          const curGs = m.giantScale ?? 1;
+          const targetGs = m.giantTargetScale ?? 1;
+          m.giantScale = curGs + (targetGs - curGs) * Math.min(1, dt * 7.5);
+          m.giantTimer = (m.giantTimer ?? 0) - dt;
+          if (m.giantTimer <= 4.0) {
+            const pCrack = Math.min(1, Math.max(0, (4.0 - m.giantTimer) / 4.0));
+            m.stressCrack = pCrack;
+            m.lean += Math.sin(this.t * (20 + pCrack * 18)) * (0.28 + pCrack * 0.65) * 6 * dt;
+            if (Math.random() < dt * (2 + pCrack * 7)) {
+              const mgy = m.y ?? (this.h - 4 * this.d - this.pileAt(m.x));
+              this.emitSnowBurstAt(m.x + (Math.random() - 0.5) * 24 * this.d * m.giantScale, mgy - (18 + Math.random() * 28) * this.d * m.giantScale, 1, 38 * this.d);
+            }
+          } else {
+            m.stressCrack = 0;
+          }
+          if (m.giantTimer <= 0 && m !== this.draggingElfSnowman) {
+            this.collapseElfSnowman(m, 340 * this.d, 0);
+            continue;
+          }
+        }
+        // After 30 seconds: melt in the sun (day), break apart gradually at night (never while held or giant!)
+        if (m !== this.draggingElfSnowman && (m.giantLevel ?? 0) === 0 && m.life >= 30) {
           m.endMode = this.nightF > 0.45 ? 2 : 1;
           m.endProg = 0;
           m.debrisStep = 0;
@@ -7802,6 +8098,33 @@ export class SnowEngine {
         }
       } else if (!this.draggingSnowman && this.snowmanScale > 0.35) {
         this.tryMeltSnowmanOnFire();
+      }
+
+      // Main giant snowman overload: swells, trembles/cracks for final 4s, then breaks apart at 10s!
+      if (this.snowmanGiantLevel > 0 && this.snowmanGiantTimer > 0 && !this.collapsed && !this.standingUp && !this.snowmanSinking && !this.snowmanMelted) {
+        this.snowmanGiantScale += (this.snowmanGiantTargetScale - this.snowmanGiantScale) * Math.min(1, dt * 7.5);
+        this.snowmanGiantTimer -= dt;
+        if (this.snowmanGiantTimer <= 4.0) {
+          const pCrack = Math.min(1, Math.max(0, (4.0 - this.snowmanGiantTimer) / 4.0));
+          this.snowmanStressCrack = pCrack;
+          this.wobbleV += Math.sin(this.t * (20 + pCrack * 18)) * (95 + pCrack * 260) * dt;
+          if (Math.random() < dt * (2 + pCrack * 7)) {
+            this.emitSnowBurstAt(
+              this.snowmanX + (Math.random() - 0.5) * 26 * this.d * this.snowmanGiantScale,
+              this.snowmanY - (20 + Math.random() * 34) * this.d * this.snowmanGiantScale,
+              1,
+              42 * this.d
+            );
+          }
+        } else {
+          this.snowmanStressCrack = 0;
+        }
+        if (this.snowmanGiantTimer <= 0 && !this.draggingSnowman) {
+          this.collapseSnowman(340 * this.d, 0);
+        }
+      } else if (this.snowmanGiantLevel === 0) {
+        this.snowmanGiantScale += (1 - this.snowmanGiantScale) * Math.min(1, dt * 8);
+        this.snowmanStressCrack = 0;
       }
 
       // Snowman playfully gliding & spinning across an active ice skating rink
@@ -10592,7 +10915,7 @@ export class SnowEngine {
     const gy = this.snowmanY - this.snowmanJumpY;
     const p = this.collapseP;
     const q = p * p * (3 - 2 * p);
-    const sc = this.snowmanScale * this.snowmanSize;
+    const sc = this.snowmanScale * this.snowmanSize * Math.max(1, this.snowmanGiantScale);
     const style = this.snowmanStyle;
     const showSunglasses = this.nightF <= 0.45;
     const nightGlow = this.nightF > 0.45 ? Math.min(1, (this.nightF - 0.45) / 0.25) : 0;
@@ -10868,20 +11191,29 @@ export class SnowEngine {
       c.stroke();
     }
 
-    // Jagged fracture cracks during initial shatter
-    if (!isRebuilding && q > 0.03 && q < 0.6) {
-      const crackA = Math.min(1, q * 4) * Math.max(0, 1 - Math.max(0, q - 0.25) / 0.35);
+    // Jagged fracture cracks during initial shatter OR giant snowman overload
+    if (!isRebuilding && ((q > 0.03 && q < 0.6) || this.snowmanStressCrack > 0.02)) {
+      const shatterA = q > 0.03 && q < 0.6 ? Math.min(1, q * 4) * Math.max(0, 1 - Math.max(0, q - 0.25) / 0.35) : 0;
+      const crackA = Math.max(shatterA, this.snowmanStressCrack);
       c.strokeStyle = rgbCss(lineColor, crackA * 0.95);
-      c.lineWidth = 1.35 * this.d;
+      c.lineWidth = (1.35 + this.snowmanStressCrack * 0.55) * this.d;
       c.beginPath();
       c.moveTo(bcx - 7 * this.d, bcy - ry * 0.75);
       c.lineTo(bcx - 2 * this.d, bcy - ry * 0.15);
       c.lineTo(bcx + 5 * this.d, bcy + ry * 0.28);
-      c.moveTo(bcx + 4 * this.d, bcy - ry * 0.55);
-      c.lineTo(bcx - 1 * this.d, bcy - ry * 0.1);
-      c.moveTo(mcx + 4 * this.d, mcy - mry * 0.65);
-      c.lineTo(mcx - 1.5 * this.d, mcy - mry * 0.05);
-      c.lineTo(mcx + 3 * this.d, mcy + mry * 0.4);
+      if (crackA > 0.28) {
+        c.moveTo(bcx + 4 * this.d, bcy - ry * 0.55);
+        c.lineTo(bcx - 1 * this.d, bcy - ry * 0.1);
+        c.moveTo(mcx + 4 * this.d, mcy - mry * 0.65);
+        c.lineTo(mcx - 1.5 * this.d, mcy - mry * 0.05);
+        c.lineTo(mcx + 3 * this.d, mcy + mry * 0.4);
+      }
+      if (this.snowmanStressCrack > 0.55) {
+        c.moveTo(bcx - 2 * this.d, bcy - ry * 0.15);
+        c.lineTo(bcx - 8 * this.d, bcy + ry * 0.35);
+        c.moveTo(mcx - 1.5 * this.d, mcy - mry * 0.05);
+        c.lineTo(mcx - 7 * this.d, mcy + mry * 0.28);
+      }
       c.stroke();
     }
 
@@ -13937,6 +14269,8 @@ export class SnowEngine {
       const savedStyle = this.snowmanStyle;
       const savedScale = this.snowmanScale;
       const savedSize = this.snowmanSize;
+      const savedGiantScale = this.snowmanGiantScale;
+      const savedStressCrack = this.snowmanStressCrack;
       try {
         for (const m of this.elfSnowmen) {
           const gy = this.h - 4 * this.d - this.pileAt(m.x);
@@ -13949,6 +14283,8 @@ export class SnowEngine {
           this.snowmanStyle = m.style === savedStyle ? this.pickElfSnowmanStyle() : m.style;
           this.snowmanScale = 1;
           this.snowmanSize = savedSize;
+          this.snowmanGiantScale = Math.max(1, m.giantScale ?? 1);
+          this.snowmanStressCrack = m.stressCrack ?? 0;
 
           if (m.endMode === 1) {
             // Hyper-realistic sunny melt: organic wet puddle, concentric ripples, dripping drops, soft slumping body & floating slush
@@ -14094,6 +14430,8 @@ export class SnowEngine {
         this.snowmanStyle = savedStyle;
         this.snowmanScale = savedScale;
         this.snowmanSize = savedSize;
+        this.snowmanGiantScale = savedGiantScale;
+        this.snowmanStressCrack = savedStressCrack;
       }
     }
 
@@ -16351,7 +16689,25 @@ export class SnowEngine {
     const u = Math.max(0, Math.min(1, (x - leftX) / (rightX - leftX)));
     const arc = 4 * u * (1 - u);
     const bounce = this.chairliftCableBounce * Math.sin(this.t * 20 + u * Math.PI) * 2.2 * this.d * arc;
-    return anchor + sag * arc + bounce;
+    let extra = 0;
+    if (this.chairCableDragging) {
+      const px = this.chairCableDragX;
+      const pull = this.chairCableDragPull;
+      const shape = x <= px
+        ? Math.max(0, Math.min(1, (x - leftX) / Math.max(1, px - leftX)))
+        : Math.max(0, Math.min(1, (rightX - x) / Math.max(1, rightX - px)));
+      const taut = Math.pow(shape, 0.9);
+      const slingRatio = Math.max(0, (Math.abs(pull) - 38 * this.d) / (46 * this.d));
+      const tremor = slingRatio > 0 ? Math.sin(this.t * 48 + u * 18) * 1.1 * this.d * slingRatio * taut : 0;
+      extra = pull * taut + tremor;
+    } else if (this.chairCableWaveActive) {
+      const dist = Math.abs(x - this.chairCableWaveX);
+      const cWave = 540 * this.d;
+      const front = Math.max(0, Math.min(1, (this.chairCableWaveAge * cWave - dist) / (72 * this.d)));
+      const decay = Math.exp(-this.chairCableWaveAge * 2.15);
+      extra = this.chairCableWaveAmp * decay * Math.cos(this.chairCableWaveAge * 30 - dist / (58 * this.d)) * front * Math.max(0.2, arc);
+    }
+    return anchor + sag * arc + bounce + extra;
   }
 
   private chairliftNextGap(): number {
@@ -16542,6 +16898,16 @@ export class SnowEngine {
     if (!this.chairliftOn || this.w === 0) return;
     const d = this.d;
     this.chairliftCableBounce = Math.max(0, this.chairliftCableBounce - dt * 2.4);
+    if (this.chairCableDragCreakCd > 0) {
+      this.chairCableDragCreakCd = Math.max(0, this.chairCableDragCreakCd - dt);
+    }
+    if (this.chairCableWaveActive) {
+      this.chairCableWaveAge += dt;
+      if (this.chairCableWaveAge > 2.4 || Math.abs(this.chairCableWaveAmp * Math.exp(-this.chairCableWaveAge * 2.15)) < 0.35 * d) {
+        this.chairCableWaveActive = false;
+        this.chairCableWaveAmp = 0;
+      }
+    }
 
     // Direction handling for "Les deux" (switch only when haul line clears!)
     if (this.chairliftDir === 2 && this.chairliftBatchLeft <= 0 && this.chairliftChairs.length === 0) {
@@ -16597,6 +16963,52 @@ export class SnowEngine {
       ch.skiVel += (-18.0 * (ch.skiSwing - ch.swingAng * 0.65) - 2.8 * ch.skiVel) * dt;
       ch.skiSwing += ch.skiVel * dt;
       ch.skiSwing = Math.max(-0.62, Math.min(0.62, ch.skiSwing));
+
+      // Elastic traveling cable wave shakes each chair & sheds snow as the crest arrives!
+      if (this.chairCableWaveActive && !ch.waveHit) {
+        const dist = Math.abs(ch.x - this.chairCableWaveX);
+        const waveFront = this.chairCableWaveAge * 540 * d;
+        if (dist <= waveFront) {
+          ch.waveHit = true;
+          const power = Math.min(1.4, (Math.abs(this.chairCableWaveAmp) / (28 * d)) * Math.exp(-this.chairCableWaveAge * 1.1));
+          const pushDir = ch.x >= this.chairCableWaveX ? 1 : -1;
+          ch.swingVel += pushDir * (2.2 + power * 2.4);
+          ch.skiVel += pushDir * (2.5 + power * 2.6);
+          ch.laughTimer = Math.max(ch.laughTimer, 1.45);
+          if (ch.snowCap > 0.1 || ch.frosted) {
+            const seatY = this.chairliftCableY(ch.x) + 32 * Math.max(0.76, Math.min(1.18, this.elfScale * 0.92)) * d;
+            this.emitSnowBurstAt(ch.x, seatY - 4 * d, ch.frosted ? 10 : 6, (54 + power * 36) * d);
+            ch.snowCap = Math.max(0, ch.snowCap - 0.35);
+            if (this.chairSnowDrops.length < 58 && (ch.frosted || power > 0.65)) {
+              const drops = ch.frosted ? 2 : 1;
+              for (let k = 0; k < drops; k++) {
+                if (this.chairSnowDrops.length >= 60) break;
+                this.chairSnowDrops.push({
+                  x: ch.x + (Math.random() - 0.5) * 22 * d,
+                  y: seatY,
+                  vx: (Math.random() - 0.5) * 32 * d,
+                  vy: (16 + Math.random() * 28) * d,
+                  r: (2.0 + Math.random() * 1.8) * d,
+                  life: 0,
+                  maxLife: 4.5,
+                });
+              }
+            }
+          }
+        }
+      }
+
+      // Chair upward recoil hop physics (from slingshot release!)
+      if (ch.hopY || ch.hopVy) {
+        let hy = (ch.hopY ?? 0) + (ch.hopVy ?? 0) * dt;
+        let hvy = (ch.hopVy ?? 0) + (-140 * hy - 12 * (ch.hopVy ?? 0)) * dt;
+        if (Math.abs(hy) < 0.25 && Math.abs(hvy) < 4) {
+          hy = 0;
+          hvy = 0;
+        }
+        ch.hopY = hy;
+        ch.hopVy = hvy;
+      }
 
       // Safety bar smoothly raises mid-ride for 'barUp' riders
       const prog = ch.dir > 0 ? ch.x / Math.max(1, this.w) : 1 - ch.x / Math.max(1, this.w);
@@ -16660,7 +17072,7 @@ export class SnowEngine {
         pe.x += pe.vx * dt;
         pe.y += pe.vy * dt;
         pe.swayAng = Math.sin(this.t * 10 + pe.rider.phase) * 0.25;
-        if (pe.stateTimer >= 0.42 || gy - pe.y < 110 * d) {
+        if ((pe.stateTimer >= 0.42 && pe.vy >= -25 * d) || (pe.vy > 0 && gy - pe.y < 110 * d)) {
           pe.state = 'parachute';
           pe.stateTimer = 0;
           pe.vy = Math.min(pe.vy, 68 * d);
@@ -16773,20 +17185,23 @@ export class SnowEngine {
     for (let pass = 0; pass < 2; pass++) {
       const yOff = pass === 0 ? 0 : -0.7 * d;
       if (pass === 0) {
-        c.strokeStyle = nightF > 0.45 ? 'rgba(51, 65, 85, 0.88)' : 'rgba(30, 41, 59, 0.72)';
-        c.lineWidth = Math.max(1.3, 1.85 * d);
+        const slingHot = this.chairCableDragging && this.chairCableDragPull >= 46 * d;
+        c.strokeStyle = slingHot
+          ? 'rgba(251, 191, 36, 0.92)'
+          : nightF > 0.45 ? 'rgba(51, 65, 85, 0.88)' : 'rgba(30, 41, 59, 0.72)';
+        c.lineWidth = Math.max(1.3, (slingHot ? 2.15 : 1.85) * d);
       } else {
         c.strokeStyle = nightF > 0.45 ? 'rgba(186, 214, 245, 0.34)' : 'rgba(255, 255, 255, 0.45)';
         c.lineWidth = Math.max(0.6, 0.8 * d);
       }
       c.beginPath();
-      if (this.chairliftCableBounce < 0.008) {
+      if (!this.chairCableDragging && !this.chairCableWaveActive && this.chairliftCableBounce < 0.008) {
         c.moveTo(0, anchorY + yOff);
         c.lineTo(leftX, anchorY + yOff);
         c.quadraticCurveTo((leftX + rightX) * 0.5, anchorY + sag * 2 + yOff, rightX, anchorY + yOff);
         c.lineTo(this.w, anchorY + yOff);
       } else {
-        const steps = 18;
+        const steps = this.chairCableDragging || this.chairCableWaveActive ? 28 : 18;
         c.moveTo(0, anchorY + yOff);
         for (let s = 0; s <= steps; s++) {
           const px = leftX + (s / steps) * (rightX - leftX);
@@ -16854,7 +17269,7 @@ export class SnowEngine {
 
     // 3. Draw each hanging chairlift seat with riders, dangling skis, goggles, cocoa & safety bar
     for (const ch of this.chairliftChairs) {
-      const cableY = this.chairliftCableY(ch.x);
+      const cableY = this.chairliftCableY(ch.x) + (ch.hopY ?? 0);
       const isDuo = ch.riders.length === 2;
       const benchW = isDuo ? 44 : 28;
       const dir = ch.dir;

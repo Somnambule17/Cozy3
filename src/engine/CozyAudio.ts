@@ -391,4 +391,68 @@ export class CozyAudio {
       src.stop(t0 + 0.7);
     });
   }
+
+  public playCableCreak() {
+    this.withRunningCtx(false, (ctx, dest) => {
+      const t0 = ctx.currentTime + 0.008;
+      // Subtle taut frosty steel cable creak
+      const f0 = 210 + Math.random() * 55;
+      this.tone(ctx, dest, t0, 0, f0, 'sawtooth', 0.018, 0.09, f0 * 1.18);
+      this.tone(ctx, dest, t0, 0.02, f0 * 2.4, 'triangle', 0.012, 0.07, f0 * 2.1);
+    });
+  }
+
+  public playCableTwang(slingshot = false) {
+    this.withRunningCtx(false, (ctx, dest) => {
+      const t0 = ctx.currentTime + 0.008;
+      // Elastic "guitar string" twang scaled up when slingshotting a rider
+      const baseF = slingshot ? 96 : 128;
+      const peak = slingshot ? 0.14 : 0.085;
+      const dur = slingshot ? 0.68 : 0.46;
+      this.tone(ctx, dest, t0, 0, baseF * 1.38, 'triangle', peak, dur, baseF * 0.92);
+      this.tone(ctx, dest, t0, 0, baseF * 2.02, 'sine', peak * 0.55, dur * 0.75, baseF * 1.85);
+      this.tone(ctx, dest, t0, 0, baseF * 3.04, 'sine', peak * 0.25, dur * 0.45, baseF * 2.9);
+
+      if (slingshot) {
+        const src = ctx.createBufferSource();
+        src.buffer = this.getNoiseBuffer(ctx);
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.Q.setValueAtTime(1.5, t0);
+        bp.frequency.setValueAtTime(420, t0);
+        bp.frequency.exponentialRampToValueAtTime(1550, t0 + 0.16);
+        bp.frequency.exponentialRampToValueAtTime(360, t0 + 0.36);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.001, t0);
+        g.gain.exponentialRampToValueAtTime(0.11, t0 + 0.03);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.38);
+        src.connect(bp);
+        bp.connect(g);
+        g.connect(dest);
+        src.start(t0);
+        src.stop(t0 + 0.4);
+      }
+    });
+  }
+
+  public playSnowThump(heavy = false) {
+    this.withRunningCtx(false, (ctx, dest) => {
+      const t0 = ctx.currentTime + 0.008;
+      this.tone(ctx, dest, t0, 0, heavy ? 95 : 130, 'sine', heavy ? 0.22 : 0.15, heavy ? 0.32 : 0.18, 40);
+      const src = ctx.createBufferSource();
+      src.buffer = this.getNoiseBuffer(ctx);
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(heavy ? 760 : 520, t0);
+      lp.frequency.exponentialRampToValueAtTime(140, t0 + (heavy ? 0.42 : 0.22));
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(heavy ? 0.16 : 0.09, t0);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + (heavy ? 0.44 : 0.24));
+      src.connect(lp);
+      lp.connect(g);
+      g.connect(dest);
+      src.start(t0);
+      src.stop(t0 + (heavy ? 0.46 : 0.26));
+    });
+  }
 }
