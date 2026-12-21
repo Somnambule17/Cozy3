@@ -1468,7 +1468,7 @@ class MainActivity : Activity() {
         chairDirLbl.textSize = 15f
         chairDirLbl.setTextColor(cText)
         cChairlift.addView(chairDirLbl, lp(8, 4))
-        choiceGrid(cChairlift, "chairlift_dir", arrayOf("Gauche → Droite", "Droite → Gauche", "Les deux"), 3, 2)
+        choiceGrid(cChairlift, "chairlift_dir", arrayOf("Gauche → Droite", "Droite → Gauche", "Les deux"), 2, 2)
         note(cChairlift, "Les lutins skieurs traversent le haut de l'écran sur un télésiège légèrement balancé au vent, avec skis suspendus, lunettes colorées, buée froide et chocolat chaud. Touche un siège pour le balancer !")
 
         // Pere Noel & 15 Cloches / Grelots / Boules
