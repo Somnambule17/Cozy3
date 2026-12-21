@@ -1545,13 +1545,23 @@ class MainActivity : Activity() {
             val deptNorm = normalizeQuery(deptRaw)
             Thread {
                 try {
-                    val enc = URLEncoder.encode(q, "UTF-8")
+                    val enc = URLEncoder.encode(q, "UTF-8").replace("+", "%20")
                     val ccParam = if (cc.length == 2) "&countryCode=$cc" else ""
                     val countParam = if (deptNorm.isNotEmpty()) 30 else 15
                     val u = URL("https://geocoding-api.open-meteo.com/v1/search?name=$enc&count=$countParam&language=fr&format=json$ccParam")
                     val conn = u.openConnection() as HttpURLConnection
-                    conn.connectTimeout = 8000
-                    conn.readTimeout = 8000
+                    conn.requestMethod = "GET"
+                    conn.setRequestProperty("User-Agent", "CozyNeige/2.1")
+                    conn.connectTimeout = 10000
+                    conn.readTimeout = 10000
+                    val httpCode = conn.responseCode
+                    if (httpCode !in 200..299) {
+                        conn.disconnect()
+                        runOnUiThread {
+                            weatherStatusTv.text = "Erreur serveur météo (HTTP $httpCode)."
+                        }
+                        return@Thread
+                    }
                     val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
                     conn.disconnect()
                     val json = JSONObject(body)
@@ -1610,9 +1620,14 @@ class MainActivity : Activity() {
                             weatherResultsBox.addView(btn, lp(2, 2))
                         }
                     }
-                } catch (e: Throwable) {
+                } catch (e: SecurityException) {
                     runOnUiThread {
-                        weatherStatusTv.text = "Erreur réseau lors de la recherche."
+                        weatherStatusTv.text = "Permission Internet absente : recompile l'APK depuis GitHub."
+                    }
+                } catch (e: Throwable) {
+                    val detail = e.javaClass.simpleName
+                    runOnUiThread {
+                        weatherStatusTv.text = "Erreur réseau lors de la recherche ($detail)."
                     }
                 }
             }.start()

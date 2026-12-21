@@ -99,6 +99,7 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-feature android:name="android.software.live_wallpaper" android:required="true" />
               <uses-permission android:name="android.permission.VIBRATE" />
+              <uses-permission android:name="android.permission.INTERNET" />
               <application
                   android:label="@string/app_name"
                   android:icon="@mipmap/ic_launcher"
@@ -153,54 +154,12 @@ jobs:
                           android:startX="54" android:startY="0"
                           android:endX="54" android:endY="108"
                           android:type="linear">
-                          <item android:offset="0" android:color="#FF0A1A3A" />
-                          <item android:offset="1" android:color="#FF2F5189" />
+                          <item android:offset="0" android:color="#FF051329" />
+                          <item android:offset="0.55" android:color="#FF0B2748" />
+                          <item android:offset="1" android:color="#FF081C32" />
                       </gradient>
                   </aapt:attr>
               </path>
-              <path android:fillColor="#33FFF4D6" android:pathData="M69,28 a11,11 0 1,0 22,0 a11,11 0 1,0 -22,0 Z" />
-              <path android:fillColor="#FFFFF4D6" android:pathData="M73.5,28 a6.5,6.5 0 1,0 13.0,0 a6.5,6.5 0 1,0 -13.0,0 Z" />
-              <path android:fillColor="#CCFFFFFF" android:pathData="M17.1,20 a0.9,0.9 0 1,0 1.8,0 a0.9,0.9 0 1,0 -1.8,0 Z" />
-              <path android:fillColor="#CCFFFFFF" android:pathData="M33.3,12 a0.7,0.7 0 1,0 1.4,0 a0.7,0.7 0 1,0 -1.4,0 Z" />
-              <path android:fillColor="#CCFFFFFF" android:pathData="M91.2,14 a0.8,0.8 0 1,0 1.6,0 a0.8,0.8 0 1,0 -1.6,0 Z" />
-              <path android:fillColor="#CCFFFFFF" android:pathData="M75.4,36 a0.6,0.6 0 1,0 1.2,0 a0.6,0.6 0 1,0 -1.2,0 Z" />
-              <path android:fillColor="#CCFFFFFF" android:pathData="M13.3,48 a0.7,0.7 0 1,0 1.4,0 a0.7,0.7 0 1,0 -1.4,0 Z" />
-              <path android:fillColor="#CCFFFFFF" android:pathData="M95.3,56 a0.7,0.7 0 1,0 1.4,0 a0.7,0.7 0 1,0 -1.4,0 Z" />
-              <path android:fillColor="#CCFFFFFF" android:pathData="M25.4,34 a0.6,0.6 0 1,0 1.2,0 a0.6,0.6 0 1,0 -1.2,0 Z" />
-              <path android:fillColor="#CCFFFFFF" android:pathData="M59.4,10 a0.6,0.6 0 1,0 1.2,0 a0.6,0.6 0 1,0 -1.2,0 Z" />
-          </vector>
-          EOF
-
-          cat > app/src/main/res/drawable/ic_launcher_foreground.xml <<'EOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <vector xmlns:android="http://schemas.android.com/apk/res/android"
-              android:width="108dp"
-              android:height="108dp"
-              android:viewportWidth="108"
-              android:viewportHeight="108">
-              <path android:fillColor="#FFEAF2FF" android:pathData="M0,88 Q54,76 108,88 L108,108 L0,108 Z" />
-              <path android:strokeColor="#FF6B4A2B" android:strokeWidth="1.8" android:strokeLineCap="round" android:pathData="M44.5,56 L34,49" />
-              <path android:strokeColor="#FF6B4A2B" android:strokeWidth="1.8" android:strokeLineCap="round" android:pathData="M63.5,56 L74,49" />
-              <path android:fillColor="#FFF4F8FF" android:strokeColor="#FFB9CBE6" android:strokeWidth="0.8" android:pathData="M41,74 a13,13 0 1,0 26,0 a13,13 0 1,0 -26,0 Z" />
-              <path android:fillColor="#FFF4F8FF" android:strokeColor="#FFB9CBE6" android:strokeWidth="0.8" android:pathData="M44,55 a10,10 0 1,0 20,0 a10,10 0 1,0 -20,0 Z" />
-              <path android:fillColor="#FFF4F8FF" android:strokeColor="#FFB9CBE6" android:strokeWidth="0.8" android:pathData="M46.5,40 a7.5,7.5 0 1,0 15.0,0 a7.5,7.5 0 1,0 -15.0,0 Z" />
-              <path android:fillColor="#FF2A2F3A" android:pathData="M50.7,38.6 a0.9,0.9 0 1,0 1.8,0 a0.9,0.9 0 1,0 -1.8,0 Z" />
-              <path android:fillColor="#FF2A2F3A" android:pathData="M55.5,38.6 a0.9,0.9 0 1,0 1.8,0 a0.9,0.9 0 1,0 -1.8,0 Z" />
-              <path android:fillColor="#FFF28C28" android:pathData="M54,40.4 L61,41.6 L54,42.8 Z" />
-              <path android:fillColor="#FF2A2F3A" android:pathData="M53.0,52 a1.0,1.0 0 1,0 2.0,0 a1.0,1.0 0 1,0 -2.0,0 Z" />
-              <path android:fillColor="#FF2A2F3A" android:pathData="M53.0,56 a1.0,1.0 0 1,0 2.0,0 a1.0,1.0 0 1,0 -2.0,0 Z" />
-              <path android:fillColor="#FF2A2F3A" android:pathData="M53.0,60 a1.0,1.0 0 1,0 2.0,0 a1.0,1.0 0 1,0 -2.0,0 Z" />
-              <path android:fillColor="#FFD64550" android:pathData="M45.5,46.5 L62.5,46.5 Q63.5,46.5 63.5,47.5 L63.5,49 Q63.5,50 62.5,50 L45.5,50 Q44.5,50 44.5,49 L44.5,47.5 Q44.5,46.5 45.5,46.5 Z" />
-              <path android:fillColor="#FFD64550" android:pathData="M58,49 L62,49 L62.5,58 L58.5,58 Z" />
-              <path android:fillColor="#FF1E1E26" android:pathData="M43.5,31 L64.5,31 Q65.5,31 65.5,32 L65.5,33 Q65.5,34 64.5,34 L43.5,34 Q42.5,34 42.5,33 L42.5,32 Q42.5,31 43.5,31 Z" />
-              <path android:fillColor="#FF1E1E26" android:pathData="M47.5,22 L60.5,22 L60.5,31.5 L47.5,31.5 Z" />
-              <path android:fillColor="#FFD64550" android:pathData="M47.5,27.5 L60.5,27.5 L60.5,29.8 L47.5,29.8 Z" />
-              <path android:fillColor="#E6FFFFFF" android:pathData="M24.2,40 a1.8,1.8 0 1,0 3.6,0 a1.8,1.8 0 1,0 -3.6,0 Z" />
-              <path android:fillColor="#E6FFFFFF" android:pathData="M80.4,58 a1.6,1.6 0 1,0 3.2,0 a1.6,1.6 0 1,0 -3.2,0 Z" />
-              <path android:fillColor="#E6FFFFFF" android:pathData="M28.6,68 a1.4,1.4 0 1,0 2.8,0 a1.4,1.4 0 1,0 -2.8,0 Z" />
-              <path android:fillColor="#E6FFFFFF" android:pathData="M86.8,44 a1.2,1.2 0 1,0 2.4,0 a1.2,1.2 0 1,0 -2.4,0 Z" />
-              <path android:fillColor="#E6FFFFFF" android:pathData="M20.8,56 a1.2,1.2 0 1,0 2.4,0 a1.2,1.2 0 1,0 -2.4,0 Z" />
-              <path android:fillColor="#E6FFFFFF" android:pathData="M70.8,30 a1.2,1.2 0 1,0 2.4,0 a1.2,1.2 0 1,0 -2.4,0 Z" />
           </vector>
           EOF
 
@@ -211,14 +170,8 @@ jobs:
               android:height="108dp"
               android:viewportWidth="108"
               android:viewportHeight="108">
-              <path android:fillColor="#FF000000" android:pathData="M41,74 a13,13 0 1,0 26,0 a13,13 0 1,0 -26,0 Z" />
-              <path android:fillColor="#FF000000" android:pathData="M44,55 a10,10 0 1,0 20,0 a10,10 0 1,0 -20,0 Z" />
-              <path android:fillColor="#FF000000" android:pathData="M46.5,40 a7.5,7.5 0 1,0 15.0,0 a7.5,7.5 0 1,0 -15.0,0 Z" />
-              <path android:fillColor="#FF000000" android:pathData="M42.5,31 L65.5,31 L65.5,34 L42.5,34 Z" />
-              <path android:fillColor="#FF000000" android:pathData="M47.5,22 L60.5,22 L60.5,31.5 L47.5,31.5 Z" />
-              <path android:fillColor="#FF000000" android:pathData="M24.2,40 a1.8,1.8 0 1,0 3.6,0 a1.8,1.8 0 1,0 -3.6,0 Z" />
-              <path android:fillColor="#FF000000" android:pathData="M80.4,58 a1.6,1.6 0 1,0 3.2,0 a1.6,1.6 0 1,0 -3.2,0 Z" />
-              <path android:fillColor="#FF000000" android:pathData="M86.8,44 a1.2,1.2 0 1,0 2.4,0 a1.2,1.2 0 1,0 -2.4,0 Z" />
+              <path android:fillColor="#FF000000" android:pathData="M54,24 a24,24 0 1,0 0.01,0 Z" />
+              <path android:fillColor="#FF000000" android:pathData="M34,69 Q54,65 74,69 L77,78 Q54,82 31,78 Z" />
           </vector>
           EOF
 
@@ -226,7 +179,7 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
               <background android:drawable="@drawable/ic_launcher_background" />
-              <foreground android:drawable="@drawable/ic_launcher_foreground" />
+              <foreground android:drawable="@drawable/ic_launcher_art" />
               <monochrome android:drawable="@drawable/ic_launcher_monochrome" />
           </adaptive-icon>
           EOF
@@ -235,7 +188,7 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
               <background android:drawable="@drawable/ic_launcher_background" />
-              <foreground android:drawable="@drawable/ic_launcher_foreground" />
+              <foreground android:drawable="@drawable/ic_launcher_art" />
               <monochrome android:drawable="@drawable/ic_launcher_monochrome" />
           </adaptive-icon>
           EOF
