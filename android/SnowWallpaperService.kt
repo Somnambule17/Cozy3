@@ -90,7 +90,8 @@ class WeatherForecastDay(
     val cond: String,
     val tempMin: Float,
     val tempMax: Float,
-    val precipProb: Int
+    val precipProb: Int,
+    val precipSumMm: Float = -1f
 )
 
 class Flake(var x: Float, var y: Float, var r: Float, var vy: Float, var ph: Float) {
@@ -1716,6 +1717,7 @@ class SnowWallpaperService : WallpaperService() {
         private var weatherIsDay = true
         private var weatherFetchedMs = 0L
         @Volatile private var weatherFetching = false
+        private var weatherSource = "Météo-France"
         private var weatherForecastJson = ""
         @Volatile private var weatherForecastDays: List<WeatherForecastDay> = emptyList()
         private val thermoHitRect = RectF()
@@ -2886,6 +2888,7 @@ class SnowWallpaperService : WallpaperService() {
             weatherCloudCover = sp.getFloat("weather_cloud", 0f).coerceIn(0f, 100f)
             weatherWindKmh = sp.getFloat("weather_wind", 0f).coerceIn(0f, 120f)
             weatherIsDay = sp.getBoolean("weather_is_day", true)
+            weatherSource = sp.getString("weather_source", "Météo-France") ?: "Météo-France"
             weatherFetchedMs = sp.getLong("weather_fetched_ms", 0L)
             val fJson = sp.getString("weather_forecast_json", "") ?: ""
             if (fJson != weatherForecastJson) {
@@ -18326,17 +18329,38 @@ class SnowWallpaperService : WallpaperService() {
             val lon = weatherLon
             Thread {
                 try {
-                    val u = URL(
-                        "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
-                            "&current=temperature_2m,apparent_temperature,weather_code,is_day,cloud_cover,wind_speed_10m" +
-                            "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=4&timezone=auto"
-                    )
-                    val conn = u.openConnection() as HttpURLConnection
-                    conn.connectTimeout = 8000
-                    conn.readTimeout = 8000
-                    val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
-                    conn.disconnect()
-                    val root = JSONObject(body)
+                    var usedSource = "Météo-France"
+                    var body: String? = null
+                    try {
+                        val mfUrl = URL(
+                            "https://api.open-meteo.com/v1/meteofrance?latitude=$lat&longitude=$lon" +
+                                "&current=temperature_2m,apparent_temperature,weather_code,is_day,cloud_cover,wind_speed_10m" +
+                                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum&forecast_days=4&timezone=auto"
+                        )
+                        val mfConn = mfUrl.openConnection() as HttpURLConnection
+                        mfConn.connectTimeout = 8000
+                        mfConn.readTimeout = 8000
+                        if (mfConn.responseCode in 200..299) {
+                            body = BufferedReader(InputStreamReader(mfConn.inputStream)).use { it.readText() }
+                        }
+                        mfConn.disconnect()
+                    } catch (_: Throwable) {
+                        body = null
+                    }
+                    if (body.isNullOrEmpty()) {
+                        usedSource = "Open-Meteo"
+                        val u = URL(
+                            "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
+                                "&current=temperature_2m,apparent_temperature,weather_code,is_day,cloud_cover,wind_speed_10m" +
+                                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=4&timezone=auto"
+                        )
+                        val conn = u.openConnection() as HttpURLConnection
+                        conn.connectTimeout = 8000
+                        conn.readTimeout = 8000
+                        body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                        conn.disconnect()
+                    }
+                    val root = JSONObject(body!!)
                     val cur = root.getJSONObject("current")
                     val dailyJson = root.optJSONObject("daily")?.toString() ?: ""
                     val tempC = cur.optDouble("temperature_2m", weatherTempC.toDouble()).toFloat()
@@ -18374,6 +18398,7 @@ class SnowWallpaperService : WallpaperService() {
                         .putFloat("weather_cloud", cloud)
                         .putFloat("weather_wind", wind)
                         .putBoolean("weather_is_day", isDay)
+                        .putString("weather_source", usedSource)
                         .putString("weather_forecast_json", dailyJson)
                         .putLong("weather_fetched_ms", nowMs)
                         .apply()
@@ -18385,6 +18410,7 @@ class SnowWallpaperService : WallpaperService() {
                     weatherCloudCover = cloud
                     weatherWindKmh = wind
                     weatherIsDay = isDay
+                    weatherSource = usedSource
                     weatherFetchedMs = nowMs
                     weatherForecastJson = dailyJson
                     weatherForecastDays = parseWeatherForecast(dailyJson)
@@ -18952,6 +18978,7 @@ class SnowWallpaperService : WallpaperService() {
                 val mins = daily.optJSONArray("temperature_2m_min")
                 val maxs = daily.optJSONArray("temperature_2m_max")
                 val probs = daily.optJSONArray("precipitation_probability_max")
+                val sums = daily.optJSONArray("precipitation_sum")
                 val count = min(4, times.length())
                 val out = ArrayList<WeatherForecastDay>(count)
                 for (i in 0 until count) {
@@ -18960,7 +18987,8 @@ class SnowWallpaperService : WallpaperService() {
                     val tMin = mins?.optDouble(i, weatherTempC.toDouble())?.toFloat() ?: weatherTempC
                     val tMax = maxs?.optDouble(i, weatherTempC.toDouble())?.toFloat() ?: weatherTempC
                     val prob = (probs?.optInt(i, 0) ?: 0).coerceIn(0, 100)
-                    out.add(WeatherForecastDay(dt, cCode, weatherConditionFor(cCode), tMin, tMax, prob))
+                    val sumMm = if (sums != null && !sums.isNull(i)) sums.optDouble(i, -1.0).toFloat() else -1f
+                    out.add(WeatherForecastDay(dt, cCode, weatherConditionFor(cCode), tMin, tMax, prob, sumMm))
                 }
                 out
             } catch (_: Throwable) {
@@ -19064,7 +19092,7 @@ class SnowWallpaperService : WallpaperService() {
             paint.typeface = Typeface.DEFAULT
             paint.textSize = 11.5f * d
             paint.color = cityCol
-            c.drawText("${weatherLabelFor(weatherCode)} · $hh:$mm", left + 18f * d, top + 46f * d, paint)
+            c.drawText("${weatherLabelFor(weatherCode)} · $hh:$mm · $weatherSource", left + 18f * d, top + 46f * d, paint)
 
             // Refresh circle button
             val rbR = 15f * d
@@ -19166,8 +19194,19 @@ class SnowWallpaperService : WallpaperService() {
                     paint.textSize = 16.5f * d
                     c.drawText(weatherEmojiFor(day.cond, true), emojiX, ry + 27f * d, paint)
 
-                    // Rain/snow probability badge
-                    if (day.precipProb >= 10) {
+                    // Rain/snow badge (Météo-France mm accumulation or fallback %)
+                    if (day.precipSumMm >= 0.1f) {
+                        val bx = left + padIn + 128f * d
+                        val tenths = (day.precipSumMm * 10f + 0.5f).toInt()
+                        val mmTxt = "${tenths / 10},${tenths % 10}mm"
+                        rect.set(bx - 19f * d, ry + 14.5f * d, bx + 19f * d, ry + 29.5f * d)
+                        paint.color = badgeBg
+                        c.drawRoundRect(rect, 8f * d, 8f * d, paint)
+                        paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                        paint.textSize = 8.4f * d
+                        paint.color = badgeTxt
+                        c.drawText(mmTxt, bx, ry + 25f * d, paint)
+                    } else if (day.precipProb >= 10) {
                         val bx = left + padIn + 128f * d
                         rect.set(bx - 16f * d, ry + 14.5f * d, bx + 16f * d, ry + 29.5f * d)
                         paint.color = badgeBg

@@ -190,9 +190,9 @@ export const WeatherSettingsCard: React.FC<WeatherSettingsCardProps> = ({
     <div className="space-y-3 text-[13px] text-[#DCECE6]">
       <div className="space-y-3" style={dimStyle}>
       <p className="text-[12px] leading-relaxed text-[#A8C6BC]">
-        Synchronise la météo réelle de ta ville ou de ton village via Open-Meteo (gratuit, sans
-        compte ni clé) : nuages, brouillard, pluie, orage ou neige s’adaptent automatiquement au
-        décor.
+        Synchronise la météo réelle de ta ville ou de ton village avec les données officielles
+        Météo-France (AROME / ARPEGE via Open-Meteo, gratuit, sans compte ni clé) : nuages,
+        brouillard, pluie, orage ou neige s’adaptent automatiquement au décor.
       </p>
 
       {/* Main toggles */}

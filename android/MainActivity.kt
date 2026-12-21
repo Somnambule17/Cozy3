@@ -1285,10 +1285,10 @@ class MainActivity : Activity() {
         // Météo réelle (ville / village via Open-Meteo)
         val cWeather = card(
             col, "weather", "ambiance", "🌡️ Météo réelle (ville / village)",
-            "meteo weather ville village pays departement region temperature thermometre pluie nuage brouillard orage neige soleil reel open-meteo position taille transparence",
+            "meteo weather meteofrance meteo-france ville village pays departement region temperature thermometre pluie nuage brouillard orage neige soleil reel open-meteo position taille transparence",
             false, "weather_on", false
         )
-        note(cWeather, "Synchronise la météo réelle de ta ville ou de ton village via Open-Meteo (gratuit, sans clé) : nuages, brouillard, pluie, orage ou neige s'adaptent automatiquement.")
+        note(cWeather, "Synchronise la météo réelle de ta ville ou de ton village avec les données officielles Météo-France (AROME / ARPEGE via Open-Meteo, gratuit, sans clé) : nuages, brouillard, pluie, orage ou neige s'adaptent automatiquement.")
         toggle(cWeather, "Activer la météo en direct", "weather_on", false)
         toggle(cWeather, "Adapter l'ambiance du décor", "weather_apply_scene", true)
         val unitLbl = TextView(this)
@@ -1455,17 +1455,38 @@ class MainActivity : Activity() {
             weatherStatusTv.text = "Chargement de la météo..."
             Thread {
                 try {
-                    val u = URL(
-                        "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
-                            "&current=temperature_2m,apparent_temperature,weather_code,is_day,cloud_cover,wind_speed_10m" +
-                            "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=4&timezone=auto"
-                    )
-                    val conn = u.openConnection() as HttpURLConnection
-                    conn.connectTimeout = 8000
-                    conn.readTimeout = 8000
-                    val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
-                    conn.disconnect()
-                    val root = JSONObject(body)
+                    var usedSource = "Météo-France"
+                    var body: String? = null
+                    try {
+                        val mfUrl = URL(
+                            "https://api.open-meteo.com/v1/meteofrance?latitude=$lat&longitude=$lon" +
+                                "&current=temperature_2m,apparent_temperature,weather_code,is_day,cloud_cover,wind_speed_10m" +
+                                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum&forecast_days=4&timezone=auto"
+                        )
+                        val mfConn = mfUrl.openConnection() as HttpURLConnection
+                        mfConn.connectTimeout = 8000
+                        mfConn.readTimeout = 8000
+                        if (mfConn.responseCode in 200..299) {
+                            body = BufferedReader(InputStreamReader(mfConn.inputStream)).use { it.readText() }
+                        }
+                        mfConn.disconnect()
+                    } catch (_: Throwable) {
+                        body = null
+                    }
+                    if (body.isNullOrEmpty()) {
+                        usedSource = "Open-Meteo"
+                        val u = URL(
+                            "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
+                                "&current=temperature_2m,apparent_temperature,weather_code,is_day,cloud_cover,wind_speed_10m" +
+                                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=4&timezone=auto"
+                        )
+                        val conn = u.openConnection() as HttpURLConnection
+                        conn.connectTimeout = 8000
+                        conn.readTimeout = 8000
+                        body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                        conn.disconnect()
+                    }
+                    val root = JSONObject(body!!)
                     val cur = root.getJSONObject("current")
                     val dailyJson = root.optJSONObject("daily")?.toString() ?: ""
                     val tempC = cur.optDouble("temperature_2m", 0.0).toFloat()
@@ -1491,6 +1512,7 @@ class MainActivity : Activity() {
                         .putFloat("weather_cloud", cloud)
                         .putFloat("weather_wind", wind)
                         .putBoolean("weather_is_day", isDay)
+                        .putString("weather_source", usedSource)
                         .putString("weather_forecast_json", dailyJson)
                         .putLong("weather_fetched_ms", System.currentTimeMillis())
                         .putLong("stamp", System.currentTimeMillis())

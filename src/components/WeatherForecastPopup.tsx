@@ -108,6 +108,12 @@ export const WeatherForecastPopup: React.FC<WeatherForecastPopupProps> = ({
               >
                 {getWeatherLabel(weather.weatherCode)} · {updatedTime}
               </p>
+              <p
+                className="mt-0.5 text-[10px] font-semibold opacity-75"
+                style={{ color: theme.cityColor }}
+              >
+                Source : {weather.source ?? 'Météo-France'}
+              </p>
             </div>
           </div>
 
@@ -198,8 +204,15 @@ export const WeatherForecastPopup: React.FC<WeatherForecastPopupProps> = ({
                     {getWeatherEmoji(day.condition, true)}
                   </span>
 
-                  <div className="w-9 shrink-0 text-center">
-                    {day.precipProbMax >= 10 ? (
+                  <div className="w-11 shrink-0 text-center">
+                    {typeof day.precipSumMm === 'number' && day.precipSumMm >= 0.1 ? (
+                      <span
+                        className="inline-block rounded-full px-1.5 py-0.5 text-[9px] font-bold leading-none whitespace-nowrap"
+                        style={{ backgroundColor: badgeBg, color: badgeText }}
+                      >
+                        {day.precipSumMm.toFixed(1).replace('.', ',')} mm
+                      </span>
+                    ) : day.precipProbMax >= 10 ? (
                       <span
                         className="inline-block rounded-full px-1.5 py-0.5 text-[9.5px] font-bold leading-none"
                         style={{ backgroundColor: badgeBg, color: badgeText }}

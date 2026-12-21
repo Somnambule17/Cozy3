@@ -384,6 +384,7 @@ export default function App() {
                     settings.weather_cached.daily.length > 0;
                   const stale =
                     !settings.weather_cached ||
+                    settings.weather_cached.source !== 'Météo-France' ||
                     Date.now() - settings.weather_cached.fetchedAt > 15 * 60 * 1000;
                   if (!hasDaily || stale) {
                     void refreshWeather(true);

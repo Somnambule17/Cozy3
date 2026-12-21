@@ -202,7 +202,8 @@ export interface DailyForecastItem {
   condition: WeatherCondition;
   tempMin: number;
   tempMax: number;
-  precipProbMax: number; // 0..100
+  precipProbMax: number; // 0..100 (legacy / fallback)
+  precipSumMm?: number; // Météo-France daily accumulation in mm
 }
 
 export interface LiveWeatherData {
@@ -215,6 +216,7 @@ export interface LiveWeatherData {
   windSpeed: number; // km/h
   isDay: boolean;
   fetchedAt: number; // epoch ms
+  source?: 'Météo-France' | 'Open-Meteo';
   daily?: DailyForecastItem[];
 }
 
@@ -391,43 +393,32 @@ export async function searchWeatherLocations(
   return filtered.length > 0 ? filtered.slice(0, 10) : mapped.slice(0, 10);
 }
 
-export async function fetchCurrentWeather(
-  latitude: number,
-  longitude: number
-): Promise<LiveWeatherData> {
-  const params = new URLSearchParams({
-    latitude: latitude.toFixed(4),
-    longitude: longitude.toFixed(4),
-    current: 'temperature_2m,apparent_temperature,weather_code,is_day,cloud_cover,wind_speed_10m',
-    daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max',
-    forecast_days: '4',
-    timezone: 'auto',
-  });
-  const url = `https://api.open-meteo.com/v1/forecast?${params.toString()}`;
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error('Impossible de récupérer la météo.');
-  }
-  const data = (await res.json()) as {
-    current?: {
-      temperature_2m?: number;
-      apparent_temperature?: number;
-      weather_code?: number;
-      is_day?: number;
-      cloud_cover?: number;
-      wind_speed_10m?: number;
-    };
-    daily?: {
-      time?: string[];
-      weather_code?: number[];
-      temperature_2m_max?: number[];
-      temperature_2m_min?: number[];
-      precipitation_probability_max?: Array<number | null>;
-    };
+interface OpenMeteoForecastPayload {
+  current?: {
+    temperature_2m?: number;
+    apparent_temperature?: number;
+    weather_code?: number;
+    is_day?: number;
+    cloud_cover?: number;
+    wind_speed_10m?: number;
   };
+  daily?: {
+    time?: string[];
+    weather_code?: number[];
+    temperature_2m_max?: number[];
+    temperature_2m_min?: number[];
+    precipitation_sum?: Array<number | null>;
+    precipitation_probability_max?: Array<number | null>;
+  };
+}
+
+function parseForecastPayload(
+  data: OpenMeteoForecastPayload,
+  source: 'Météo-France' | 'Open-Meteo'
+): LiveWeatherData | null {
   const cur = data.current;
   if (!cur || typeof cur.temperature_2m !== 'number') {
-    throw new Error('Données météo indisponibles.');
+    return null;
   }
   const code = typeof cur.weather_code === 'number' ? cur.weather_code : 3;
   const mapped = mapWmoToCondition(code);
@@ -436,11 +427,25 @@ export async function fetchCurrentWeather(
   if (data.daily && Array.isArray(data.daily.time)) {
     const count = Math.min(4, data.daily.time.length);
     for (let i = 0; i < count; i++) {
-      const dCode = typeof data.daily.weather_code?.[i] === 'number' ? data.daily.weather_code[i] : code;
+      const dCode =
+        typeof data.daily.weather_code?.[i] === 'number' ? data.daily.weather_code[i] : code;
       const dMap = mapWmoToCondition(dCode);
-      const tMin = typeof data.daily.temperature_2m_min?.[i] === 'number' ? data.daily.temperature_2m_min[i] : cur.temperature_2m;
-      const tMax = typeof data.daily.temperature_2m_max?.[i] === 'number' ? data.daily.temperature_2m_max[i] : cur.temperature_2m;
-      const pProb = typeof data.daily.precipitation_probability_max?.[i] === 'number' ? data.daily.precipitation_probability_max[i] ?? 0 : 0;
+      const tMin =
+        typeof data.daily.temperature_2m_min?.[i] === 'number'
+          ? data.daily.temperature_2m_min[i]
+          : cur.temperature_2m;
+      const tMax =
+        typeof data.daily.temperature_2m_max?.[i] === 'number'
+          ? data.daily.temperature_2m_max[i]
+          : cur.temperature_2m;
+      const pProb =
+        typeof data.daily.precipitation_probability_max?.[i] === 'number'
+          ? (data.daily.precipitation_probability_max[i] ?? 0)
+          : 0;
+      const pSum =
+        typeof data.daily.precipitation_sum?.[i] === 'number'
+          ? (data.daily.precipitation_sum[i] ?? 0)
+          : undefined;
       daily.push({
         date: data.daily.time[i],
         weatherCode: dCode,
@@ -448,20 +453,73 @@ export async function fetchCurrentWeather(
         tempMin: tMin,
         tempMax: tMax,
         precipProbMax: Math.max(0, Math.min(100, Math.round(pProb))),
+        precipSumMm: typeof pSum === 'number' ? Math.max(0, Math.round(pSum * 10) / 10) : undefined,
       });
     }
   }
 
   return {
     temperature: cur.temperature_2m,
-    apparentTemperature: typeof cur.apparent_temperature === 'number' ? cur.apparent_temperature : cur.temperature_2m,
+    apparentTemperature:
+      typeof cur.apparent_temperature === 'number' ? cur.apparent_temperature : cur.temperature_2m,
     weatherCode: code,
     condition: mapped.condition,
     intensity: mapped.intensity,
-    cloudCover: typeof cur.cloud_cover === 'number' ? cur.cloud_cover : mapped.condition === 'clear' ? 0 : 75,
+    cloudCover:
+      typeof cur.cloud_cover === 'number'
+        ? cur.cloud_cover
+        : mapped.condition === 'clear'
+          ? 0
+          : 75,
     windSpeed: typeof cur.wind_speed_10m === 'number' ? cur.wind_speed_10m : 0,
     isDay: (cur.is_day ?? 1) === 1,
     fetchedAt: Date.now(),
+    source,
     daily,
   };
+}
+
+export async function fetchCurrentWeather(
+  latitude: number,
+  longitude: number
+): Promise<LiveWeatherData> {
+  // Primary: official Météo-France AROME HD / ARPEGE open data via Open-Meteo
+  try {
+    const mfParams = new URLSearchParams({
+      latitude: latitude.toFixed(4),
+      longitude: longitude.toFixed(4),
+      current: 'temperature_2m,apparent_temperature,weather_code,is_day,cloud_cover,wind_speed_10m',
+      daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum',
+      forecast_days: '4',
+      timezone: 'auto',
+    });
+    const mfRes = await fetch(`https://api.open-meteo.com/v1/meteofrance?${mfParams.toString()}`);
+    if (mfRes.ok) {
+      const mfData = (await mfRes.json()) as OpenMeteoForecastPayload;
+      const parsed = parseForecastPayload(mfData, 'Météo-France');
+      if (parsed) return parsed;
+    }
+  } catch {
+    // Fall through to generic Open-Meteo forecast if Météo-France endpoint fails
+  }
+
+  // Fallback: global Open-Meteo forecast
+  const params = new URLSearchParams({
+    latitude: latitude.toFixed(4),
+    longitude: longitude.toFixed(4),
+    current: 'temperature_2m,apparent_temperature,weather_code,is_day,cloud_cover,wind_speed_10m',
+    daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max',
+    forecast_days: '4',
+    timezone: 'auto',
+  });
+  const res = await fetch(`https://api.open-meteo.com/v1/forecast?${params.toString()}`);
+  if (!res.ok) {
+    throw new Error('Impossible de récupérer la météo.');
+  }
+  const data = (await res.json()) as OpenMeteoForecastPayload;
+  const parsed = parseForecastPayload(data, 'Open-Meteo');
+  if (!parsed) {
+    throw new Error('Données météo indisponibles.');
+  }
+  return parsed;
 }
