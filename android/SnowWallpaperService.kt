@@ -7980,10 +7980,10 @@ class SnowWallpaperService : WallpaperService() {
                 val lrx = wf * 0.47f
                 val lry = hf * 0.065f
                 c.save()
-                tmpPath.reset()
+                path.reset()
                 rect.set(wf * 0.5f - max(1f, lrx - 2f * d), ly - max(1f, lry - 1.5f * d), wf * 0.5f + max(1f, lrx - 2f * d), ly + max(1f, lry - 1.5f * d))
-                tmpPath.addOval(rect, Path.Direction.CW)
-                c.clipPath(tmpPath)
+                path.addOval(rect, Path.Direction.CW)
+                c.clipPath(path)
 
                 if (auroraOn && lv > 0.12f) {
                     val ac = auroraCrestRgb(auroraColor)
@@ -8016,13 +8016,13 @@ class SnowWallpaperService : WallpaperService() {
                 val sweep = (t * 0.14f) % 1.4f - 0.2f
                 val sx = wf * 0.5f - lrx + sweep * lrx * 2f
                 paint.color = Color.argb(((0.07f + 0.05f * lv) * 255f).toInt().coerceIn(0, 255), 255, 255, 255)
-                tmpPath.reset()
-                tmpPath.moveTo(sx - 18f * d, ly - lry)
-                tmpPath.lineTo(sx + 10f * d, ly - lry)
-                tmpPath.lineTo(sx - 12f * d, ly + lry)
-                tmpPath.lineTo(sx - 40f * d, ly + lry)
-                tmpPath.close()
-                c.drawPath(tmpPath, paint)
+                path.reset()
+                path.moveTo(sx - 18f * d, ly - lry)
+                path.lineTo(sx + 10f * d, ly - lry)
+                path.lineTo(sx - 12f * d, ly + lry)
+                path.lineTo(sx - 40f * d, ly + lry)
+                path.close()
+                c.drawPath(path, paint)
 
                 for (k in 0..5) {
                     val sRaw = sin(t * (2.6f + k * 0.35f) + k * 2.7f).coerceAtLeast(0f)
@@ -8066,10 +8066,10 @@ class SnowWallpaperService : WallpaperService() {
                     paint.style = Paint.Style.STROKE
                     paint.strokeWidth = max(0.9f, d)
                     paint.color = Color.argb(((0.55f + 0.2f * lv) * 255f).toInt().coerceIn(0, 255), 38, 42, 48)
-                    tmpPath.reset()
-                    tmpPath.moveTo(x0, y0)
-                    tmpPath.quadTo(cx, cy, x1, y1)
-                    c.drawPath(tmpPath, paint)
+                    path.reset()
+                    path.moveTo(x0, y0)
+                    path.quadTo(cx, cy, x1, y1)
+                    c.drawPath(path, paint)
                     paint.style = Paint.Style.FILL
                     for (b in 1..bulbs) {
                         val u = b.toFloat() / (bulbs + 1).toFloat()
