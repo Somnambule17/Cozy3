@@ -16,6 +16,7 @@ import {
   ELF_SPECS,
 } from './characterStyles';
 import { CozyAudio } from './CozyAudio';
+import type { WeatherCondition } from './WeatherService';
 import {
   BuiltScene,
   RGB,
@@ -888,6 +889,23 @@ export class SnowEngine {
   private snowGust = 0;
   private snowGustTarget = 0;
   private snowGustTimer = 2.5;
+  // Live weather atmosphere (Open-Meteo)
+  private weatherActive = false;
+  private weatherCondition: WeatherCondition = 'clear';
+  private weatherIntensity = 0;
+  private weatherCloudCover = 0;
+  private weatherWindKmh = 0;
+  private weatherSuppressSnow = false;
+  private weatherCloudMix = 0;
+  private weatherFogMix = 0;
+  private weatherRainMix = 0;
+  private weatherStormMix = 0;
+  private weatherFlashAlpha = 0;
+  private weatherFlashTimer = 4.5;
+  private weatherFlashForkX = 0.5;
+  private weatherClouds: Array<{ x: number; y: number; w: number; h: number; spd: number; seed: number; layer: number }> = [];
+  private weatherRainDrops: Array<{ x: number; y: number; len: number; spd: number; a: number }> = [];
+  private weatherSplashes: Array<{ x: number; y: number; life: number; maxLife: number; r: number }> = [];
   private snowmanOn = true;
   private tiltSnowOn = true;
   private tiltManOn = true;
@@ -1387,6 +1405,30 @@ export class SnowEngine {
     this.snowRealistic = Boolean(sp.snow_realistic ?? true);
     this.snowmanOn = sp.snowman_on;
 
+    // Live weather state
+    const wc = sp.weather_cached;
+    if (sp.weather_on && sp.weather_apply_scene && wc) {
+      this.weatherActive = true;
+      this.weatherCondition = wc.condition;
+      this.weatherIntensity = Math.max(0, Math.min(1, wc.intensity));
+      this.weatherCloudCover = Math.max(0, Math.min(100, wc.cloudCover));
+      this.weatherWindKmh = Math.max(0, Math.min(120, wc.windSpeed));
+      this.weatherSuppressSnow = wc.condition !== 'snow';
+      if (wc.condition === 'snow') {
+        this.snowOn = true;
+      }
+      if (this.weatherClouds.length === 0) {
+        this.initWeatherAtmosphere();
+      }
+    } else {
+      this.weatherActive = false;
+      this.weatherSuppressSnow = false;
+      this.weatherCondition = 'clear';
+      this.weatherIntensity = 0;
+      this.weatherCloudCover = 0;
+      this.weatherWindKmh = 0;
+    }
+
     this.stalactitesOn = sp.stalactites_on;
     this.stalactiteStyle = Math.max(0, Math.min(5, Math.floor(sp.stalactite_style ?? 0)));
     this.stalactiteOpacity = 1 - sp.stalactite_opacity / 100;
@@ -1411,6 +1453,9 @@ export class SnowEngine {
     }
 
     this.densityF = 0.2 + (1.6 * sp.density) / 100;
+    if (this.weatherActive && this.weatherCondition === 'snow') {
+      this.densityF = Math.max(0.35, 0.55 + this.weatherIntensity * 1.15);
+    }
     this.speedF = 0.3 + (1.4 * sp.speed) / 100;
     this.plowInterval =
       sp.plowfreq === 0
@@ -7749,6 +7794,7 @@ export class SnowEngine {
     this.updateElves(dt);
     this.updateChairlift(dt);
     this.updateIcicles(dt);
+    this.updateWeather(dt);
     this.beaconPhase += dt;
     this.updatePlowEffects(dt);
     this.updateFireworks(dt);
@@ -8878,6 +8924,7 @@ export class SnowEngine {
     }
 
     this.drawBackground(c);
+    this.drawWeatherSky(c);
     this.drawStalactites(c);
     this.drawShoots(c);
     if (!this.snowmanFront) {
@@ -8885,10 +8932,12 @@ export class SnowEngine {
       this.drawSnowmanDebris(c);
     }
 
-    if (this.snowOn) {
+    if (this.snowOn && !this.weatherSuppressSnow) {
       this.drawFlakes(c);
       this.drawLedges(c);
     } else if (this.gridShow) {
+      this.drawLedges(c);
+    } else if (this.snowOn && this.weatherSuppressSnow) {
       this.drawLedges(c);
     }
 
@@ -8983,6 +9032,7 @@ export class SnowEngine {
     this.drawElves(c);
     this.drawFunPopups(c);
     this.drawSnowSplats(c);
+    this.drawWeatherRain(c);
     this.drawBell(c);
 
     if (shaking) {
@@ -17946,6 +17996,267 @@ export class SnowEngine {
     c.lineTo(2.8, gY - 1.0);
     c.stroke();
 
+    c.restore();
+  }
+
+  private initWeatherAtmosphere() {
+    this.weatherClouds = [];
+    for (let i = 0; i < 9; i++) {
+      const layer = i % 2;
+      this.weatherClouds.push({
+        x: Math.random() * 1.3 - 0.15,
+        y: layer === 0 ? 0.04 + Math.random() * 0.14 : 0.14 + Math.random() * 0.15,
+        w: layer === 0 ? 0.24 + Math.random() * 0.18 : 0.18 + Math.random() * 0.15,
+        h: layer === 0 ? 0.065 + Math.random() * 0.035 : 0.045 + Math.random() * 0.03,
+        spd: (layer === 0 ? 0.008 : 0.015) + Math.random() * 0.008,
+        seed: Math.random() * 100,
+        layer,
+      });
+    }
+    this.weatherRainDrops = [];
+  }
+
+  private updateWeather(dt: number) {
+    let targetCloud = 0;
+    let targetFog = 0;
+    let targetRain = 0;
+    let targetStorm = 0;
+    if (this.weatherActive) {
+      const cov = this.weatherCloudCover / 100;
+      switch (this.weatherCondition) {
+        case 'clear':
+          targetCloud = Math.max(0, cov * 0.25);
+          break;
+        case 'partly_cloudy':
+          targetCloud = Math.max(0.38, cov * 0.72);
+          break;
+        case 'cloudy':
+          targetCloud = Math.max(0.82, cov);
+          break;
+        case 'fog':
+          targetCloud = Math.max(0.68, cov);
+          targetFog = 0.92;
+          break;
+        case 'rain':
+          targetCloud = Math.max(0.85, cov);
+          targetRain = Math.max(0.32, this.weatherIntensity);
+          targetFog = 0.22 * this.weatherIntensity;
+          break;
+        case 'snow':
+          targetCloud = Math.max(0.55, cov * 0.85);
+          targetFog = 0.16 * this.weatherIntensity;
+          break;
+        case 'storm':
+          targetCloud = 1.0;
+          targetRain = Math.max(0.82, this.weatherIntensity);
+          targetStorm = 1.0;
+          targetFog = 0.28;
+          break;
+      }
+    }
+    const lerpRate = Math.min(1, dt * 1.4);
+    this.weatherCloudMix += (targetCloud - this.weatherCloudMix) * lerpRate;
+    this.weatherFogMix += (targetFog - this.weatherFogMix) * lerpRate;
+    this.weatherRainMix += (targetRain - this.weatherRainMix) * lerpRate;
+    this.weatherStormMix += (targetStorm - this.weatherStormMix) * lerpRate;
+
+    if (
+      this.weatherCloudMix < 0.01 &&
+      this.weatherFogMix < 0.01 &&
+      this.weatherRainMix < 0.01 &&
+      this.weatherStormMix < 0.01 &&
+      this.weatherFlashAlpha < 0.01
+    ) {
+      return;
+    }
+
+    if (this.weatherClouds.length === 0) {
+      this.initWeatherAtmosphere();
+    }
+
+    const windBoost = 1 + Math.min(2.4, this.weatherWindKmh / 24);
+    for (const cl of this.weatherClouds) {
+      cl.x += cl.spd * windBoost * dt;
+      if (cl.x - cl.w * 0.6 > 1.15) {
+        cl.x = -cl.w * 0.65 - 0.05;
+      }
+    }
+
+    // Raindrops & splashes
+    const desiredDrops = this.weatherRainMix > 0.04 ? Math.round(28 + this.weatherRainMix * 112) : 0;
+    const d = this.d;
+    while (this.weatherRainDrops.length < desiredDrops) {
+      this.weatherRainDrops.push({
+        x: Math.random() * (this.w + 80 * d) - 40 * d,
+        y: Math.random() * this.h,
+        len: (11 + Math.random() * 14) * d * (0.75 + this.weatherRainMix * 0.45),
+        spd: (380 + Math.random() * 210) * d * (0.82 + this.weatherRainMix * 0.35),
+        a: 0.25 + Math.random() * 0.38,
+      });
+    }
+    if (this.weatherRainDrops.length > desiredDrops) {
+      this.weatherRainDrops.length = desiredDrops;
+    }
+
+    const windDx = (18 + this.weatherWindKmh * 2.2) * d + this.tilt * 110 * d;
+    for (let i = 0; i < this.weatherRainDrops.length; i++) {
+      const r = this.weatherRainDrops[i];
+      r.x += windDx * dt;
+      r.y += r.spd * dt;
+      const gy = this.h - 4 * d - this.pileAt(Math.max(0, Math.min(this.w, r.x)));
+      if (r.y >= gy) {
+        if (this.weatherSplashes.length < 48 && Math.random() < 0.42) {
+          this.weatherSplashes.push({
+            x: r.x,
+            y: gy + 1 * d,
+            life: 0,
+            maxLife: 0.24 + Math.random() * 0.14,
+            r: (3.2 + Math.random() * 3.8) * d,
+          });
+        }
+        r.x = Math.random() * (this.w + 120 * d) - 60 * d;
+        r.y = -20 * d - Math.random() * 60 * d;
+      } else if (r.x > this.w + 60 * d) {
+        r.x = -40 * d;
+      } else if (r.x < -60 * d) {
+        r.x = this.w + 40 * d;
+      }
+    }
+
+    for (let i = this.weatherSplashes.length - 1; i >= 0; i--) {
+      const sp = this.weatherSplashes[i];
+      sp.life += dt;
+      if (sp.life >= sp.maxLife) {
+        this.weatherSplashes.splice(i, 1);
+      }
+    }
+
+    // Occasional gentle lightning flash during thunderstorms
+    if (this.weatherStormMix > 0.35) {
+      this.weatherFlashTimer -= dt;
+      if (this.weatherFlashTimer <= 0) {
+        this.weatherFlashAlpha = 0.45 + Math.random() * 0.35;
+        this.weatherFlashForkX = 0.18 + Math.random() * 0.64;
+        this.weatherFlashTimer = 4.2 + Math.random() * 6.5;
+      }
+    }
+    if (this.weatherFlashAlpha > 0) {
+      this.weatherFlashAlpha = Math.max(0, this.weatherFlashAlpha - dt * 2.4);
+    }
+  }
+
+  private drawWeatherSky(c: CanvasRenderingContext2D) {
+    const cloudMix = this.weatherCloudMix;
+    const fogMix = this.weatherFogMix;
+    const stormMix = this.weatherStormMix;
+    if (cloudMix < 0.01 && fogMix < 0.01 && this.weatherFlashAlpha < 0.01) return;
+
+    const w = this.w;
+    const h = this.h;
+    const d = this.d;
+    const night = this.nightF;
+
+    c.save();
+
+    // Subtle overcast sky wash (cool slate by day, deep moody indigo by night)
+    if (cloudMix > 0.02) {
+      const washA = cloudMix * (0.14 + stormMix * 0.28 + night * 0.08);
+      c.fillStyle = stormMix > 0.25
+        ? `rgba(18, 26, 44, ${washA.toFixed(3)})`
+        : night > 0.45
+          ? `rgba(30, 42, 68, ${washA.toFixed(3)})`
+          : `rgba(148, 168, 192, ${washA.toFixed(3)})`;
+      c.fillRect(0, 0, w, h * 0.65);
+    }
+
+    // Lightning sky flash & soft forked bolt
+    if (this.weatherFlashAlpha > 0.02) {
+      c.fillStyle = `rgba(218, 236, 255, ${(this.weatherFlashAlpha * 0.42).toFixed(3)})`;
+      c.fillRect(0, 0, w, h);
+      const fx = this.weatherFlashForkX * w;
+      c.strokeStyle = `rgba(240, 249, 255, ${Math.min(1, this.weatherFlashAlpha * 1.35).toFixed(3)})`;
+      c.lineWidth = Math.max(1.4, 2.2 * d);
+      c.beginPath();
+      c.moveTo(fx, h * 0.02);
+      c.lineTo(fx - 14 * d, h * 0.14);
+      c.lineTo(fx + 10 * d, h * 0.22);
+      c.lineTo(fx - 8 * d, h * 0.36);
+      c.stroke();
+    }
+
+    // Soft layered drifting clouds
+    if (cloudMix > 0.02 && this.weatherClouds.length > 0) {
+      const baseR = Math.round(235 - night * 170 - stormMix * 75);
+      const baseG = Math.round(240 - night * 162 - stormMix * 72);
+      const baseB = Math.round(248 - night * 138 - stormMix * 62);
+      for (const cl of this.weatherClouds) {
+        const cx = cl.x * w;
+        const cy = cl.y * h + Math.sin(this.t * 0.35 + cl.seed) * 3 * d;
+        const cw = cl.w * w;
+        const ch = cl.h * h;
+        const alpha = Math.min(0.86, cloudMix * (cl.layer === 0 ? 0.56 : 0.44) + stormMix * 0.16);
+        c.fillStyle = `rgba(${Math.max(24, baseR)}, ${Math.max(30, baseG)}, ${Math.max(46, baseB)}, ${alpha.toFixed(3)})`;
+        c.beginPath();
+        c.ellipse(cx, cy, cw * 0.42, ch * 0.65, 0, 0, Math.PI * 2);
+        c.ellipse(cx - cw * 0.24, cy + ch * 0.12, cw * 0.3, ch * 0.5, 0, 0, Math.PI * 2);
+        c.ellipse(cx + cw * 0.25, cy + ch * 0.14, cw * 0.31, ch * 0.48, 0, 0, Math.PI * 2);
+        c.ellipse(cx - cw * 0.06, cy - ch * 0.24, cw * 0.26, ch * 0.5, 0, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+
+    // Drifting misty fog bands
+    if (fogMix > 0.02) {
+      const fogR = Math.round(220 - night * 120);
+      const fogG = Math.round(230 - night * 114);
+      const fogB = Math.round(242 - night * 98);
+      for (let b = 0; b < 3; b++) {
+        const by = h * (0.48 + b * 0.16) + Math.sin(this.t * 0.22 + b * 1.9) * 14 * d;
+        const bx = ((this.t * (0.015 + b * 0.008) + b * 0.37) % 1.4 - 0.2) * w;
+        const g = c.createRadialGradient(bx, by, 10 * d, bx, by, w * 0.55);
+        const a = fogMix * (0.24 + b * 0.05);
+        g.addColorStop(0, `rgba(${fogR}, ${fogG}, ${fogB}, ${a.toFixed(3)})`);
+        g.addColorStop(1, `rgba(${fogR}, ${fogG}, ${fogB}, 0)`);
+        c.fillStyle = g;
+        c.fillRect(0, by - h * 0.24, w, h * 0.48);
+      }
+    }
+
+    c.restore();
+  }
+
+  private drawWeatherRain(c: CanvasRenderingContext2D) {
+    if (this.weatherRainMix < 0.02 && this.weatherSplashes.length === 0) return;
+    const d = this.d;
+    const windDx = (18 + this.weatherWindKmh * 2.2) * d + this.tilt * 110 * d;
+    const slant = windDx * 0.036;
+    c.save();
+    c.lineCap = 'round';
+    if (this.weatherRainDrops.length > 0) {
+      const baseColor = this.nightF > 0.45 ? '186, 218, 250' : '216, 234, 252';
+      c.lineWidth = Math.max(0.85, 1.15 * d);
+      for (let i = 0; i < this.weatherRainDrops.length; i++) {
+        const r = this.weatherRainDrops[i];
+        c.strokeStyle = `rgba(${baseColor}, ${(r.a * this.weatherRainMix).toFixed(3)})`;
+        c.beginPath();
+        c.moveTo(r.x, r.y);
+        c.lineTo(r.x + slant * 0.9, r.y + r.len);
+        c.stroke();
+      }
+    }
+    if (this.weatherSplashes.length > 0) {
+      c.lineWidth = Math.max(0.8, 1.0 * d);
+      for (let i = 0; i < this.weatherSplashes.length; i++) {
+        const sp = this.weatherSplashes[i];
+        const p = sp.life / sp.maxLife;
+        const a = (1 - p) * 0.5 * this.weatherRainMix;
+        const rx = sp.r * (0.4 + p * 1.1);
+        c.strokeStyle = `rgba(215, 236, 255, ${a.toFixed(3)})`;
+        c.beginPath();
+        c.ellipse(sp.x, sp.y, rx, rx * 0.34, 0, 0, Math.PI * 2);
+        c.stroke();
+      }
+    }
     c.restore();
   }
 }

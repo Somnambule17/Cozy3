@@ -17,6 +17,7 @@ import {
   drawSnowmanVariant,
   drawStyledElfVector,
 } from '../engine/characterStyles';
+import { ThermoPreviewSlider, WeatherSettingsCard } from './WeatherSettingsCard';
 
 interface SettingsPanelProps {
   settings: CozySettings;
@@ -26,6 +27,7 @@ interface SettingsPanelProps {
   onTestVibration: () => void;
   isSnowmanStanding: () => boolean;
   onSantaPreviewChange?: (active: boolean) => void;
+  onThermoPreviewChange?: (active: boolean) => void;
   onClose: () => void;
   toast: string | null;
   showToast: (msg: string) => void;
@@ -57,6 +59,11 @@ const SECTION_META: SectionMeta[] = [
     id: 'decor',
     tab: 'ambiance',
     keywords: 'decor ciel scene hiver foret chalet village lac gele sapin aurores marche heure photo fond assombrir',
+  },
+  {
+    id: 'weather',
+    tab: 'ambiance',
+    keywords: 'meteo weather ville village pays temperature thermometre pluie nuage brouillard orage neige soleil reel open-meteo',
   },
   {
     id: 'aurora',
@@ -907,6 +914,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onTestVibration,
   isSnowmanStanding,
   onSantaPreviewChange,
+  onThermoPreviewChange,
   onClose,
   toast,
   showToast,
@@ -917,16 +925,30 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [pendingCropUrl, setPendingCropUrl] = useState<string | null>(null);
   const [activePreviewSlider, setActivePreviewSlider] = useState<
-    null | 'santa_height' | 'bell_x' | 'bell_y' | 'bell_cord' | 'stalactite_size' | 'stalactite_opacity'
+    | null
+    | 'santa_height'
+    | 'bell_x'
+    | 'bell_y'
+    | 'bell_cord'
+    | 'stalactite_size'
+    | 'stalactite_opacity'
+    | ThermoPreviewSlider
   >(null);
   const previewActive = activePreviewSlider !== null;
+  const isThermoPreview =
+    activePreviewSlider === 'thermo_x' ||
+    activePreviewSlider === 'thermo_y' ||
+    activePreviewSlider === 'thermo_scale' ||
+    activePreviewSlider === 'thermo_opacity';
 
   useEffect(() => {
     onSantaPreviewChange?.(activePreviewSlider === 'santa_height');
+    onThermoPreviewChange?.(isThermoPreview);
     return () => {
       onSantaPreviewChange?.(false);
+      onThermoPreviewChange?.(false);
     };
-  }, [activePreviewSlider, onSantaPreviewChange]);
+  }, [activePreviewSlider, isThermoPreview, onSantaPreviewChange, onThermoPreviewChange]);
 
   const normalizedQuery = normalizeSearch(searchQuery);
   const isSearching = normalizedQuery.length > 0;
@@ -1277,6 +1299,27 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               <Note>
                 Une photo choisie remplace le décor intégré. Le ciel « Nuit » reste toujours nocturne.
               </Note>
+            </Card>
+          )}
+
+          {/* Météo réelle */}
+          {showSection('weather') && (
+            <Card
+              title="🌡️ Météo réelle (ville / village)"
+              open={isSectionOpen('weather')}
+              onToggle={() => toggleSection('weather')}
+              switchChecked={settings.weather_on}
+              onSwitchChange={(v) => handleUpdate('weather_on', v)}
+            >
+              <WeatherSettingsCard
+                settings={settings}
+                onUpdate={handleUpdate}
+                onUpdateMany={handleUpdateMany}
+                activePreviewSlider={isThermoPreview ? activePreviewSlider : null}
+                previewActive={previewActive}
+                onPreviewSliderChange={(s) => setActivePreviewSlider(s)}
+                showToast={showToast}
+              />
             </Card>
           )}
 

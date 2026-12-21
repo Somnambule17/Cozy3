@@ -6,7 +6,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Settings } from 'lucide-react';
 import { SettingsPanel } from './components/SettingsPanel';
+import { WeatherThermometer } from './components/WeatherThermometer';
 import { SnowEngine } from './engine/SnowEngine';
+import {
+  fetchCurrentWeather,
+  formatTemperature,
+  getWeatherLabel,
+} from './engine/WeatherService';
 import { CozySettings, CozyTriggers, DEFAULT_SETTINGS } from './types/cozy';
 
 const STORAGE_KEY = 'cozy_neige_settings_v2';
@@ -37,6 +43,22 @@ function loadInitialSettings(): CozySettings {
     merged.vib_bell_on = Boolean(merged.vib_bell_on ?? DEFAULT_SETTINGS.vib_bell_on);
     merged.vib_firework_on = Boolean(merged.vib_firework_on ?? DEFAULT_SETTINGS.vib_firework_on);
     merged.vib_duration = Math.max(0, Math.min(100, Math.floor(Number(merged.vib_duration ?? DEFAULT_SETTINGS.vib_duration) || 0)));
+    merged.weather_on = Boolean(merged.weather_on ?? DEFAULT_SETTINGS.weather_on);
+    merged.weather_apply_scene = Boolean(merged.weather_apply_scene ?? DEFAULT_SETTINGS.weather_apply_scene);
+    merged.weather_thermo_on = Boolean(merged.weather_thermo_on ?? DEFAULT_SETTINGS.weather_thermo_on);
+    merged.weather_thermo_style = Math.max(0, Math.min(9, Math.floor(Number(merged.weather_thermo_style ?? 0) || 0)));
+    merged.weather_thermo_x = Math.max(0, Math.min(100, Number(merged.weather_thermo_x ?? DEFAULT_SETTINGS.weather_thermo_x) || 0));
+    merged.weather_thermo_y = Math.max(0, Math.min(92, Number(merged.weather_thermo_y ?? DEFAULT_SETTINGS.weather_thermo_y) || 0));
+    merged.weather_thermo_scale = Math.max(50, Math.min(180, Number(merged.weather_thermo_scale ?? DEFAULT_SETTINGS.weather_thermo_scale) || 100));
+    merged.weather_thermo_opacity = Math.max(0, Math.min(85, Number(merged.weather_thermo_opacity ?? DEFAULT_SETTINGS.weather_thermo_opacity) || 0));
+    merged.weather_unit = merged.weather_unit === 1 ? 1 : 0;
+    merged.weather_country_code = typeof merged.weather_country_code === 'string' ? merged.weather_country_code : DEFAULT_SETTINGS.weather_country_code;
+    merged.weather_dept = typeof merged.weather_dept === 'string' ? merged.weather_dept : '';
+    merged.weather_city = typeof merged.weather_city === 'string' ? merged.weather_city : '';
+    merged.weather_region = typeof merged.weather_region === 'string' ? merged.weather_region : '';
+    merged.weather_country = typeof merged.weather_country === 'string' ? merged.weather_country : '';
+    merged.weather_lat = typeof merged.weather_lat === 'number' && Number.isFinite(merged.weather_lat) ? merged.weather_lat : null;
+    merged.weather_lon = typeof merged.weather_lon === 'number' && Number.isFinite(merged.weather_lon) ? merged.weather_lon : null;
     if (!Array.isArray(merged.stars_colors) || merged.stars_colors.length === 0) {
       merged.stars_colors = [...DEFAULT_SETTINGS.stars_colors];
     }
@@ -58,6 +80,8 @@ export default function App() {
     call_shake: 0,
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [thermoPreviewActive, setThermoPreviewActive] = useState(false);
+  const [weatherRefreshing, setWeatherRefreshing] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [showSplash, setShowSplash] = useState<boolean>(() => {
     try {
@@ -133,6 +157,44 @@ export default function App() {
   const fireTrigger = useCallback((key: keyof CozyTriggers) => {
     setTriggers((prev) => ({ ...prev, [key]: Date.now() + Math.random() }));
   }, []);
+
+  const refreshWeather = useCallback(
+    async (silent = false) => {
+      if (settings.weather_lat === null || settings.weather_lon === null) return;
+      setWeatherRefreshing(true);
+      try {
+        const data = await fetchCurrentWeather(settings.weather_lat, settings.weather_lon);
+        updateSetting('weather_cached', data);
+        if (!silent) {
+          showToast(
+            `${settings.weather_city || 'Météo'} : ${formatTemperature(data.temperature, settings.weather_unit)} · ${getWeatherLabel(data.weatherCode)}`
+          );
+        }
+      } catch {
+        if (!silent) showToast('Actualisation météo impossible (hors ligne ?)');
+      } finally {
+        setWeatherRefreshing(false);
+      }
+    },
+    [settings.weather_lat, settings.weather_lon, settings.weather_city, settings.weather_unit, updateSetting, showToast]
+  );
+
+  // Auto-refresh live weather every 15 minutes when enabled & city configured
+  useEffect(() => {
+    if (!settings.weather_on || settings.weather_lat === null || settings.weather_lon === null) {
+      return;
+    }
+    const stale =
+      !settings.weather_cached || Date.now() - settings.weather_cached.fetchedAt > 15 * 60 * 1000;
+    if (stale) {
+      void refreshWeather(true);
+    }
+    const id = window.setInterval(() => {
+      void refreshWeather(true);
+    }, 15 * 60 * 1000);
+    return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.weather_on, settings.weather_lat, settings.weather_lon]);
 
   // Initialize SnowEngine & animation loop
   useEffect(() => {
@@ -283,6 +345,38 @@ export default function App() {
         onPointerCancel={() => engineRef.current?.pointerUp()}
       />
 
+      {((!settingsOpen &&
+        settings.weather_on &&
+        settings.weather_thermo_on &&
+        settings.weather_cached) ||
+        thermoPreviewActive) && (
+          <WeatherThermometer
+            weather={
+              settings.weather_cached ?? {
+                temperature: 3,
+                apparentTemperature: 1,
+                weatherCode: 71,
+                condition: 'snow',
+                intensity: 0.45,
+                cloudCover: 60,
+                windSpeed: 8,
+                isDay: true,
+                fetchedAt: Date.now(),
+              }
+            }
+            city={settings.weather_city || 'Aperçu'}
+            unit={settings.weather_unit}
+            styleIndex={settings.weather_thermo_style}
+            posX={settings.weather_thermo_x}
+            posY={settings.weather_thermo_y}
+            scalePct={settings.weather_thermo_scale}
+            transparencyPct={settings.weather_thermo_opacity}
+            previewHighlight={thermoPreviewActive}
+            refreshing={weatherRefreshing}
+            onRefresh={() => void refreshWeather(false)}
+          />
+        )}
+
       {!settingsOpen && (
         <button
           type="button"
@@ -325,8 +419,10 @@ export default function App() {
           onTestVibration={() => engineRef.current?.previewVibration()}
           isSnowmanStanding={() => engineRef.current?.isSnowmanStanding() ?? false}
           onSantaPreviewChange={(active) => engineRef.current?.setSantaPreview(active)}
+          onThermoPreviewChange={setThermoPreviewActive}
           onClose={() => {
             engineRef.current?.setSantaPreview(false);
+            setThermoPreviewActive(false);
             setSettingsOpen(false);
           }}
           toast={toast}

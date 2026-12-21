@@ -34,7 +34,12 @@ import android.service.wallpaper.WallpaperService
 import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.SurfaceHolder
+import org.json.JSONObject
+import java.io.BufferedReader
 import java.io.File
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Calendar
 import java.util.concurrent.Executors
 import kotlin.math.PI
@@ -51,6 +56,33 @@ import kotlin.math.roundToLong
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
+
+class WeatherCloud(
+    var x: Float,
+    var y: Float,
+    var w: Float,
+    var h: Float,
+    var spd: Float,
+    var seed: Float,
+    var layer: Int
+)
+
+class WeatherRainDrop(
+    var x: Float,
+    var y: Float,
+    var len: Float,
+    var spd: Float,
+    var a: Float
+)
+
+class WeatherSplash(
+    var x: Float,
+    var y: Float,
+    var maxLife: Float,
+    var r: Float
+) {
+    var life = 0f
+}
 
 class Flake(var x: Float, var y: Float, var r: Float, var vy: Float, var ph: Float) {
     var color: Int = Color.WHITE
@@ -1652,6 +1684,41 @@ class SnowWallpaperService : WallpaperService() {
         private val parachuteElves = ArrayList<ParachuteElf>()
         private val parachuteStars = ArrayList<ParachuteStar>()
         private val chairStarColors = intArrayOf(0xFFFDE68A.toInt(), 0xFFFFFFFF.toInt(), 0xFFFCA5A5.toInt(), 0xFFBAE6FD.toInt(), 0xFFFBBF24.toInt())
+        // Live weather atmosphere (Open-Meteo)
+        private var weatherOn = false
+        private var weatherApplyScene = true
+        private var weatherThermoOn = true
+        private var weatherThermoStyle = 0
+        private var weatherThermoX = 4
+        private var weatherThermoY = 2
+        private var weatherThermoScale = 1f
+        private var weatherThermoOpacity = 0
+        private var weatherUnit = 0
+        private var weatherCity = ""
+        private var weatherLat = 0f
+        private var weatherLon = 0f
+        private var weatherTempC = 0f
+        private var weatherCode = 3
+        private var weatherCondition = "clear"
+        private var weatherIntensity = 0f
+        private var weatherCloudCover = 0f
+        private var weatherWindKmh = 0f
+        private var weatherIsDay = true
+        private var weatherFetchedMs = 0L
+        @Volatile private var weatherFetching = false
+        private var weatherActive = false
+        private var weatherSuppressSnow = false
+        private var weatherCloudMix = 0f
+        private var weatherFogMix = 0f
+        private var weatherRainMix = 0f
+        private var weatherStormMix = 0f
+        private var weatherFlashAlpha = 0f
+        private var weatherFlashTimer = 4.5f
+        private var weatherFlashForkX = 0.5f
+        private var weatherCheckTimer = 0f
+        private val weatherClouds = ArrayList<WeatherCloud>()
+        private val weatherRainDrops = ArrayList<WeatherRainDrop>()
+        private val weatherSplashes = ArrayList<WeatherSplash>()
         private val chairSides = intArrayOf(-1, 1)
         private val chairWheelSigns = floatArrayOf(-7f, 0f, 7f)
         private val chairPair24 = floatArrayOf(-2.4f, 2.4f)
@@ -2745,6 +2812,39 @@ class SnowWallpaperService : WallpaperService() {
             }
             densityF = 0.2f + 1.6f * sp.getInt("density", 50) / 100f
             speedF = 0.3f + 1.4f * sp.getInt("speed", 50) / 100f
+            // Live weather prefs
+            weatherOn = sp.getBoolean("weather_on", false)
+            weatherApplyScene = sp.getBoolean("weather_apply_scene", true)
+            weatherThermoOn = sp.getBoolean("weather_thermo_on", true)
+            weatherThermoStyle = sp.getInt("weather_thermo_style", 0).coerceIn(0, 9)
+            weatherThermoX = sp.getInt("weather_thermo_x", 4).coerceIn(0, 100)
+            weatherThermoY = sp.getInt("weather_thermo_y", 2).coerceIn(0, 92)
+            weatherThermoScale = (50 + sp.getInt("weather_thermo_scale", 50).coerceIn(0, 130)) / 100f
+            weatherThermoOpacity = sp.getInt("weather_thermo_opacity", 0).coerceIn(0, 85)
+            weatherUnit = sp.getInt("weather_unit", 0)
+            weatherCity = sp.getString("weather_city", "") ?: ""
+            weatherLat = sp.getFloat("weather_lat", 0f)
+            weatherLon = sp.getFloat("weather_lon", 0f)
+            weatherTempC = sp.getFloat("weather_temp_c", 0f)
+            weatherCode = sp.getInt("weather_code", 3)
+            weatherCondition = sp.getString("weather_condition", "clear") ?: "clear"
+            weatherIntensity = sp.getFloat("weather_intensity", 0f).coerceIn(0f, 1f)
+            weatherCloudCover = sp.getFloat("weather_cloud", 0f).coerceIn(0f, 100f)
+            weatherWindKmh = sp.getFloat("weather_wind", 0f).coerceIn(0f, 120f)
+            weatherIsDay = sp.getBoolean("weather_is_day", true)
+            weatherFetchedMs = sp.getLong("weather_fetched_ms", 0L)
+            if (weatherOn && weatherApplyScene && weatherCity.isNotEmpty() && weatherFetchedMs > 0L) {
+                weatherActive = true
+                weatherSuppressSnow = weatherCondition != "snow"
+                if (weatherCondition == "snow") {
+                    snowOn = true
+                    densityF = max(0.35f, 0.55f + weatherIntensity * 1.15f)
+                }
+                if (weatherClouds.isEmpty()) initWeatherAtmosphere()
+            } else {
+                weatherActive = false
+                weatherSuppressSnow = false
+            }
             plowInterval = when (sp.getInt("plowfreq", 2)) {
                 0 -> -1f
                 1 -> 600f
@@ -6583,6 +6683,7 @@ class SnowWallpaperService : WallpaperService() {
             updateElves(dt)
             updateChairlift(dt)
             updateIcicles(dt)
+            updateWeather(dt)
             beaconPhase += dt
             updatePlowEffects(dt)
             updateFireworks(dt)
@@ -9100,6 +9201,7 @@ class SnowWallpaperService : WallpaperService() {
             }
 
             drawBackground(c)
+            drawWeatherSky(c)
             drawStalactites(c)
             drawShoots(c)
             paint.colorFilter = lightFilter
@@ -9109,10 +9211,10 @@ class SnowWallpaperService : WallpaperService() {
                 drawSnowmanDebris(c)
             }
 
-            if (snowOn) {
+            if (snowOn && !weatherSuppressSnow) {
                 drawFlakes(c)
                 drawLedges(c)
-            } else if (gridShow) {
+            } else if (gridShow || (snowOn && weatherSuppressSnow)) {
                 drawLedges(c)
             }
 
@@ -9204,9 +9306,13 @@ class SnowWallpaperService : WallpaperService() {
             paint.alpha = 255
             drawFireworks(c)
             drawIceShards(c)
+            drawWeatherRain(c)
             drawBell(c)
             if (shaking) {
                 c.restore()
+            }
+            if (weatherOn && weatherThermoOn && weatherCity.isNotEmpty() && weatherFetchedMs > 0L) {
+                drawWeatherThermometer(c)
             }
         }
 
@@ -18125,6 +18231,557 @@ class SnowWallpaperService : WallpaperService() {
             c.drawLine(1.1f, gY + 0.9f, 2.8f, gY - 1.0f, paint)
 
             c.restore()
+        }
+
+        private fun initWeatherAtmosphere() {
+            weatherClouds.clear()
+            for (i in 0 until 9) {
+                val layer = i % 2
+                weatherClouds.add(
+                    WeatherCloud(
+                        x = Random.nextFloat() * 1.3f - 0.15f,
+                        y = if (layer == 0) 0.04f + Random.nextFloat() * 0.14f else 0.14f + Random.nextFloat() * 0.15f,
+                        w = if (layer == 0) 0.24f + Random.nextFloat() * 0.18f else 0.18f + Random.nextFloat() * 0.15f,
+                        h = if (layer == 0) 0.065f + Random.nextFloat() * 0.035f else 0.045f + Random.nextFloat() * 0.03f,
+                        spd = (if (layer == 0) 0.008f else 0.015f) + Random.nextFloat() * 0.008f,
+                        seed = Random.nextFloat() * 100f,
+                        layer = layer
+                    )
+                )
+            }
+            weatherRainDrops.clear()
+        }
+
+        private fun refreshWeatherBackground() {
+            if (weatherFetching || !weatherOn || weatherCity.isEmpty()) return
+            weatherFetching = true
+            val lat = weatherLat
+            val lon = weatherLon
+            Thread {
+                try {
+                    val u = URL(
+                        "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
+                            "&current=temperature_2m,apparent_temperature,weather_code,is_day,cloud_cover,wind_speed_10m&timezone=auto"
+                    )
+                    val conn = u.openConnection() as HttpURLConnection
+                    conn.connectTimeout = 8000
+                    conn.readTimeout = 8000
+                    val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                    conn.disconnect()
+                    val cur = JSONObject(body).getJSONObject("current")
+                    val tempC = cur.optDouble("temperature_2m", weatherTempC.toDouble()).toFloat()
+                    val appC = cur.optDouble("apparent_temperature", tempC.toDouble()).toFloat()
+                    val code = cur.optInt("weather_code", 3)
+                    val cloud = cur.optDouble("cloud_cover", 50.0).toFloat()
+                    val wind = cur.optDouble("wind_speed_10m", 0.0).toFloat()
+                    val isDay = cur.optInt("is_day", 1) == 1
+                    val cond: String
+                    val inten: Float
+                    when (code) {
+                        0 -> { cond = "clear"; inten = 0f }
+                        1 -> { cond = "partly_cloudy"; inten = 0.25f }
+                        2 -> { cond = "partly_cloudy"; inten = 0.55f }
+                        3 -> { cond = "cloudy"; inten = 0.85f }
+                        45, 48 -> { cond = "fog"; inten = 0.8f }
+                        51, 56 -> { cond = "rain"; inten = 0.28f }
+                        53, 61, 80 -> { cond = "rain"; inten = 0.48f }
+                        55, 57, 63, 66, 81 -> { cond = "rain"; inten = 0.72f }
+                        65, 67, 82 -> { cond = "rain"; inten = 1.0f }
+                        71, 77, 85 -> { cond = "snow"; inten = 0.45f }
+                        73 -> { cond = "snow"; inten = 0.72f }
+                        75, 86 -> { cond = "snow"; inten = 1.0f }
+                        95 -> { cond = "storm"; inten = 0.78f }
+                        96, 99 -> { cond = "storm"; inten = 1.0f }
+                        else -> { cond = "cloudy"; inten = 0.5f }
+                    }
+                    val nowMs = System.currentTimeMillis()
+                    getSharedPreferences("cozy", MODE_PRIVATE).edit()
+                        .putFloat("weather_temp_c", tempC)
+                        .putFloat("weather_apparent_c", appC)
+                        .putInt("weather_code", code)
+                        .putString("weather_condition", cond)
+                        .putFloat("weather_intensity", inten)
+                        .putFloat("weather_cloud", cloud)
+                        .putFloat("weather_wind", wind)
+                        .putBoolean("weather_is_day", isDay)
+                        .putLong("weather_fetched_ms", nowMs)
+                        .apply()
+                    weatherTempC = tempC
+                    weatherCode = code
+                    weatherCondition = cond
+                    weatherIntensity = inten
+                    weatherCloudCover = cloud
+                    weatherWindKmh = wind
+                    weatherIsDay = isDay
+                    weatherFetchedMs = nowMs
+                    if (weatherApplyScene) {
+                        weatherActive = true
+                        weatherSuppressSnow = cond != "snow"
+                        if (cond == "snow") {
+                            snowOn = true
+                            densityF = max(0.35f, 0.55f + inten * 1.15f)
+                        }
+                    }
+                } catch (_: Throwable) {
+                    // Keep last cached weather silently
+                } finally {
+                    weatherFetching = false
+                }
+            }.start()
+        }
+
+        private fun updateWeather(dt: Float) {
+            weatherCheckTimer += dt
+            if (weatherOn && weatherCity.isNotEmpty() && weatherCheckTimer > 60f) {
+                weatherCheckTimer = 0f
+                if (System.currentTimeMillis() - weatherFetchedMs > 900_000L) {
+                    refreshWeatherBackground()
+                }
+            }
+
+            var targetCloud = 0f
+            var targetFog = 0f
+            var targetRain = 0f
+            var targetStorm = 0f
+            if (weatherActive) {
+                val cov = weatherCloudCover / 100f
+                when (weatherCondition) {
+                    "clear" -> targetCloud = max(0f, cov * 0.25f)
+                    "partly_cloudy" -> targetCloud = max(0.38f, cov * 0.72f)
+                    "cloudy" -> targetCloud = max(0.82f, cov)
+                    "fog" -> {
+                        targetCloud = max(0.68f, cov)
+                        targetFog = 0.92f
+                    }
+                    "rain" -> {
+                        targetCloud = max(0.85f, cov)
+                        targetRain = max(0.32f, weatherIntensity)
+                        targetFog = 0.22f * weatherIntensity
+                    }
+                    "snow" -> {
+                        targetCloud = max(0.55f, cov * 0.85f)
+                        targetFog = 0.16f * weatherIntensity
+                    }
+                    "storm" -> {
+                        targetCloud = 1.0f
+                        targetRain = max(0.82f, weatherIntensity)
+                        targetStorm = 1.0f
+                        targetFog = 0.28f
+                    }
+                }
+            }
+            val lr = min(1f, dt * 1.4f)
+            weatherCloudMix += (targetCloud - weatherCloudMix) * lr
+            weatherFogMix += (targetFog - weatherFogMix) * lr
+            weatherRainMix += (targetRain - weatherRainMix) * lr
+            weatherStormMix += (targetStorm - weatherStormMix) * lr
+
+            if (weatherCloudMix < 0.01f && weatherFogMix < 0.01f && weatherRainMix < 0.01f && weatherStormMix < 0.01f && weatherFlashAlpha < 0.01f) {
+                return
+            }
+
+            if (weatherClouds.isEmpty()) initWeatherAtmosphere()
+            val windBoost = 1f + min(2.4f, weatherWindKmh / 24f)
+            for (cl in weatherClouds) {
+                cl.x += cl.spd * windBoost * dt
+                if (cl.x - cl.w * 0.6f > 1.15f) {
+                    cl.x = -cl.w * 0.65f - 0.05f
+                }
+            }
+
+            val desiredDrops = if (weatherRainMix > 0.04f) (28f + weatherRainMix * 112f).toInt() else 0
+            val wf = w.toFloat()
+            val hf = h.toFloat()
+            while (weatherRainDrops.size < desiredDrops) {
+                weatherRainDrops.add(
+                    WeatherRainDrop(
+                        x = Random.nextFloat() * (wf + 80f * d) - 40f * d,
+                        y = Random.nextFloat() * hf,
+                        len = (11f + Random.nextFloat() * 14f) * d * (0.75f + weatherRainMix * 0.45f),
+                        spd = (380f + Random.nextFloat() * 210f) * d * (0.82f + weatherRainMix * 0.35f),
+                        a = 0.25f + Random.nextFloat() * 0.38f
+                    )
+                )
+            }
+            if (weatherRainDrops.size > desiredDrops) {
+                while (weatherRainDrops.size > desiredDrops) {
+                    weatherRainDrops.removeAt(weatherRainDrops.size - 1)
+                }
+            }
+
+            val windDx = (18f + weatherWindKmh * 2.2f) * d + tilt * 110f * d
+            for (r in weatherRainDrops) {
+                r.x += windDx * dt
+                r.y += r.spd * dt
+                val gy = hf - 4f * d - pileAt(r.x.coerceIn(0f, wf))
+                if (r.y >= gy) {
+                    if (weatherSplashes.size < 48 && Random.nextFloat() < 0.42f) {
+                        weatherSplashes.add(
+                            WeatherSplash(
+                                x = r.x,
+                                y = gy + 1f * d,
+                                maxLife = 0.24f + Random.nextFloat() * 0.14f,
+                                r = (3.2f + Random.nextFloat() * 3.8f) * d
+                            )
+                        )
+                    }
+                    r.x = Random.nextFloat() * (wf + 120f * d) - 60f * d
+                    r.y = -20f * d - Random.nextFloat() * 60f * d
+                } else if (r.x > wf + 60f * d) {
+                    r.x = -40f * d
+                } else if (r.x < -60f * d) {
+                    r.x = wf + 40f * d
+                }
+            }
+
+            for (i in weatherSplashes.size - 1 downTo 0) {
+                val sp = weatherSplashes[i]
+                sp.life += dt
+                if (sp.life >= sp.maxLife) weatherSplashes.removeAt(i)
+            }
+
+            if (weatherStormMix > 0.35f) {
+                weatherFlashTimer -= dt
+                if (weatherFlashTimer <= 0f) {
+                    weatherFlashAlpha = 0.45f + Random.nextFloat() * 0.35f
+                    weatherFlashForkX = 0.18f + Random.nextFloat() * 0.64f
+                    weatherFlashTimer = 4.2f + Random.nextFloat() * 6.5f
+                }
+            }
+            if (weatherFlashAlpha > 0f) {
+                weatherFlashAlpha = max(0f, weatherFlashAlpha - dt * 2.4f)
+            }
+        }
+
+        private fun drawWeatherSky(c: Canvas) {
+            if (weatherCloudMix < 0.01f && weatherFogMix < 0.01f && weatherFlashAlpha < 0.01f) return
+            val wf = w.toFloat()
+            val hf = h.toFloat()
+            val savedFilter = paint.colorFilter
+            paint.colorFilter = null
+
+            if (weatherCloudMix > 0.02f) {
+                val washA = (weatherCloudMix * (0.14f + weatherStormMix * 0.28f + nightF * 0.08f) * 255f).toInt().coerceIn(0, 220)
+                paint.style = Paint.Style.FILL
+                paint.color = when {
+                    weatherStormMix > 0.25f -> Color.argb(washA, 18, 26, 44)
+                    nightF > 0.45f -> Color.argb(washA, 30, 42, 68)
+                    else -> Color.argb(washA, 148, 168, 192)
+                }
+                c.drawRect(0f, 0f, wf, hf * 0.65f, paint)
+            }
+
+            if (weatherFlashAlpha > 0.02f) {
+                paint.style = Paint.Style.FILL
+                paint.color = Color.argb((weatherFlashAlpha * 0.42f * 255f).toInt().coerceIn(0, 200), 218, 236, 255)
+                c.drawRect(0f, 0f, wf, hf, paint)
+                val fx = weatherFlashForkX * wf
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = max(1.4f, 2.2f * d)
+                paint.color = Color.argb((min(1f, weatherFlashAlpha * 1.35f) * 255f).toInt().coerceIn(0, 255), 240, 249, 255)
+                path.reset()
+                path.moveTo(fx, hf * 0.02f)
+                path.lineTo(fx - 14f * d, hf * 0.14f)
+                path.lineTo(fx + 10f * d, hf * 0.22f)
+                path.lineTo(fx - 8f * d, hf * 0.36f)
+                c.drawPath(path, paint)
+            }
+
+            if (weatherCloudMix > 0.02f && weatherClouds.isNotEmpty()) {
+                val baseR = (235f - nightF * 170f - weatherStormMix * 75f).toInt().coerceIn(24, 255)
+                val baseG = (240f - nightF * 162f - weatherStormMix * 72f).toInt().coerceIn(30, 255)
+                val baseB = (248f - nightF * 138f - weatherStormMix * 62f).toInt().coerceIn(46, 255)
+                paint.style = Paint.Style.FILL
+                for (cl in weatherClouds) {
+                    val cx = cl.x * wf
+                    val cy = cl.y * hf + sin(t * 0.35f + cl.seed) * 3f * d
+                    val cw = cl.w * wf
+                    val ch = cl.h * hf
+                    val alpha = min(0.86f, weatherCloudMix * (if (cl.layer == 0) 0.56f else 0.44f) + weatherStormMix * 0.16f)
+                    paint.color = Color.argb((alpha * 255f).toInt().coerceIn(0, 255), baseR, baseG, baseB)
+                    rect.set(cx - cw * 0.42f, cy - ch * 0.65f, cx + cw * 0.42f, cy + ch * 0.65f)
+                    c.drawOval(rect, paint)
+                    rect.set(cx - cw * 0.54f, cy - ch * 0.38f, cx + cw * 0.06f, cy + ch * 0.62f)
+                    c.drawOval(rect, paint)
+                    rect.set(cx - cw * 0.06f, cy - ch * 0.34f, cx + cw * 0.56f, cy + ch * 0.62f)
+                    c.drawOval(rect, paint)
+                    rect.set(cx - cw * 0.32f, cy - ch * 0.74f, cx + cw * 0.20f, cy + ch * 0.26f)
+                    c.drawOval(rect, paint)
+                }
+            }
+
+            if (weatherFogMix > 0.02f) {
+                val fogR = (220f - nightF * 120f).toInt().coerceIn(40, 255)
+                val fogG = (230f - nightF * 114f).toInt().coerceIn(46, 255)
+                val fogB = (242f - nightF * 98f).toInt().coerceIn(60, 255)
+                paint.style = Paint.Style.FILL
+                for (b in 0 until 3) {
+                    val by = hf * (0.48f + b * 0.16f) + sin(t * 0.22f + b * 1.9f) * 14f * d
+                    val bx = (((t * (0.015f + b * 0.008f) + b * 0.37f) % 1.4f) - 0.2f) * wf
+                    val rad = wf * 0.55f
+                    val a = (weatherFogMix * (0.24f + b * 0.05f) * 255f).toInt().coerceIn(0, 180)
+                    paint.shader = RadialGradient(
+                        bx, by, max(1f, rad),
+                        Color.argb(a, fogR, fogG, fogB),
+                        Color.argb(0, fogR, fogG, fogB),
+                        Shader.TileMode.CLAMP
+                    )
+                    c.drawRect(0f, by - hf * 0.24f, wf, by + hf * 0.24f, paint)
+                }
+                paint.shader = null
+            }
+
+            paint.colorFilter = savedFilter
+        }
+
+        private fun drawWeatherRain(c: Canvas) {
+            if (weatherRainMix < 0.02f && weatherSplashes.isEmpty()) return
+            val savedFilter = paint.colorFilter
+            paint.colorFilter = null
+            paint.style = Paint.Style.STROKE
+            paint.strokeCap = Paint.Cap.ROUND
+            val windDx = (18f + weatherWindKmh * 2.2f) * d + tilt * 110f * d
+            val slant = windDx * 0.036f * 0.9f
+            if (weatherRainDrops.isNotEmpty()) {
+                val rCol = if (nightF > 0.45f) 186 else 216
+                val gCol = if (nightF > 0.45f) 218 else 234
+                val bCol = if (nightF > 0.45f) 250 else 252
+                paint.strokeWidth = max(0.85f, 1.15f * d)
+                for (r in weatherRainDrops) {
+                    val a = (r.a * weatherRainMix * 255f).toInt().coerceIn(0, 220)
+                    paint.color = Color.argb(a, rCol, gCol, bCol)
+                    c.drawLine(r.x, r.y, r.x + slant, r.y + r.len, paint)
+                }
+            }
+            if (weatherSplashes.isNotEmpty()) {
+                paint.strokeWidth = max(0.8f, 1.0f * d)
+                for (sp in weatherSplashes) {
+                    val p = sp.life / sp.maxLife
+                    val a = ((1f - p) * 0.5f * weatherRainMix * 255f).toInt().coerceIn(0, 180)
+                    val rx = sp.r * (0.4f + p * 1.1f)
+                    val ry = rx * 0.34f
+                    paint.color = Color.argb(a, 215, 236, 255)
+                    rect.set(sp.x - rx, sp.y - ry, sp.x + rx, sp.y + ry)
+                    c.drawOval(rect, paint)
+                }
+            }
+            paint.colorFilter = savedFilter
+        }
+
+        private fun drawWeatherThermometer(c: Canvas) {
+            val savedFilter = paint.colorFilter
+            paint.colorFilter = null
+
+            val tempTxt = if (weatherUnit == 1) {
+                "${((weatherTempC * 9f / 5f + 32f) + 0.5f).toInt()}°F"
+            } else {
+                val rounded = if (weatherTempC >= 0f) (weatherTempC + 0.5f).toInt() else (weatherTempC - 0.5f).toInt()
+                "${rounded}°C"
+            }
+            val cityLabel = if (weatherCity.length > 14) weatherCity.substring(0, 13) + "…" else weatherCity
+            val emoji = when (weatherCondition) {
+                "clear" -> if (weatherIsDay) "☀️" else "🌙"
+                "partly_cloudy" -> if (weatherIsDay) "⛅" else "☁️"
+                "cloudy" -> "☁️"
+                "fog" -> "🌫️"
+                "rain" -> "🌧️"
+                "snow" -> "❄️"
+                "storm" -> "⛈️"
+                else -> "☁️"
+            }
+
+            val sc = weatherThermoScale.coerceIn(0.5f, 1.8f)
+            val sd = d * sc
+            val pillH = 38f * sd
+            paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            paint.textSize = 13f * sd
+            val tempW = paint.measureText("$tempTxt $emoji")
+            paint.typeface = Typeface.DEFAULT
+            paint.textSize = 9.5f * sd
+            val cityW = paint.measureText(cityLabel)
+            val pillW = 30f * sd + max(tempW, cityW) + 12f * sd
+
+            val padX = 12f * d
+            val padTop = 36f * d
+            val padBot = 12f * d
+            val usableW = max(0f, w.toFloat() - padX * 2f - pillW)
+            val usableH = max(0f, h.toFloat() - padTop - padBot - pillH)
+            val px = padX + usableW * (weatherThermoX / 100f)
+            val py = padTop + usableH * (weatherThermoY / 92f)
+
+            val masterAlpha = ((1f - weatherThermoOpacity / 100f) * 255f).toInt().coerceIn(38, 255)
+            val layerSave = c.saveLayerAlpha(px - 4f * sd, py - 4f * sd, px + pillW + 4f * sd, py + pillH + 4f * sd, masterAlpha)
+
+            // 10 distinct thermometer themes matching Web identically
+            val st = weatherThermoStyle.coerceIn(0, 9)
+            val bgStart: Int
+            val bgEnd: Int
+            val borderCol: Int
+            val borderW: Float
+            val cornerR: Float
+            val tempCol: Int
+            val cityCol: Int
+            val tubeFillCol: Int
+            val tubeStrokeCol: Int
+            val tickCol: Int
+            val bulbStrokeCol: Int
+            val fixedMerc: Int?
+            var dashed = false
+            when (st) {
+                1 -> { // Cristal Givré
+                    bgStart = Color.argb(120, 186, 230, 253); bgEnd = Color.argb(165, 30, 64, 110)
+                    borderCol = Color.argb(190, 224, 242, 254); borderW = 1.4f; cornerR = 16f * sd
+                    tempCol = Color.rgb(240, 249, 255); cityCol = Color.rgb(186, 230, 253)
+                    tubeFillCol = Color.argb(56, 240, 249, 255); tubeStrokeCol = Color.argb(230, 224, 242, 254)
+                    tickCol = Color.argb(180, 186, 230, 253); bulbStrokeCol = Color.argb(242, 240, 249, 255)
+                    fixedMerc = Color.rgb(125, 211, 252)
+                }
+                2 -> { // Chalet en Bois
+                    bgStart = Color.rgb(92, 58, 33); bgEnd = Color.rgb(59, 35, 20)
+                    borderCol = Color.rgb(200, 155, 84); borderW = 1.9f; cornerR = 10f * sd
+                    tempCol = Color.rgb(252, 232, 184); cityCol = Color.rgb(229, 198, 154)
+                    tubeFillCol = Color.argb(42, 255, 241, 214); tubeStrokeCol = Color.rgb(230, 194, 122)
+                    tickCol = Color.argb(168, 230, 194, 122); bulbStrokeCol = Color.rgb(242, 208, 138)
+                    fixedMerc = Color.rgb(220, 38, 38)
+                }
+                3 -> { // Noël Rubis
+                    bgStart = Color.argb(235, 153, 27, 27); bgEnd = Color.argb(240, 92, 16, 26)
+                    borderCol = Color.argb(180, 253, 224, 71); borderW = 1.5f; cornerR = pillH * 0.5f
+                    tempCol = Color.rgb(254, 243, 199); cityCol = Color.rgb(254, 202, 202)
+                    tubeFillCol = Color.argb(48, 255, 245, 235); tubeStrokeCol = Color.argb(220, 253, 230, 138)
+                    tickCol = Color.argb(150, 253, 230, 138); bulbStrokeCol = Color.argb(235, 254, 240, 138)
+                    fixedMerc = Color.rgb(253, 224, 71)
+                }
+                4 -> { // Nuit Polaire
+                    bgStart = Color.argb(235, 15, 23, 52); bgEnd = Color.argb(235, 28, 18, 56)
+                    borderCol = Color.argb(175, 56, 189, 248); borderW = 1.4f; cornerR = 14f * sd
+                    tempCol = Color.rgb(125, 211, 252); cityCol = Color.rgb(196, 181, 253)
+                    tubeFillCol = Color.argb(46, 148, 163, 224); tubeStrokeCol = Color.argb(215, 125, 211, 252)
+                    tickCol = Color.argb(150, 167, 139, 250); bulbStrokeCol = Color.argb(235, 186, 230, 253)
+                    fixedMerc = Color.rgb(56, 189, 248)
+                }
+                5 -> { // Cuivre Alpin
+                    bgStart = Color.argb(235, 94, 48, 30); bgEnd = Color.argb(240, 56, 26, 18)
+                    borderCol = Color.argb(190, 244, 162, 97); borderW = 1.5f; cornerR = 12f * sd
+                    tempCol = Color.rgb(254, 215, 170); cityCol = Color.rgb(232, 184, 150)
+                    tubeFillCol = Color.argb(38, 255, 237, 213); tubeStrokeCol = Color.argb(218, 251, 191, 136)
+                    tickCol = Color.argb(145, 251, 191, 136); bulbStrokeCol = Color.argb(235, 253, 215, 170)
+                    fixedMerc = Color.rgb(251, 146, 60)
+                }
+                6 -> { // Minimaliste Neige
+                    bgStart = Color.argb(230, 255, 255, 255); bgEnd = Color.argb(224, 226, 238, 248)
+                    borderCol = Color.argb(125, 148, 163, 184); borderW = 1.3f; cornerR = pillH * 0.5f
+                    tempCol = Color.rgb(15, 23, 42); cityCol = Color.rgb(71, 85, 105)
+                    tubeFillCol = Color.argb(28, 15, 23, 42); tubeStrokeCol = Color.argb(170, 51, 65, 85)
+                    tickCol = Color.argb(130, 71, 85, 105); bulbStrokeCol = Color.argb(190, 30, 41, 59)
+                    fixedMerc = null
+                }
+                7 -> { // Sucre d'Orge
+                    bgStart = Color.argb(240, 255, 248, 246); bgEnd = Color.argb(235, 254, 226, 226)
+                    borderCol = Color.rgb(220, 38, 38); borderW = 2.0f; cornerR = pillH * 0.5f
+                    tempCol = Color.rgb(153, 27, 27); cityCol = Color.rgb(127, 29, 29)
+                    tubeFillCol = Color.argb(32, 220, 38, 38); tubeStrokeCol = Color.rgb(185, 28, 28)
+                    tickCol = Color.argb(145, 185, 28, 28); bulbStrokeCol = Color.rgb(153, 27, 27)
+                    fixedMerc = Color.rgb(239, 68, 68)
+                    dashed = true
+                }
+                8 -> { // Laiton Rétro
+                    bgStart = Color.rgb(245, 236, 215); bgEnd = Color.rgb(227, 210, 174)
+                    borderCol = Color.rgb(154, 123, 62); borderW = 1.9f; cornerR = 9f * sd
+                    tempCol = Color.rgb(59, 40, 16); cityCol = Color.rgb(107, 79, 43)
+                    tubeFillCol = Color.argb(32, 92, 64, 30); tubeStrokeCol = Color.rgb(120, 90, 38)
+                    tickCol = Color.argb(150, 107, 79, 43); bulbStrokeCol = Color.rgb(92, 67, 27)
+                    fixedMerc = Color.rgb(180, 83, 9)
+                }
+                9 -> { // Aurore Boréale
+                    bgStart = Color.argb(226, 14, 58, 56); bgEnd = Color.argb(226, 76, 29, 94)
+                    borderCol = Color.argb(185, 52, 245, 184); borderW = 1.5f; cornerR = 17f * sd
+                    tempCol = Color.rgb(110, 231, 183); cityCol = Color.rgb(245, 208, 254)
+                    tubeFillCol = Color.argb(42, 167, 243, 208); tubeStrokeCol = Color.argb(225, 94, 234, 212)
+                    tickCol = Color.argb(155, 196, 181, 253); bulbStrokeCol = Color.argb(242, 110, 231, 183)
+                    fixedMerc = Color.rgb(52, 245, 184)
+                }
+                else -> { // 0: Sapin & Or
+                    bgStart = Color.argb(220, 16, 46, 38); bgEnd = Color.argb(230, 10, 28, 28)
+                    borderCol = Color.argb(122, 255, 217, 125); borderW = 1.3f; cornerR = pillH * 0.5f
+                    tempCol = Color.rgb(255, 227, 154); cityCol = Color.rgb(203, 224, 216)
+                    tubeFillCol = Color.argb(42, 226, 232, 240); tubeStrokeCol = Color.argb(198, 255, 244, 214)
+                    tickCol = Color.argb(122, 255, 244, 214); bulbStrokeCol = Color.argb(214, 255, 244, 214)
+                    fixedMerc = null
+                }
+            }
+
+            paint.style = Paint.Style.FILL
+            paint.shader = LinearGradient(px, py, px + pillW, py + pillH, bgStart, bgEnd, Shader.TileMode.CLAMP)
+            rect.set(px, py, px + pillW, py + pillH)
+            c.drawRoundRect(rect, cornerR, cornerR, paint)
+            paint.shader = null
+
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = max(1f, borderW * sd)
+            paint.color = borderCol
+            if (dashed) {
+                paint.pathEffect = DashPathEffect(floatArrayOf(5f * sd, 4f * sd), 0f)
+            }
+            c.drawRoundRect(rect, cornerR, cornerR, paint)
+            if (dashed) {
+                paint.pathEffect = null
+            }
+
+            // Miniature glass thermometer with dynamic mercury level
+            val tx = px + 14f * sd
+            val tubeTop = py + 7f * sd
+            val tubeBot = py + 23f * sd
+            val fillPct = ((weatherTempC + 15f) / 50f * 0.74f + 0.18f).coerceIn(0.18f, 0.92f)
+            val mercury = fixedMerc ?: when {
+                weatherTempC <= -2f -> Color.rgb(96, 165, 250)
+                weatherTempC <= 6f -> Color.rgb(56, 189, 248)
+                weatherTempC <= 14f -> Color.rgb(52, 211, 153)
+                weatherTempC <= 22f -> Color.rgb(251, 191, 36)
+                else -> Color.rgb(251, 113, 133)
+            }
+            paint.style = Paint.Style.FILL
+            paint.color = tubeFillCol
+            rect.set(tx - 2.6f * sd, tubeTop, tx + 2.6f * sd, tubeBot + 2f * sd)
+            c.drawRoundRect(rect, 2.6f * sd, 2.6f * sd, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = max(0.8f, 1.0f * sd)
+            paint.color = tubeStrokeCol
+            c.drawRoundRect(rect, 2.6f * sd, 2.6f * sd, paint)
+
+            // Graduation ticks
+            paint.color = tickCol
+            paint.strokeWidth = max(0.7f, 0.85f * sd)
+            c.drawLine(tx + 3.6f * sd, tubeTop + 3.5f * sd, tx + 5.2f * sd, tubeTop + 3.5f * sd, paint)
+            c.drawLine(tx + 3.6f * sd, tubeTop + 7.5f * sd, tx + 4.9f * sd, tubeTop + 7.5f * sd, paint)
+            c.drawLine(tx + 3.6f * sd, tubeTop + 11.5f * sd, tx + 5.2f * sd, tubeTop + 11.5f * sd, paint)
+
+            val fy = tubeBot - fillPct * (tubeBot - tubeTop)
+            paint.style = Paint.Style.FILL
+            paint.color = mercury
+            rect.set(tx - 1.4f * sd, fy, tx + 1.4f * sd, tubeBot + 2f * sd)
+            c.drawRoundRect(rect, 1.4f * sd, 1.4f * sd, paint)
+            c.drawCircle(tx, tubeBot + 3.2f * sd, 4.1f * sd, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = max(0.8f, 1.0f * sd)
+            paint.color = bulbStrokeCol
+            c.drawCircle(tx, tubeBot + 3.2f * sd, 4.1f * sd, paint)
+
+            // Temperature + weather emoji + city text
+            val textX = px + 26f * sd
+            paint.style = Paint.Style.FILL
+            paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            paint.textSize = 13f * sd
+            paint.color = tempCol
+            c.drawText("$tempTxt $emoji", textX, py + 17.5f * sd, paint)
+
+            paint.typeface = Typeface.DEFAULT
+            paint.textSize = 9.5f * sd
+            paint.color = cityCol
+            c.drawText(cityLabel, textX, py + 29.5f * sd, paint)
+
+            c.restoreToCount(layerSave)
+            paint.colorFilter = savedFilter
         }
     }
 }

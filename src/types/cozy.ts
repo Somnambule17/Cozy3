@@ -1,3 +1,5 @@
+import type { LiveWeatherData } from '../engine/WeatherService';
+
 export interface CozySettings {
   // Décor et ciel
   scene: number;
@@ -6,6 +8,25 @@ export interface CozySettings {
   hasbg: boolean;
   bgDataUrl: string | null;
   dim: number;
+
+  // Météo réelle
+  weather_on: boolean;
+  weather_apply_scene: boolean;
+  weather_thermo_on: boolean;
+  weather_thermo_style: number; // 0..9
+  weather_thermo_x: number; // 0..100 (% horizontal)
+  weather_thermo_y: number; // 0..92 (% vertical)
+  weather_thermo_scale: number; // 50..180 (% taille)
+  weather_thermo_opacity: number; // 0..85 (% transparence)
+  weather_unit: number; // 0 = °C, 1 = °F
+  weather_country_code: string;
+  weather_dept: string;
+  weather_city: string;
+  weather_region: string;
+  weather_country: string;
+  weather_lat: number | null;
+  weather_lon: number | null;
+  weather_cached: LiveWeatherData | null;
 
   // Aurores boréales
   aurora_on: boolean;
@@ -265,6 +286,24 @@ export const DEFAULT_SETTINGS: CozySettings = {
   hasbg: false,
   bgDataUrl: null,
   dim: 30,
+
+  weather_on: false,
+  weather_apply_scene: true,
+  weather_thermo_on: true,
+  weather_thermo_style: 0,
+  weather_thermo_x: 4,
+  weather_thermo_y: 2,
+  weather_thermo_scale: 100,
+  weather_thermo_opacity: 0,
+  weather_unit: 0,
+  weather_country_code: 'FR',
+  weather_dept: '',
+  weather_city: '',
+  weather_region: '',
+  weather_country: '',
+  weather_lat: null,
+  weather_lon: null,
+  weather_cached: null,
 
   aurora_on: true,
   aurora_color: 0,

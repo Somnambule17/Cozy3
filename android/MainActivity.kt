@@ -38,6 +38,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -46,16 +48,27 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
+import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONObject
+import java.io.BufferedReader
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import java.text.Normalizer
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.math.sin
 import kotlin.random.Random
@@ -1257,6 +1270,409 @@ class MainActivity : Activity() {
         slider(cDecor, "Assombrir la photo", "dim", 30, 80) { "$it %" }
         note(cDecor, "Une photo choisie remplace le décor intégré. Le ciel « Nuit » reste toujours nocturne.")
 
+        val startPreview: (String) -> Unit = { kind ->
+            previewKind = kind
+            mainScrollRef?.animate()?.alpha(0.14f)?.setDuration(140)?.start()
+            previewOverlay?.visibility = View.VISIBLE
+            previewOverlay?.invalidate()
+        }
+        val stopPreview: () -> Unit = {
+            previewKind = null
+            mainScrollRef?.animate()?.alpha(1f)?.setDuration(160)?.start()
+            previewOverlay?.visibility = View.GONE
+        }
+
+        // Météo réelle (ville / village via Open-Meteo)
+        val cWeather = card(
+            col, "weather", "ambiance", "🌡️ Météo réelle (ville / village)",
+            "meteo weather ville village pays departement region temperature thermometre pluie nuage brouillard orage neige soleil reel open-meteo position taille transparence",
+            false, "weather_on", false
+        )
+        note(cWeather, "Synchronise la météo réelle de ta ville ou de ton village via Open-Meteo (gratuit, sans clé) : nuages, brouillard, pluie, orage ou neige s'adaptent automatiquement.")
+        toggle(cWeather, "Activer la météo en direct", "weather_on", false)
+        toggle(cWeather, "Adapter l'ambiance du décor", "weather_apply_scene", true)
+        val unitLbl = TextView(this)
+        unitLbl.text = "Unité de température"
+        unitLbl.textSize = 14f
+        unitLbl.setTextColor(cText)
+        cWeather.addView(unitLbl, lp(6, 2))
+        choiceGrid(cWeather, "weather_unit", arrayOf("°C", "°F"), 0, 2)
+
+        val countryCodes = arrayOf("", "FR", "BE", "CH", "CA", "LU", "MC", "DE", "IT", "ES", "GB", "NL", "PT", "AT", "US", "JP", "NO", "SE", "FI", "IS", "MA", "RE", "GP", "MQ")
+        val countryLabels = arrayOf("Tous les pays", "France", "Belgique", "Suisse", "Canada", "Luxembourg", "Monaco", "Allemagne", "Italie", "Espagne", "Royaume-Uni", "Pays-Bas", "Portugal", "Autriche", "États-Unis", "Japon", "Norvège", "Suède", "Finlande", "Islande", "Maroc", "La Réunion", "Guadeloupe", "Martinique")
+
+        val countryLbl = TextView(this)
+        countryLbl.text = "Pays"
+        countryLbl.textSize = 14f
+        countryLbl.setTextColor(cText)
+        cWeather.addView(countryLbl, lp(8, 2))
+
+        val countrySpinner = Spinner(this)
+        val spinnerAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, countryLabels)
+        countrySpinner.adapter = spinnerAdapter
+        val savedCode = sp.getString("weather_country_code", "FR") ?: "FR"
+        val initialIdx = countryCodes.indexOf(savedCode).let { if (it >= 0) it else 1 }
+        countrySpinner.setSelection(initialIdx)
+        countrySpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                (view as? TextView)?.setTextColor(Color.WHITE)
+                sp.edit().putString("weather_country_code", countryCodes[position]).apply()
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+        countrySpinner.background = shape(Color.parseColor("#112D26"), 10, Color.parseColor("#3E6E5E"), 1)
+        cWeather.addView(countrySpinner, lp(2, 6))
+
+        val deptLbl = TextView(this)
+        deptLbl.text = "Département / région (optionnel)"
+        deptLbl.textSize = 14f
+        deptLbl.setTextColor(cText)
+        cWeather.addView(deptLbl, lp(4, 2))
+
+        val deptInput = EditText(this)
+        deptInput.hint = "Ex. Haute-Savoie, Ain, Gironde..."
+        deptInput.setHintTextColor(Color.parseColor("#7FA196"))
+        deptInput.setTextColor(Color.WHITE)
+        deptInput.setSingleLine(true)
+        deptInput.textSize = 14f
+        deptInput.setText(sp.getString("weather_dept", "") ?: "")
+        deptInput.setPadding(dp(10), dp(8), dp(10), dp(8))
+        deptInput.background = shape(Color.parseColor("#112D26"), 10, Color.parseColor("#3E6E5E"), 1)
+        cWeather.addView(deptInput, lp(2, 6))
+
+        val cityLbl = TextView(this)
+        cityLbl.text = "Ville ou village"
+        cityLbl.textSize = 14f
+        cityLbl.setTextColor(cText)
+        cWeather.addView(cityLbl, lp(4, 2))
+
+        val cityRow = LinearLayout(this)
+        cityRow.orientation = LinearLayout.HORIZONTAL
+        cityRow.gravity = Gravity.CENTER_VERTICAL
+        val cityInput = EditText(this)
+        cityInput.hint = "Ex. Annecy, Chamonix..."
+        cityInput.setHintTextColor(Color.parseColor("#7FA196"))
+        cityInput.setTextColor(Color.WHITE)
+        cityInput.setSingleLine(true)
+        cityInput.textSize = 14f
+        cityInput.setText(sp.getString("weather_city", "") ?: "")
+        cityInput.setPadding(dp(10), dp(8), dp(10), dp(8))
+        cityInput.background = shape(Color.parseColor("#112D26"), 10, Color.parseColor("#3E6E5E"), 1)
+        val ciLp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        ciLp.rightMargin = dp(6)
+        cityRow.addView(cityInput, ciLp)
+
+        val searchCityBtn = Button(this)
+        searchCityBtn.text = "Chercher"
+        searchCityBtn.isAllCaps = false
+        searchCityBtn.setTextColor(Color.WHITE)
+        searchCityBtn.textSize = 13f
+        searchCityBtn.background = shape(Color.parseColor("#2E7D32"), 10, 0, 0)
+        cityRow.addView(searchCityBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)))
+        cWeather.addView(cityRow, lp(2, 4))
+
+        val weatherResultsBox = LinearLayout(this)
+        weatherResultsBox.orientation = LinearLayout.VERTICAL
+        cWeather.addView(weatherResultsBox, lp(2, 4))
+
+        val weatherStatusTv = TextView(this)
+        weatherStatusTv.textSize = 13f
+        weatherStatusTv.setTextColor(Color.parseColor("#FFE39A"))
+        weatherStatusTv.setPadding(dp(10), dp(8), dp(10), dp(8))
+        weatherStatusTv.background = shape(Color.parseColor("#123029"), 10, Color.parseColor("#4DFFD97D"), 1)
+        cWeather.addView(weatherStatusTv, lp(4, 4))
+
+        fun weatherLabelFor(code: Int): String = when (code) {
+            0 -> "Ciel dégagé"
+            1 -> "Plutôt dégagé"
+            2 -> "Partiellement nuageux"
+            3 -> "Couvert"
+            45 -> "Brouillard"
+            48 -> "Brouillard givrant"
+            51 -> "Bruine légère"
+            53 -> "Bruine"
+            55 -> "Bruine dense"
+            56, 57 -> "Bruine verglaçante"
+            61 -> "Pluie faible"
+            63 -> "Pluie modérée"
+            65 -> "Forte pluie"
+            66, 67 -> "Pluie verglaçante"
+            71 -> "Neige faible"
+            73 -> "Neige modérée"
+            75 -> "Forte neige"
+            77 -> "Grains de neige"
+            80 -> "Averses faibles"
+            81 -> "Averses"
+            82 -> "Fortes averses"
+            85 -> "Averses de neige"
+            86 -> "Fortes averses de neige"
+            95 -> "Orage"
+            96, 99 -> "Orage avec grêle"
+            else -> "Nuageux"
+        }
+
+        fun mapWmoPair(code: Int): Pair<String, Float> = when (code) {
+            0 -> "clear" to 0f
+            1 -> "partly_cloudy" to 0.25f
+            2 -> "partly_cloudy" to 0.55f
+            3 -> "cloudy" to 0.85f
+            45, 48 -> "fog" to 0.8f
+            51, 56 -> "rain" to 0.28f
+            53, 61, 80 -> "rain" to 0.48f
+            55, 57, 63, 66, 81 -> "rain" to 0.72f
+            65, 67, 82 -> "rain" to 1.0f
+            71, 77, 85 -> "snow" to 0.45f
+            73 -> "snow" to 0.72f
+            75, 86 -> "snow" to 1.0f
+            95 -> "storm" to 0.78f
+            96, 99 -> "storm" to 1.0f
+            else -> "cloudy" to 0.5f
+        }
+
+        fun updateWeatherStatusLabel() {
+            val city = sp.getString("weather_city", "") ?: ""
+            if (city.isEmpty()) {
+                weatherStatusTv.text = "Aucune ville sélectionnée pour l'instant."
+                return
+            }
+            val region = sp.getString("weather_region", "") ?: ""
+            val country = sp.getString("weather_country", "") ?: ""
+            val fetched = sp.getLong("weather_fetched_ms", 0L)
+            val locParts = listOf(city, region, country).filter { it.isNotEmpty() }.joinToString(", ")
+            if (fetched <= 0L) {
+                weatherStatusTv.text = "Lieu : $locParts\nAppuie sur « Actualiser la météo »."
+                return
+            }
+            val tempC = sp.getFloat("weather_temp_c", 0f)
+            val unit = sp.getInt("weather_unit", 0)
+            val tempTxt = if (unit == 1) "${(tempC * 9f / 5f + 32f).roundToInt()}°F" else "${tempC.roundToInt()}°C"
+            val code = sp.getInt("weather_code", 3)
+            val timeStr = SimpleDateFormat("HH:mm", Locale.FRANCE).format(Date(fetched))
+            weatherStatusTv.text = "📍 $locParts\n$tempTxt · ${weatherLabelFor(code)} (à $timeStr)"
+        }
+
+        fun fetchAndSaveWeather(lat: Double, lon: Double, city: String, region: String, country: String, cc: String) {
+            weatherStatusTv.text = "Chargement de la météo..."
+            Thread {
+                try {
+                    val u = URL(
+                        "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
+                            "&current=temperature_2m,apparent_temperature,weather_code,is_day,cloud_cover,wind_speed_10m&timezone=auto"
+                    )
+                    val conn = u.openConnection() as HttpURLConnection
+                    conn.connectTimeout = 8000
+                    conn.readTimeout = 8000
+                    val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                    conn.disconnect()
+                    val cur = JSONObject(body).getJSONObject("current")
+                    val tempC = cur.optDouble("temperature_2m", 0.0).toFloat()
+                    val appC = cur.optDouble("apparent_temperature", tempC.toDouble()).toFloat()
+                    val code = cur.optInt("weather_code", 3)
+                    val cloud = cur.optDouble("cloud_cover", 50.0).toFloat()
+                    val wind = cur.optDouble("wind_speed_10m", 0.0).toFloat()
+                    val isDay = cur.optInt("is_day", 1) == 1
+                    val mapped = mapWmoPair(code)
+                    sp.edit()
+                        .putBoolean("weather_on", true)
+                        .putString("weather_city", city)
+                        .putString("weather_region", region)
+                        .putString("weather_country", country)
+                        .putString("weather_country_code", cc)
+                        .putFloat("weather_lat", lat.toFloat())
+                        .putFloat("weather_lon", lon.toFloat())
+                        .putFloat("weather_temp_c", tempC)
+                        .putFloat("weather_apparent_c", appC)
+                        .putInt("weather_code", code)
+                        .putString("weather_condition", mapped.first)
+                        .putFloat("weather_intensity", mapped.second)
+                        .putFloat("weather_cloud", cloud)
+                        .putFloat("weather_wind", wind)
+                        .putBoolean("weather_is_day", isDay)
+                        .putLong("weather_fetched_ms", System.currentTimeMillis())
+                        .putLong("stamp", System.currentTimeMillis())
+                        .apply()
+                    runOnUiThread {
+                        updateWeatherStatusLabel()
+                        Toast.makeText(this, "$city : ${tempC.roundToInt()}°C · ${weatherLabelFor(code)}", Toast.LENGTH_SHORT).show()
+                    }
+                } catch (e: Throwable) {
+                    runOnUiThread {
+                        weatherStatusTv.text = "Impossible de récupérer la météo (vérifie la connexion Internet)."
+                    }
+                }
+            }.start()
+        }
+
+        updateWeatherStatusLabel()
+
+        searchCityBtn.setOnClickListener {
+            val q = cityInput.text.toString().trim()
+            val deptRaw = deptInput.text.toString().trim()
+            if (q.length < 2) {
+                Toast.makeText(this, "Tape au moins 2 lettres.", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            sp.edit().putString("weather_dept", deptRaw).apply()
+            weatherResultsBox.removeAllViews()
+            weatherStatusTv.text = "Recherche de « $q »..."
+            val cc = sp.getString("weather_country_code", "FR") ?: ""
+            val deptNorm = normalizeQuery(deptRaw)
+            Thread {
+                try {
+                    val enc = URLEncoder.encode(q, "UTF-8")
+                    val ccParam = if (cc.length == 2) "&countryCode=$cc" else ""
+                    val countParam = if (deptNorm.isNotEmpty()) 30 else 15
+                    val u = URL("https://geocoding-api.open-meteo.com/v1/search?name=$enc&count=$countParam&language=fr&format=json$ccParam")
+                    val conn = u.openConnection() as HttpURLConnection
+                    conn.connectTimeout = 8000
+                    conn.readTimeout = 8000
+                    val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                    conn.disconnect()
+                    val json = JSONObject(body)
+                    val arr = json.optJSONArray("results")
+                    runOnUiThread {
+                        weatherResultsBox.removeAllViews()
+                        if (arr == null || arr.length() == 0) {
+                            weatherStatusTv.text = "Aucun lieu trouvé. Essaie « Tous les pays »."
+                            return@runOnUiThread
+                        }
+                        val allItems = ArrayList<JSONObject>()
+                        for (i in 0 until arr.length()) {
+                            allItems.add(arr.getJSONObject(i))
+                        }
+                        val filtered = if (deptNorm.isNotEmpty()) {
+                            val m = allItems.filter { obj ->
+                                val a2 = normalizeQuery(obj.optString("admin2", ""))
+                                val a1 = normalizeQuery(obj.optString("admin1", ""))
+                                val ct = normalizeQuery(obj.optString("country", ""))
+                                a2.contains(deptNorm) || a1.contains(deptNorm) || ct.contains(deptNorm)
+                            }
+                            if (m.isNotEmpty()) m else allItems
+                        } else {
+                            allItems
+                        }
+                        val shown = if (filtered.size > 10) filtered.subList(0, 10) else filtered
+                        weatherStatusTv.text = "Choisis ta ville ou ton village ci-dessus :"
+                        for (obj in shown) {
+                            val name = obj.optString("name", "")
+                            val admin1 = obj.optString("admin1", "")
+                            val admin2 = obj.optString("admin2", "")
+                            val country = obj.optString("country", "")
+                            val cCode = obj.optString("country_code", cc)
+                            val lat = obj.optDouble("latitude", 0.0)
+                            val lon = obj.optDouble("longitude", 0.0)
+                            val deptTag = if (admin2.isNotEmpty()) " ($admin2)" else ""
+                            val sub = listOf(admin1, country).filter { it.isNotEmpty() }.joinToString(", ")
+                            val btn = Button(this)
+                            btn.text = if (sub.isNotEmpty()) "📍 $name$deptTag — $sub" else "📍 $name$deptTag"
+                            btn.isAllCaps = false
+                            btn.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                            btn.setTextColor(Color.WHITE)
+                            btn.textSize = 13f
+                            btn.background = shape(Color.parseColor("#183E34"), 8, Color.parseColor("#3B6B5B"), 1)
+                            btn.setPadding(dp(10), dp(6), dp(10), dp(6))
+                            btn.setOnClickListener {
+                                weatherResultsBox.removeAllViews()
+                                cityInput.setText(name)
+                                if (admin2.isNotEmpty()) {
+                                    deptInput.setText(admin2)
+                                    sp.edit().putString("weather_dept", admin2).apply()
+                                }
+                                val regLbl = listOf(admin2, admin1).filter { it.isNotEmpty() }.joinToString(", ")
+                                fetchAndSaveWeather(lat, lon, name, regLbl, country, cCode)
+                            }
+                            weatherResultsBox.addView(btn, lp(2, 2))
+                        }
+                    }
+                } catch (e: Throwable) {
+                    runOnUiThread {
+                        weatherStatusTv.text = "Erreur réseau lors de la recherche."
+                    }
+                }
+            }.start()
+        }
+
+        button(cWeather, "Actualiser la météo", Color.parseColor("#1B5E20")) {
+            val city = sp.getString("weather_city", "") ?: ""
+            if (city.isEmpty()) {
+                Toast.makeText(this, "Cherche et choisis d'abord ta ville.", Toast.LENGTH_SHORT).show()
+            } else {
+                val lat = sp.getFloat("weather_lat", 0f).toDouble()
+                val lon = sp.getFloat("weather_lon", 0f).toDouble()
+                val region = sp.getString("weather_region", "") ?: ""
+                val country = sp.getString("weather_country", "") ?: ""
+                val cc = sp.getString("weather_country_code", "FR") ?: "FR"
+                fetchAndSaveWeather(lat, lon, city, region, country, cc)
+            }
+        }
+
+        val thermoSectionLbl = TextView(this)
+        thermoSectionLbl.text = "🌡️ Thermomètre (affichage, place & taille)"
+        thermoSectionLbl.textSize = 15f
+        thermoSectionLbl.setTypeface(null, Typeface.BOLD)
+        thermoSectionLbl.setTextColor(Color.parseColor("#FFE39A"))
+        cWeather.addView(thermoSectionLbl, lp(12, 2))
+        toggle(cWeather, "Afficher le thermomètre (ON / OFF)", "weather_thermo_on", true)
+        note(cWeather, "Glisse les curseurs ci-dessous : le menu devient transparent pour placer le thermomètre où tu veux.")
+        slider(
+            cWeather, "Position horizontale (gauche ↔ droite)", "weather_thermo_x", 4, 100,
+            onChanged = { previewOverlay?.invalidate() },
+            onDragStart = { startPreview("thermo") },
+            onDragEnd = stopPreview
+        ) { "$it %" }
+        slider(
+            cWeather, "Position verticale (haut ↔ bas)", "weather_thermo_y", 2, 92,
+            onChanged = { previewOverlay?.invalidate() },
+            onDragStart = { startPreview("thermo") },
+            onDragEnd = stopPreview
+        ) { "$it %" }
+        slider(
+            cWeather, "Taille du thermomètre", "weather_thermo_scale", 50, 130,
+            onChanged = { previewOverlay?.invalidate() },
+            onDragStart = { startPreview("thermo") },
+            onDragEnd = stopPreview
+        ) { "${50 + it} %" }
+        slider(
+            cWeather, "Transparence du thermomètre", "weather_thermo_opacity", 0, 85,
+            onChanged = { previewOverlay?.invalidate() },
+            onDragStart = { startPreview("thermo") },
+            onDragEnd = stopPreview
+        ) { "$it %" }
+        button(cWeather, "Replacer en haut à gauche (taille normale)", Color.parseColor("#37474F")) {
+            sp.edit()
+                .putInt("weather_thermo_x", 4)
+                .putInt("weather_thermo_y", 2)
+                .putInt("weather_thermo_scale", 50)
+                .putInt("weather_thermo_opacity", 0)
+                .putLong("stamp", System.currentTimeMillis())
+                .apply()
+            Toast.makeText(this, "Thermomètre replacé en haut à gauche", Toast.LENGTH_SHORT).show()
+        }
+
+        val thermoStyleLbl = TextView(this)
+        thermoStyleLbl.text = "Style du thermomètre (10 thèmes)"
+        thermoStyleLbl.textSize = 14f
+        thermoStyleLbl.setTextColor(cText)
+        cWeather.addView(thermoStyleLbl, lp(10, 4))
+        choiceGrid(
+            cWeather,
+            "weather_thermo_style",
+            arrayOf(
+                "Sapin & Or",
+                "Cristal Givré",
+                "Chalet Bois",
+                "Noël Rubis",
+                "Nuit Polaire",
+                "Cuivre Alpin",
+                "Neige Épurée",
+                "Sucre d’Orge",
+                "Laiton Rétro",
+                "Aurore Boréale"
+            ),
+            0,
+            2
+        )
+
         // Aurores boréales
         val cAurora = card(
             col, "aurora", "ambiance", "🌌 Aurores boréales",
@@ -1324,18 +1740,6 @@ class MainActivity : Activity() {
         cStars.addView(starColLbl, lp(10, 4))
         multiColorGrid(cStars, "stars_colors", "0,1,2")
         note(cStars, "Elles apparaissent sur la nuit étoilée ou sur une photo sombre.")
-
-        val startPreview: (String) -> Unit = { kind ->
-            previewKind = kind
-            mainScrollRef?.animate()?.alpha(0.14f)?.setDuration(140)?.start()
-            previewOverlay?.visibility = View.VISIBLE
-            previewOverlay?.invalidate()
-        }
-        val stopPreview: () -> Unit = {
-            previewKind = null
-            mainScrollRef?.animate()?.alpha(1f)?.setDuration(160)?.start()
-            previewOverlay?.visibility = View.GONE
-        }
 
         // Stalactites (fenetre separee)
         val cStalactites = card(col, "stalactites", "effets", "🧊 Les stalactites", "glacons glace haut ecran transparence", false, "stalactites_on", true)
@@ -1618,7 +2022,84 @@ class MainActivity : Activity() {
                 if (vw <= 0f || vh <= 0f) return
                 val d = resources.displayMetrics.density
 
-                if (kind == "santa") {
+                if (kind == "thermo") {
+                    val txPct = sp.getInt("weather_thermo_x", 4).coerceIn(0, 100) / 100f
+                    val tyPct = sp.getInt("weather_thermo_y", 2).coerceIn(0, 92) / 100f
+                    val sc = (50 + sp.getInt("weather_thermo_scale", 50).coerceIn(0, 130)) / 100f
+                    val transp = sp.getInt("weather_thermo_opacity", 0).coerceIn(0, 85) / 100f
+                    val masterA = ((1f - transp) * 255f).toInt().coerceIn(38, 255)
+                    val st = sp.getInt("weather_thermo_style", 0).coerceIn(0, 9)
+                    val tempC = sp.getFloat("weather_temp_c", 3f)
+                    val unit = sp.getInt("weather_unit", 0)
+                    val tempTxt = if (unit == 1) "${(tempC * 9f / 5f + 32f).roundToInt()}°F" else "${tempC.roundToInt()}°C"
+                    val cityRaw = sp.getString("weather_city", "") ?: ""
+                    val cityTxt = if (cityRaw.isEmpty()) "Aperçu" else if (cityRaw.length > 14) cityRaw.substring(0, 13) + "…" else cityRaw
+
+                    val bgStart: Int
+                    val bgEnd: Int
+                    val borderCol: Int
+                    val tempCol: Int
+                    val cityCol: Int
+                    val fixedMerc: Int?
+                    when (st) {
+                        1 -> { bgStart = Color.argb(130, 186, 230, 253); bgEnd = Color.argb(170, 30, 64, 110); borderCol = Color.rgb(224, 242, 254); tempCol = Color.rgb(240, 249, 255); cityCol = Color.rgb(186, 230, 253); fixedMerc = Color.rgb(125, 211, 252) }
+                        2 -> { bgStart = Color.rgb(92, 58, 33); bgEnd = Color.rgb(59, 35, 20); borderCol = Color.rgb(200, 155, 84); tempCol = Color.rgb(252, 232, 184); cityCol = Color.rgb(229, 198, 154); fixedMerc = Color.rgb(220, 38, 38) }
+                        3 -> { bgStart = Color.rgb(153, 27, 27); bgEnd = Color.rgb(92, 16, 26); borderCol = Color.rgb(253, 224, 71); tempCol = Color.rgb(254, 243, 199); cityCol = Color.rgb(254, 202, 202); fixedMerc = Color.rgb(253, 224, 71) }
+                        4 -> { bgStart = Color.rgb(15, 23, 52); bgEnd = Color.rgb(28, 18, 56); borderCol = Color.rgb(56, 189, 248); tempCol = Color.rgb(125, 211, 252); cityCol = Color.rgb(196, 181, 253); fixedMerc = Color.rgb(56, 189, 248) }
+                        5 -> { bgStart = Color.rgb(94, 48, 30); bgEnd = Color.rgb(56, 26, 18); borderCol = Color.rgb(244, 162, 97); tempCol = Color.rgb(254, 215, 170); cityCol = Color.rgb(232, 184, 150); fixedMerc = Color.rgb(251, 146, 60) }
+                        6 -> { bgStart = Color.rgb(255, 255, 255); bgEnd = Color.rgb(226, 238, 248); borderCol = Color.rgb(148, 163, 184); tempCol = Color.rgb(15, 23, 42); cityCol = Color.rgb(71, 85, 105); fixedMerc = null }
+                        7 -> { bgStart = Color.rgb(255, 248, 246); bgEnd = Color.rgb(254, 226, 226); borderCol = Color.rgb(220, 38, 38); tempCol = Color.rgb(153, 27, 27); cityCol = Color.rgb(127, 29, 29); fixedMerc = Color.rgb(239, 68, 68) }
+                        8 -> { bgStart = Color.rgb(245, 236, 215); bgEnd = Color.rgb(227, 210, 174); borderCol = Color.rgb(154, 123, 62); tempCol = Color.rgb(59, 40, 16); cityCol = Color.rgb(107, 79, 43); fixedMerc = Color.rgb(180, 83, 9) }
+                        9 -> { bgStart = Color.rgb(14, 58, 56); bgEnd = Color.rgb(76, 29, 94); borderCol = Color.rgb(52, 245, 184); tempCol = Color.rgb(110, 231, 183); cityCol = Color.rgb(245, 208, 254); fixedMerc = Color.rgb(52, 245, 184) }
+                        else -> { bgStart = Color.rgb(16, 46, 38); bgEnd = Color.rgb(10, 28, 28); borderCol = Color.rgb(255, 217, 125); tempCol = Color.rgb(255, 227, 154); cityCol = Color.rgb(203, 224, 216); fixedMerc = null }
+                    }
+
+                    val pillH = 38f * d * sc
+                    p.textAlign = Paint.Align.LEFT
+                    p.typeface = Typeface.DEFAULT_BOLD
+                    p.textSize = 13f * d * sc
+                    val tw = p.measureText("$tempTxt ❄️")
+                    p.typeface = Typeface.DEFAULT
+                    p.textSize = 9.5f * d * sc
+                    val cw = p.measureText(cityTxt)
+                    val pillW = (30f * d + 12f * d) * sc + max(tw, cw)
+
+                    val pad = 12f * d
+                    val px = pad + max(0f, vw - pad * 2f - pillW) * txPct
+                    val py = pad + max(0f, vh - pad * 2f - pillH) * tyPct
+
+                    val layer = c.saveLayerAlpha(0f, 0f, vw, vh, masterA)
+                    p.style = Paint.Style.FILL
+                    p.shader = LinearGradient(px, py, px + pillW, py + pillH, bgStart, bgEnd, Shader.TileMode.CLAMP)
+                    rf.set(px, py, px + pillW, py + pillH)
+                    c.drawRoundRect(rf, pillH * 0.48f, pillH * 0.48f, p)
+                    p.shader = null
+                    p.style = Paint.Style.STROKE
+                    p.strokeWidth = max(1.2f, 1.5f * d * sc)
+                    p.color = borderCol
+                    if (st == 7) p.pathEffect = dash
+                    c.drawRoundRect(rf, pillH * 0.48f, pillH * 0.48f, p)
+                    p.pathEffect = null
+
+                    val merc = fixedMerc ?: Color.rgb(56, 189, 248)
+                    val tx = px + 14f * d * sc
+                    p.style = Paint.Style.FILL
+                    p.color = merc
+                    rf.set(tx - 1.5f * d * sc, py + 11f * d * sc, tx + 1.5f * d * sc, py + 24f * d * sc)
+                    c.drawRoundRect(rf, 1.5f * d * sc, 1.5f * d * sc, p)
+                    c.drawCircle(tx, py + 26f * d * sc, 4f * d * sc, p)
+
+                    val textX = px + 26f * d * sc
+                    p.typeface = Typeface.DEFAULT_BOLD
+                    p.textSize = 13f * d * sc
+                    p.color = tempCol
+                    c.drawText("$tempTxt ❄️", textX, py + 17.5f * d * sc, p)
+                    p.typeface = Typeface.DEFAULT
+                    p.textSize = 9.5f * d * sc
+                    p.color = cityCol
+                    c.drawText(cityTxt, textX, py + 29.5f * d * sc, p)
+                    c.restoreToCount(layer)
+                } else if (kind == "santa") {
                     val hVal = sp.getInt("santa_height", 10).coerceIn(0, 100)
                     val ratio = 0.05f + 0.55f * hVal / 100f
                     val py = vh * ratio
