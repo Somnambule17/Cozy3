@@ -1457,14 +1457,17 @@ class MainActivity : Activity() {
                 try {
                     val u = URL(
                         "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
-                            "&current=temperature_2m,apparent_temperature,weather_code,is_day,cloud_cover,wind_speed_10m&timezone=auto"
+                            "&current=temperature_2m,apparent_temperature,weather_code,is_day,cloud_cover,wind_speed_10m" +
+                            "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=4&timezone=auto"
                     )
                     val conn = u.openConnection() as HttpURLConnection
                     conn.connectTimeout = 8000
                     conn.readTimeout = 8000
                     val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
                     conn.disconnect()
-                    val cur = JSONObject(body).getJSONObject("current")
+                    val root = JSONObject(body)
+                    val cur = root.getJSONObject("current")
+                    val dailyJson = root.optJSONObject("daily")?.toString() ?: ""
                     val tempC = cur.optDouble("temperature_2m", 0.0).toFloat()
                     val appC = cur.optDouble("apparent_temperature", tempC.toDouble()).toFloat()
                     val code = cur.optInt("weather_code", 3)
@@ -1488,6 +1491,7 @@ class MainActivity : Activity() {
                         .putFloat("weather_cloud", cloud)
                         .putFloat("weather_wind", wind)
                         .putBoolean("weather_is_day", isDay)
+                        .putString("weather_forecast_json", dailyJson)
                         .putLong("weather_fetched_ms", System.currentTimeMillis())
                         .putLong("stamp", System.currentTimeMillis())
                         .apply()

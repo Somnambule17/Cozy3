@@ -116,8 +116,8 @@ export const WeatherThermometer: React.FC<WeatherThermometerProps> = ({
     <button
       type="button"
       onClick={onRefresh}
-      title={`${city ? `${city} · ` : ''}${label} (${tempText}) — Cliquer pour actualiser`}
-      aria-label={`Météo à ${city || 'ma ville'} : ${tempText}, ${label}. Cliquer pour actualiser.`}
+      title={`${city ? `${city} · ` : ''}${label} (${tempText}) — Toucher pour voir les prévisions sur 4 jours`}
+      aria-label={`Météo à ${city || 'ma ville'} : ${tempText}, ${label}. Toucher pour voir les prévisions sur 4 jours.`}
       className={`fixed cursor-pointer items-center gap-2 px-3 py-1.5 backdrop-blur-md transition-[box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFD97D]/70 ${
         previewHighlight ? 'pointer-events-none z-40 flex ring-2 ring-[#FFD97D]/85' : 'z-20 flex hover:brightness-105 active:scale-[0.98]'
       }`}

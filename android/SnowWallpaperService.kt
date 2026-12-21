@@ -84,6 +84,15 @@ class WeatherSplash(
     var life = 0f
 }
 
+class WeatherForecastDay(
+    val date: String,
+    val code: Int,
+    val cond: String,
+    val tempMin: Float,
+    val tempMax: Float,
+    val precipProb: Int
+)
+
 class Flake(var x: Float, var y: Float, var r: Float, var vy: Float, var ph: Float) {
     var color: Int = Color.WHITE
     var pvx: Float = 0f
@@ -1698,6 +1707,7 @@ class SnowWallpaperService : WallpaperService() {
         private var weatherLat = 0f
         private var weatherLon = 0f
         private var weatherTempC = 0f
+        private var weatherApparentC = 0f
         private var weatherCode = 3
         private var weatherCondition = "clear"
         private var weatherIntensity = 0f
@@ -1706,6 +1716,13 @@ class SnowWallpaperService : WallpaperService() {
         private var weatherIsDay = true
         private var weatherFetchedMs = 0L
         @Volatile private var weatherFetching = false
+        private var weatherForecastJson = ""
+        @Volatile private var weatherForecastDays: List<WeatherForecastDay> = emptyList()
+        private val thermoHitRect = RectF()
+        private val weatherPopupRect = RectF()
+        private val weatherPopupRefreshRect = RectF()
+        private var weatherPopupOpen = false
+        private var weatherPopupAnim = 0f
         private var weatherActive = false
         private var weatherSuppressSnow = false
         private var weatherCloudMix = 0f
@@ -1916,6 +1933,42 @@ class SnowWallpaperService : WallpaperService() {
                     touchActive = true
                     touchX = event.x
                     touchY = event.y
+                    // If 4-day weather forecast popup is open, refresh / consume / dismiss on background tap
+                    if (weatherPopupOpen) {
+                        val rPad = 10f * d
+                        if (!weatherPopupRefreshRect.isEmpty &&
+                            event.x >= weatherPopupRefreshRect.left - rPad &&
+                            event.x <= weatherPopupRefreshRect.right + rPad &&
+                            event.y >= weatherPopupRefreshRect.top - rPad &&
+                            event.y <= weatherPopupRefreshRect.bottom + rPad
+                        ) {
+                            refreshWeatherBackground()
+                            vibratePattern(longArrayOf(0L, 12L))
+                            return
+                        }
+                        if (!weatherPopupRect.isEmpty && weatherPopupRect.contains(event.x, event.y)) {
+                            return
+                        }
+                        weatherPopupOpen = false
+                        vibratePattern(longArrayOf(0L, 8L))
+                        return
+                    }
+                    // Tap directly on the thermometer pill to open the 4-day forecast popup
+                    if (weatherOn && weatherThermoOn && weatherCity.isNotEmpty() && weatherFetchedMs > 0L && !thermoHitRect.isEmpty) {
+                        val tPad = 8f * d
+                        if (event.x >= thermoHitRect.left - tPad &&
+                            event.x <= thermoHitRect.right + tPad &&
+                            event.y >= thermoHitRect.top - tPad &&
+                            event.y <= thermoHitRect.bottom + tPad
+                        ) {
+                            weatherPopupOpen = true
+                            vibratePattern(longArrayOf(0L, 12L))
+                            if (weatherForecastDays.isEmpty() || System.currentTimeMillis() - weatherFetchedMs > 900_000L) {
+                                refreshWeatherBackground()
+                            }
+                            return
+                        }
+                    }
                     tapStalactite(event.x, event.y)
 
                     val sx = snowmanX
@@ -2826,6 +2879,7 @@ class SnowWallpaperService : WallpaperService() {
             weatherLat = sp.getFloat("weather_lat", 0f)
             weatherLon = sp.getFloat("weather_lon", 0f)
             weatherTempC = sp.getFloat("weather_temp_c", 0f)
+            weatherApparentC = sp.getFloat("weather_apparent_c", weatherTempC)
             weatherCode = sp.getInt("weather_code", 3)
             weatherCondition = sp.getString("weather_condition", "clear") ?: "clear"
             weatherIntensity = sp.getFloat("weather_intensity", 0f).coerceIn(0f, 1f)
@@ -2833,6 +2887,16 @@ class SnowWallpaperService : WallpaperService() {
             weatherWindKmh = sp.getFloat("weather_wind", 0f).coerceIn(0f, 120f)
             weatherIsDay = sp.getBoolean("weather_is_day", true)
             weatherFetchedMs = sp.getLong("weather_fetched_ms", 0L)
+            val fJson = sp.getString("weather_forecast_json", "") ?: ""
+            if (fJson != weatherForecastJson) {
+                weatherForecastJson = fJson
+                weatherForecastDays = parseWeatherForecast(fJson)
+            }
+            if (!weatherOn || !weatherThermoOn || weatherCity.isEmpty()) {
+                weatherPopupOpen = false
+                weatherPopupAnim = 0f
+                thermoHitRect.setEmpty()
+            }
             if (weatherOn && weatherApplyScene && weatherCity.isNotEmpty() && weatherFetchedMs > 0L) {
                 weatherActive = true
                 weatherSuppressSnow = weatherCondition != "snow"
@@ -9313,6 +9377,9 @@ class SnowWallpaperService : WallpaperService() {
             }
             if (weatherOn && weatherThermoOn && weatherCity.isNotEmpty() && weatherFetchedMs > 0L) {
                 drawWeatherThermometer(c)
+                if (weatherPopupAnim > 0.01f) {
+                    drawWeatherForecastPopup(c)
+                }
             }
         }
 
@@ -18261,14 +18328,17 @@ class SnowWallpaperService : WallpaperService() {
                 try {
                     val u = URL(
                         "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
-                            "&current=temperature_2m,apparent_temperature,weather_code,is_day,cloud_cover,wind_speed_10m&timezone=auto"
+                            "&current=temperature_2m,apparent_temperature,weather_code,is_day,cloud_cover,wind_speed_10m" +
+                            "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=4&timezone=auto"
                     )
                     val conn = u.openConnection() as HttpURLConnection
                     conn.connectTimeout = 8000
                     conn.readTimeout = 8000
                     val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
                     conn.disconnect()
-                    val cur = JSONObject(body).getJSONObject("current")
+                    val root = JSONObject(body)
+                    val cur = root.getJSONObject("current")
+                    val dailyJson = root.optJSONObject("daily")?.toString() ?: ""
                     val tempC = cur.optDouble("temperature_2m", weatherTempC.toDouble()).toFloat()
                     val appC = cur.optDouble("apparent_temperature", tempC.toDouble()).toFloat()
                     val code = cur.optInt("weather_code", 3)
@@ -18304,9 +18374,11 @@ class SnowWallpaperService : WallpaperService() {
                         .putFloat("weather_cloud", cloud)
                         .putFloat("weather_wind", wind)
                         .putBoolean("weather_is_day", isDay)
+                        .putString("weather_forecast_json", dailyJson)
                         .putLong("weather_fetched_ms", nowMs)
                         .apply()
                     weatherTempC = tempC
+                    weatherApparentC = appC
                     weatherCode = code
                     weatherCondition = cond
                     weatherIntensity = inten
@@ -18314,6 +18386,8 @@ class SnowWallpaperService : WallpaperService() {
                     weatherWindKmh = wind
                     weatherIsDay = isDay
                     weatherFetchedMs = nowMs
+                    weatherForecastJson = dailyJson
+                    weatherForecastDays = parseWeatherForecast(dailyJson)
                     if (weatherApplyScene) {
                         weatherActive = true
                         weatherSuppressSnow = cond != "snow"
@@ -18331,6 +18405,10 @@ class SnowWallpaperService : WallpaperService() {
         }
 
         private fun updateWeather(dt: Float) {
+            val targetPopup = if (weatherPopupOpen) 1f else 0f
+            weatherPopupAnim += (targetPopup - weatherPopupAnim) * min(1f, dt * 11f)
+            if (!weatherPopupOpen && weatherPopupAnim < 0.01f) weatherPopupAnim = 0f
+
             weatherCheckTimer += dt
             if (weatherOn && weatherCity.isNotEmpty() && weatherCheckTimer > 60f) {
                 weatherCheckTimer = 0f
@@ -18608,6 +18686,7 @@ class SnowWallpaperService : WallpaperService() {
             val usableH = max(0f, h.toFloat() - padTop - padBot - pillH)
             val px = padX + usableW * (weatherThermoX / 100f)
             val py = padTop + usableH * (weatherThermoY / 92f)
+            thermoHitRect.set(px, py, px + pillW, py + pillH)
 
             val masterAlpha = ((1f - weatherThermoOpacity / 100f) * 255f).toInt().coerceIn(38, 255)
             val layerSave = c.saveLayerAlpha(px - 4f * sd, py - 4f * sd, px + pillW + 4f * sd, py + pillH + 4f * sd, masterAlpha)
@@ -18781,6 +18860,368 @@ class SnowWallpaperService : WallpaperService() {
             c.drawText(cityLabel, textX, py + 29.5f * sd, paint)
 
             c.restoreToCount(layerSave)
+            paint.colorFilter = savedFilter
+        }
+
+        private fun weatherConditionFor(code: Int): String = when (code) {
+            0 -> "clear"
+            1, 2 -> "partly_cloudy"
+            3 -> "cloudy"
+            45, 48 -> "fog"
+            51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82 -> "rain"
+            71, 73, 75, 77, 85, 86 -> "snow"
+            95, 96, 99 -> "storm"
+            else -> "cloudy"
+        }
+
+        private fun weatherLabelFor(code: Int): String = when (code) {
+            0 -> "Ciel dégagé"
+            1 -> "Plutôt dégagé"
+            2 -> "Peu nuageux"
+            3 -> "Couvert"
+            45 -> "Brouillard"
+            48 -> "Brouillard givrant"
+            51 -> "Bruine légère"
+            53 -> "Bruine"
+            55 -> "Bruine dense"
+            56, 57 -> "Bruine vergl."
+            61 -> "Pluie faible"
+            63 -> "Pluie modérée"
+            65 -> "Forte pluie"
+            66, 67 -> "Pluie vergl."
+            71 -> "Neige faible"
+            73 -> "Neige modérée"
+            75 -> "Forte neige"
+            77 -> "Grains de neige"
+            80 -> "Averses faibles"
+            81 -> "Averses"
+            82 -> "Fortes averses"
+            85 -> "Av. de neige"
+            86 -> "Forte neige"
+            95 -> "Orage"
+            96, 99 -> "Orage / grêle"
+            else -> "Nuageux"
+        }
+
+        private fun weatherEmojiFor(cond: String, isDay: Boolean): String = when (cond) {
+            "clear" -> if (isDay) "☀️" else "🌙"
+            "partly_cloudy" -> if (isDay) "⛅" else "☁️"
+            "cloudy" -> "☁️"
+            "fog" -> "🌫️"
+            "rain" -> "🌧️"
+            "snow" -> "❄️"
+            "storm" -> "⛈️"
+            else -> "☁️"
+        }
+
+        private fun formatWeatherTemp(tempC: Float): String {
+            return if (weatherUnit == 1) {
+                val f = tempC * 9f / 5f + 32f
+                val r = if (f >= 0f) (f + 0.5f).toInt() else (f - 0.5f).toInt()
+                "${r}°F"
+            } else {
+                val r = if (tempC >= 0f) (tempC + 0.5f).toInt() else (tempC - 0.5f).toInt()
+                "${r}°C"
+            }
+        }
+
+        private fun formatForecastDayLabel(dateIso: String, idx: Int): String {
+            if (idx == 0) return "Aujourd'hui"
+            if (idx == 1) return "Demain"
+            val parts = dateIso.split("-")
+            if (parts.size == 3) {
+                val y = parts[0].toIntOrNull()
+                val m = parts[1].toIntOrNull()
+                val day = parts[2].toIntOrNull()
+                if (y != null && m != null && day != null) {
+                    val cal = Calendar.getInstance()
+                    cal.set(y, m - 1, day)
+                    val names = arrayOf("Dim.", "Lun.", "Mar.", "Mer.", "Jeu.", "Ven.", "Sam.")
+                    return "${names[(cal.get(Calendar.DAY_OF_WEEK) - 1).coerceIn(0, 6)]} $day"
+                }
+            }
+            return dateIso
+        }
+
+        private fun parseWeatherForecast(jsonStr: String): List<WeatherForecastDay> {
+            if (jsonStr.isEmpty()) return emptyList()
+            return try {
+                val daily = JSONObject(jsonStr)
+                val times = daily.optJSONArray("time") ?: return emptyList()
+                val codes = daily.optJSONArray("weather_code")
+                val mins = daily.optJSONArray("temperature_2m_min")
+                val maxs = daily.optJSONArray("temperature_2m_max")
+                val probs = daily.optJSONArray("precipitation_probability_max")
+                val count = min(4, times.length())
+                val out = ArrayList<WeatherForecastDay>(count)
+                for (i in 0 until count) {
+                    val dt = times.optString(i, "")
+                    val cCode = codes?.optInt(i, weatherCode) ?: weatherCode
+                    val tMin = mins?.optDouble(i, weatherTempC.toDouble())?.toFloat() ?: weatherTempC
+                    val tMax = maxs?.optDouble(i, weatherTempC.toDouble())?.toFloat() ?: weatherTempC
+                    val prob = (probs?.optInt(i, 0) ?: 0).coerceIn(0, 100)
+                    out.add(WeatherForecastDay(dt, cCode, weatherConditionFor(cCode), tMin, tMax, prob))
+                }
+                out
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        }
+
+        private fun drawWeatherForecastPopup(c: Canvas) {
+            val anim = weatherPopupAnim.coerceIn(0f, 1f)
+            if (anim <= 0.01f) return
+            val savedFilter = paint.colorFilter
+            paint.colorFilter = null
+
+            val wf = w.toFloat()
+            val hf = h.toFloat()
+
+            // Subtle dark backdrop scrim (tapping anywhere here closes the popup)
+            paint.style = Paint.Style.FILL
+            paint.shader = null
+            paint.color = Color.argb((anim * 98f).toInt().coerceIn(0, 120), 0, 0, 0)
+            c.drawRect(0f, 0f, wf, hf, paint)
+
+            val st = weatherThermoStyle.coerceIn(0, 9)
+            val isLight = st == 6 || st == 7 || st == 8
+            val bgStart: Int
+            val bgEnd: Int
+            val borderCol: Int
+            val borderW: Float
+            val tempCol: Int
+            val cityCol: Int
+            var dashed = false
+            when (st) {
+                1 -> { bgStart = Color.argb(232, 140, 200, 240); bgEnd = Color.argb(242, 26, 58, 104); borderCol = Color.rgb(224, 242, 254); borderW = 1.5f; tempCol = Color.rgb(240, 249, 255); cityCol = Color.rgb(186, 230, 253) }
+                2 -> { bgStart = Color.rgb(92, 58, 33); bgEnd = Color.rgb(59, 35, 20); borderCol = Color.rgb(200, 155, 84); borderW = 2.0f; tempCol = Color.rgb(252, 232, 184); cityCol = Color.rgb(229, 198, 154) }
+                3 -> { bgStart = Color.argb(246, 153, 27, 27); bgEnd = Color.argb(248, 92, 16, 26); borderCol = Color.rgb(253, 224, 71); borderW = 1.6f; tempCol = Color.rgb(254, 243, 199); cityCol = Color.rgb(254, 202, 202) }
+                4 -> { bgStart = Color.argb(246, 15, 23, 52); bgEnd = Color.argb(246, 28, 18, 56); borderCol = Color.rgb(56, 189, 248); borderW = 1.5f; tempCol = Color.rgb(125, 211, 252); cityCol = Color.rgb(196, 181, 253) }
+                5 -> { bgStart = Color.argb(246, 94, 48, 30); bgEnd = Color.argb(248, 56, 26, 18); borderCol = Color.rgb(244, 162, 97); borderW = 1.6f; tempCol = Color.rgb(254, 215, 170); cityCol = Color.rgb(232, 184, 150) }
+                6 -> { bgStart = Color.argb(246, 255, 255, 255); bgEnd = Color.argb(244, 226, 238, 248); borderCol = Color.rgb(148, 163, 184); borderW = 1.4f; tempCol = Color.rgb(15, 23, 42); cityCol = Color.rgb(71, 85, 105) }
+                7 -> { bgStart = Color.argb(248, 255, 248, 246); bgEnd = Color.argb(246, 254, 226, 226); borderCol = Color.rgb(220, 38, 38); borderW = 2.2f; tempCol = Color.rgb(153, 27, 27); cityCol = Color.rgb(127, 29, 29); dashed = true }
+                8 -> { bgStart = Color.rgb(245, 236, 215); bgEnd = Color.rgb(227, 210, 174); borderCol = Color.rgb(154, 123, 62); borderW = 2.0f; tempCol = Color.rgb(59, 40, 16); cityCol = Color.rgb(107, 79, 43) }
+                9 -> { bgStart = Color.argb(244, 14, 58, 56); bgEnd = Color.argb(244, 76, 29, 94); borderCol = Color.rgb(52, 245, 184); borderW = 1.6f; tempCol = Color.rgb(110, 231, 183); cityCol = Color.rgb(245, 208, 254) }
+                else -> { bgStart = Color.argb(244, 16, 46, 38); bgEnd = Color.argb(246, 10, 28, 28); borderCol = Color.argb(165, 255, 217, 125); borderW = 1.5f; tempCol = Color.rgb(255, 227, 154); cityCol = Color.rgb(203, 224, 216) }
+            }
+
+            val days = weatherForecastDays
+            val cardW = min(wf - 28f * d, 336f * d)
+            val headerH = 60f * d
+            val snapH = 40f * d
+            val rowH = 44f * d
+            val listTopPad = 24f * d
+            val listBotPad = 14f * d
+            val bodyH = if (days.isEmpty()) 58f * d else days.size * rowH
+            val cardH = headerH + snapH + listTopPad + bodyH + listBotPad
+            val left = (wf - cardW) * 0.5f
+            val top = (hf - cardH) * 0.5f
+            weatherPopupRect.set(left, top, left + cardW, top + cardH)
+
+            val popSave = c.saveLayerAlpha(left - 12f * d, top - 12f * d, left + cardW + 12f * d, top + cardH + 12f * d, (anim * 255f).toInt().coerceIn(0, 255))
+            val sc = 0.92f + 0.08f * anim
+            c.translate(left + cardW * 0.5f, top + cardH * 0.5f)
+            c.scale(sc, sc)
+            c.translate(-(left + cardW * 0.5f), -(top + cardH * 0.5f))
+
+            val subtleCol = if (isLight) Color.argb(18, 15, 23, 42) else Color.argb(24, 255, 255, 255)
+            val dividerCol = if (isLight) Color.argb(32, 15, 23, 42) else Color.argb(34, 255, 255, 255)
+            val trackCol = if (isLight) Color.argb(36, 15, 23, 42) else Color.argb(44, 255, 255, 255)
+            val badgeBg = if (isLight) Color.argb(38, 2, 132, 199) else Color.argb(50, 56, 189, 248)
+            val badgeTxt = if (isLight) Color.rgb(3, 105, 161) else Color.rgb(125, 211, 252)
+
+            // Card background
+            rect.set(left, top, left + cardW, top + cardH)
+            paint.style = Paint.Style.FILL
+            paint.shader = LinearGradient(left, top, left + cardW, top + cardH, bgStart, bgEnd, Shader.TileMode.CLAMP)
+            c.drawRoundRect(rect, 22f * d, 22f * d, paint)
+            paint.shader = null
+
+            // Card border
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = max(1.2f, borderW * d)
+            paint.color = borderCol
+            if (dashed) {
+                paint.pathEffect = DashPathEffect(floatArrayOf(6f * d, 4.5f * d), 0f)
+            }
+            c.drawRoundRect(rect, 22f * d, 22f * d, paint)
+            if (dashed) paint.pathEffect = null
+
+            // Header: city + condition + refresh button
+            val cityDisp = if (weatherCity.length > 19) weatherCity.substring(0, 18) + "…" else weatherCity
+            val curEmoji = weatherEmojiFor(weatherCondition, weatherIsDay)
+            paint.textAlign = Paint.Align.LEFT
+            paint.style = Paint.Style.FILL
+            paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            paint.textSize = 16.5f * d
+            paint.color = tempCol
+            c.drawText("$cityDisp $curEmoji", left + 18f * d, top + 28f * d, paint)
+
+            val cal = Calendar.getInstance()
+            cal.timeInMillis = weatherFetchedMs
+            val hh = cal.get(Calendar.HOUR_OF_DAY).toString().padStart(2, '0')
+            val mm = cal.get(Calendar.MINUTE).toString().padStart(2, '0')
+            paint.typeface = Typeface.DEFAULT
+            paint.textSize = 11.5f * d
+            paint.color = cityCol
+            c.drawText("${weatherLabelFor(weatherCode)} · $hh:$mm", left + 18f * d, top + 46f * d, paint)
+
+            // Refresh circle button
+            val rbR = 15f * d
+            val rbCx = left + cardW - 30f * d
+            val rbCy = top + 30f * d
+            weatherPopupRefreshRect.set(rbCx - rbR, rbCy - rbR, rbCx + rbR, rbCy + rbR)
+            paint.style = Paint.Style.FILL
+            paint.color = subtleCol
+            c.drawCircle(rbCx, rbCy, rbR, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = max(1f, 1.1f * d)
+            paint.color = dividerCol
+            c.drawCircle(rbCx, rbCy, rbR, paint)
+            paint.style = Paint.Style.FILL
+            paint.textAlign = Paint.Align.CENTER
+            paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            paint.textSize = 15f * d
+            paint.color = tempCol
+            c.drawText(if (weatherFetching) "…" else "↻", rbCx, rbCy + 5.5f * d, paint)
+
+            // Snapshot bar (current temp, feels-like, wind)
+            val snapTop = top + headerH
+            paint.style = Paint.Style.FILL
+            paint.color = subtleCol
+            c.drawRect(left + 1.5f * d, snapTop, left + cardW - 1.5f * d, snapTop + snapH, paint)
+            paint.color = dividerCol
+            paint.strokeWidth = max(0.8f, 1f * d)
+            c.drawLine(left + 1.5f * d, snapTop, left + cardW - 1.5f * d, snapTop, paint)
+
+            paint.textAlign = Paint.Align.LEFT
+            paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            paint.textSize = 18.5f * d
+            paint.color = tempCol
+            c.drawText(formatWeatherTemp(weatherTempC), left + 18f * d, snapTop + 26.5f * d, paint)
+
+            val windInt = (weatherWindKmh + 0.5f).toInt()
+            paint.textAlign = Paint.Align.RIGHT
+            paint.typeface = Typeface.DEFAULT
+            paint.textSize = 11.2f * d
+            paint.color = cityCol
+            c.drawText("Ressenti ${formatWeatherTemp(weatherApparentC)}  ·  💨 ${windInt} km/h", left + cardW - 18f * d, snapTop + 24f * d, paint)
+
+            // Section label
+            val secY = snapTop + snapH + 17f * d
+            paint.textAlign = Paint.Align.LEFT
+            paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            paint.textSize = 9.5f * d
+            paint.color = cityCol
+            c.drawText("PRÉVISIONS SUR 4 JOURS", left + 18f * d, secY, paint)
+
+            val listY = snapTop + snapH + listTopPad
+            if (days.isEmpty()) {
+                paint.textAlign = Paint.Align.CENTER
+                paint.typeface = Typeface.DEFAULT
+                paint.textSize = 11.8f * d
+                paint.color = cityCol
+                val msg = if (weatherFetching) "Chargement des prévisions..." else "Appuie sur ↻ pour charger les 4 jours."
+                c.drawText(msg, left + cardW * 0.5f, listY + 34f * d, paint)
+            } else {
+                var allMin = days[0].tempMin
+                var allMax = days[0].tempMax
+                for (day in days) {
+                    if (day.tempMin < allMin) allMin = day.tempMin
+                    if (day.tempMax > allMax) allMax = day.tempMax
+                }
+                val span = max(1f, allMax - allMin)
+                val padIn = 14f * d
+                for (i in days.indices) {
+                    val day = days[i]
+                    val ry = listY + i * rowH
+                    if (i == 0) {
+                        rect.set(left + padIn, ry + 2f * d, left + cardW - padIn, ry + rowH - 2f * d)
+                        paint.style = Paint.Style.FILL
+                        paint.color = subtleCol
+                        c.drawRoundRect(rect, 11f * d, 11f * d, paint)
+                        paint.style = Paint.Style.STROKE
+                        paint.strokeWidth = max(0.8f, 1f * d)
+                        paint.color = dividerCol
+                        c.drawRoundRect(rect, 11f * d, 11f * d, paint)
+                    }
+
+                    // Day name & short label
+                    val textLeft = left + padIn + 10f * d
+                    paint.style = Paint.Style.FILL
+                    paint.textAlign = Paint.Align.LEFT
+                    paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                    paint.textSize = 12f * d
+                    paint.color = tempCol
+                    c.drawText(formatForecastDayLabel(day.date, i), textLeft, ry + 19f * d, paint)
+
+                    paint.typeface = Typeface.DEFAULT
+                    paint.textSize = 9.5f * d
+                    paint.color = cityCol
+                    c.drawText(weatherLabelFor(day.code), textLeft, ry + 32f * d, paint)
+
+                    // Emoji
+                    val emojiX = left + padIn + 96f * d
+                    paint.textAlign = Paint.Align.CENTER
+                    paint.textSize = 16.5f * d
+                    c.drawText(weatherEmojiFor(day.cond, true), emojiX, ry + 27f * d, paint)
+
+                    // Rain/snow probability badge
+                    if (day.precipProb >= 10) {
+                        val bx = left + padIn + 128f * d
+                        rect.set(bx - 16f * d, ry + 14.5f * d, bx + 16f * d, ry + 29.5f * d)
+                        paint.color = badgeBg
+                        c.drawRoundRect(rect, 8f * d, 8f * d, paint)
+                        paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                        paint.textSize = 9.2f * d
+                        paint.color = badgeTxt
+                        c.drawText("${day.precipProb}%", bx, ry + 25f * d, paint)
+                    }
+
+                    // Min temp, range bar, max temp
+                    val barRight = left + cardW - padIn - 38f * d
+                    val barLeft = left + cardW - padIn - 102f * d
+                    val barW = max(36f * d, barRight - barLeft)
+                    val barY = ry + rowH * 0.5f - 3f * d
+                    val barH = 6f * d
+
+                    paint.textAlign = Paint.Align.RIGHT
+                    paint.typeface = Typeface.DEFAULT
+                    paint.textSize = 11f * d
+                    paint.color = cityCol
+                    c.drawText(formatWeatherTemp(day.tempMin), barLeft - 6f * d, ry + 26f * d, paint)
+
+                    rect.set(barLeft, barY, barLeft + barW, barY + barH)
+                    paint.color = trackCol
+                    c.drawRoundRect(rect, barH * 0.5f, barH * 0.5f, paint)
+
+                    val fStart = ((day.tempMin - allMin) / span).coerceIn(0f, 0.88f)
+                    val fWidth = max(0.14f, ((day.tempMax - day.tempMin) / span).coerceAtMost(1f - fStart))
+                    val fx0 = barLeft + barW * fStart
+                    val fx1 = barLeft + barW * (fStart + fWidth)
+                    val avg = (day.tempMin + day.tempMax) * 0.5f
+                    val colA: Int
+                    val colB: Int
+                    when {
+                        avg <= 0f -> { colA = Color.rgb(96, 165, 250); colB = Color.rgb(56, 189, 248) }
+                        avg <= 10f -> { colA = Color.rgb(56, 189, 248); colB = Color.rgb(52, 211, 153) }
+                        avg <= 20f -> { colA = Color.rgb(52, 211, 153); colB = Color.rgb(251, 191, 36) }
+                        else -> { colA = Color.rgb(251, 191, 36); colB = Color.rgb(251, 113, 133) }
+                    }
+                    rect.set(fx0, barY, fx1, barY + barH)
+                    paint.shader = LinearGradient(fx0, barY, fx1, barY, colA, colB, Shader.TileMode.CLAMP)
+                    c.drawRoundRect(rect, barH * 0.5f, barH * 0.5f, paint)
+                    paint.shader = null
+
+                    paint.textAlign = Paint.Align.LEFT
+                    paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                    paint.textSize = 11f * d
+                    paint.color = tempCol
+                    c.drawText(formatWeatherTemp(day.tempMax), barRight + 6f * d, ry + 26f * d, paint)
+                }
+            }
+
+            c.restoreToCount(popSave)
             paint.colorFilter = savedFilter
         }
     }

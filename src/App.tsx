@@ -6,6 +6,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Settings } from 'lucide-react';
 import { SettingsPanel } from './components/SettingsPanel';
+import { WeatherForecastPopup } from './components/WeatherForecastPopup';
 import { WeatherThermometer } from './components/WeatherThermometer';
 import { SnowEngine } from './engine/SnowEngine';
 import {
@@ -81,6 +82,7 @@ export default function App() {
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [thermoPreviewActive, setThermoPreviewActive] = useState(false);
+  const [forecastOpen, setForecastOpen] = useState(false);
   const [weatherRefreshing, setWeatherRefreshing] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [showSplash, setShowSplash] = useState<boolean>(() => {
@@ -373,14 +375,49 @@ export default function App() {
             transparencyPct={settings.weather_thermo_opacity}
             previewHighlight={thermoPreviewActive}
             refreshing={weatherRefreshing}
+            onRefresh={() => {
+              setForecastOpen((prev) => {
+                const next = !prev;
+                if (next) {
+                  const hasDaily =
+                    Array.isArray(settings.weather_cached?.daily) &&
+                    settings.weather_cached.daily.length > 0;
+                  const stale =
+                    !settings.weather_cached ||
+                    Date.now() - settings.weather_cached.fetchedAt > 15 * 60 * 1000;
+                  if (!hasDaily || stale) {
+                    void refreshWeather(true);
+                  }
+                }
+                return next;
+              });
+            }}
+          />
+        )}
+
+      {!settingsOpen &&
+        forecastOpen &&
+        settings.weather_on &&
+        settings.weather_thermo_on &&
+        settings.weather_cached && (
+          <WeatherForecastPopup
+            weather={settings.weather_cached}
+            city={settings.weather_city}
+            unit={settings.weather_unit}
+            styleIndex={settings.weather_thermo_style}
+            refreshing={weatherRefreshing}
             onRefresh={() => void refreshWeather(false)}
+            onClose={() => setForecastOpen(false)}
           />
         )}
 
       {!settingsOpen && (
         <button
           type="button"
-          onClick={() => setSettingsOpen(true)}
+          onClick={() => {
+            setForecastOpen(false);
+            setSettingsOpen(true);
+          }}
           aria-label="Ouvrir les réglages de Cozy Neige"
           className="cozy-settings-btn cozy-action-btn fixed top-4 right-4 z-20 flex cursor-pointer items-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold text-[#FFE39A] shadow-xl backdrop-blur-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFD97D]/70"
           style={{

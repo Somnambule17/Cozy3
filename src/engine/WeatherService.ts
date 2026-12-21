@@ -196,6 +196,15 @@ function normalizeText(raw: string): string {
     .trim();
 }
 
+export interface DailyForecastItem {
+  date: string; // YYYY-MM-DD
+  weatherCode: number;
+  condition: WeatherCondition;
+  tempMin: number;
+  tempMax: number;
+  precipProbMax: number; // 0..100
+}
+
 export interface LiveWeatherData {
   temperature: number;
   apparentTemperature: number;
@@ -206,6 +215,20 @@ export interface LiveWeatherData {
   windSpeed: number; // km/h
   isDay: boolean;
   fetchedAt: number; // epoch ms
+  daily?: DailyForecastItem[];
+}
+
+const FRENCH_WEEKDAYS = ['Dim.', 'Lun.', 'Mar.', 'Mer.', 'Jeu.', 'Ven.', 'Sam.'];
+
+export function formatForecastDayLabel(dateIso: string, index: number): string {
+  if (index === 0) return "Aujourd'hui";
+  if (index === 1) return 'Demain';
+  const parts = dateIso.split('-').map((n) => Number(n));
+  if (parts.length === 3 && parts.every((n) => Number.isFinite(n))) {
+    const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+    return `${FRENCH_WEEKDAYS[dt.getDay()]} ${parts[2]}`;
+  }
+  return dateIso;
 }
 
 export interface CountryOption {
@@ -376,6 +399,8 @@ export async function fetchCurrentWeather(
     latitude: latitude.toFixed(4),
     longitude: longitude.toFixed(4),
     current: 'temperature_2m,apparent_temperature,weather_code,is_day,cloud_cover,wind_speed_10m',
+    daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max',
+    forecast_days: '4',
     timezone: 'auto',
   });
   const url = `https://api.open-meteo.com/v1/forecast?${params.toString()}`;
@@ -392,6 +417,13 @@ export async function fetchCurrentWeather(
       cloud_cover?: number;
       wind_speed_10m?: number;
     };
+    daily?: {
+      time?: string[];
+      weather_code?: number[];
+      temperature_2m_max?: number[];
+      temperature_2m_min?: number[];
+      precipitation_probability_max?: Array<number | null>;
+    };
   };
   const cur = data.current;
   if (!cur || typeof cur.temperature_2m !== 'number') {
@@ -399,6 +431,27 @@ export async function fetchCurrentWeather(
   }
   const code = typeof cur.weather_code === 'number' ? cur.weather_code : 3;
   const mapped = mapWmoToCondition(code);
+
+  const daily: DailyForecastItem[] = [];
+  if (data.daily && Array.isArray(data.daily.time)) {
+    const count = Math.min(4, data.daily.time.length);
+    for (let i = 0; i < count; i++) {
+      const dCode = typeof data.daily.weather_code?.[i] === 'number' ? data.daily.weather_code[i] : code;
+      const dMap = mapWmoToCondition(dCode);
+      const tMin = typeof data.daily.temperature_2m_min?.[i] === 'number' ? data.daily.temperature_2m_min[i] : cur.temperature_2m;
+      const tMax = typeof data.daily.temperature_2m_max?.[i] === 'number' ? data.daily.temperature_2m_max[i] : cur.temperature_2m;
+      const pProb = typeof data.daily.precipitation_probability_max?.[i] === 'number' ? data.daily.precipitation_probability_max[i] ?? 0 : 0;
+      daily.push({
+        date: data.daily.time[i],
+        weatherCode: dCode,
+        condition: dMap.condition,
+        tempMin: tMin,
+        tempMax: tMax,
+        precipProbMax: Math.max(0, Math.min(100, Math.round(pProb))),
+      });
+    }
+  }
+
   return {
     temperature: cur.temperature_2m,
     apparentTemperature: typeof cur.apparent_temperature === 'number' ? cur.apparent_temperature : cur.temperature_2m,
@@ -409,5 +462,6 @@ export async function fetchCurrentWeather(
     windSpeed: typeof cur.wind_speed_10m === 'number' ? cur.wind_speed_10m : 0,
     isDay: (cur.is_day ?? 1) === 1,
     fetchedAt: Date.now(),
+    daily,
   };
 }
