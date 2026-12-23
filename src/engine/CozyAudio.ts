@@ -159,7 +159,7 @@ export class CozyAudio {
   public playBell(style: number, force = false) {
     this.withRunningCtx(force, (ctx, dest) => {
       const baseTime = ctx.currentTime + 0.012;
-      const s = ((Math.floor(style) % 8) + 8) % 8;
+      const s = ((Math.floor(style) % 18) + 18) % 18;
       switch (s) {
         case 0: // 0: Cloche cristal
           this.tone(ctx, dest, baseTime, 0, 1318.5, 'sine', 0.19, 1.35);
@@ -200,10 +200,85 @@ export class CozyAudio {
             this.tone(ctx, dest, baseTime, i * 0.048, f, 'sine', 0.09, 0.85, f * 1.02);
           });
           break;
-        default: // 7: Cloche alpine
+        case 7: // 7: Cloche alpine
           this.tone(ctx, dest, baseTime, 0, 698.46, 'triangle', 0.17, 1.4);
           this.tone(ctx, dest, baseTime, 0, 1046.5, 'sine', 0.11, 1.15);
           this.tone(ctx, dest, baseTime, 0, 1567.98, 'sine', 0.055, 0.75);
+          break;
+        case 8: // 8: Carillon de Noel
+          [
+            { dt: 0, f: 659.25, d: 0.36 },
+            { dt: 0.14, f: 659.25, d: 0.36 },
+            { dt: 0.28, f: 659.25, d: 0.45 },
+            { dt: 0.46, f: 783.99, d: 0.4 },
+            { dt: 0.6, f: 523.25, d: 0.4 },
+            { dt: 0.74, f: 587.33, d: 0.42 },
+            { dt: 0.88, f: 659.25, d: 0.95 },
+          ].forEach((n) => {
+            this.tone(ctx, dest, baseTime, n.dt, n.f * 2, 'sine', 0.115, n.d);
+            this.tone(ctx, dest, baseTime, n.dt, n.f * 4, 'triangle', 0.045, n.d * 0.65);
+          });
+          break;
+        case 9: // 9: Boule a neige (celesta shimmer)
+          [1046.5, 1567.98, 2093, 2637, 3136].forEach((f, i) => {
+            this.tone(ctx, dest, baseTime, i * 0.055, f, 'sine', 0.085 - i * 0.008, 1.45 - i * 0.08);
+            this.tone(ctx, dest, baseTime, i * 0.055 + 0.02, f * 1.5, 'sine', 0.028, 0.85);
+          });
+          break;
+        case 10: // 10: Clochette d'argent
+          this.tone(ctx, dest, baseTime, 0, 2093, 'sine', 0.16, 1.25);
+          this.tone(ctx, dest, baseTime, 0, 4186, 'sine', 0.075, 0.85);
+          this.tone(ctx, dest, baseTime, 0.008, 6279, 'triangle', 0.035, 0.52);
+          this.tone(ctx, dest, baseTime, 0.075, 2349.3, 'sine', 0.05, 0.9);
+          break;
+        case 11: // 11: Double ding-dong
+          this.tone(ctx, dest, baseTime, 0, 659.25, 'sine', 0.2, 1.05);
+          this.tone(ctx, dest, baseTime, 0, 1318.5, 'triangle', 0.08, 0.72);
+          this.tone(ctx, dest, baseTime, 0, 1975.5, 'sine', 0.04, 0.5);
+          this.tone(ctx, dest, baseTime, 0.34, 523.25, 'sine', 0.21, 1.35);
+          this.tone(ctx, dest, baseTime, 0.34, 1046.5, 'triangle', 0.085, 0.95);
+          this.tone(ctx, dest, baseTime, 0.34, 1567.98, 'sine', 0.045, 0.65);
+          break;
+        case 12: // 12: Bourdon polaire
+          this.tone(ctx, dest, baseTime, 0, 220, 'sine', 0.24, 2.25);
+          this.tone(ctx, dest, baseTime, 0, 330, 'sine', 0.13, 1.85);
+          this.tone(ctx, dest, baseTime, 0, 440, 'triangle', 0.09, 1.55);
+          this.tone(ctx, dest, baseTime, 0, 660, 'sine', 0.05, 1.15);
+          this.tone(ctx, dest, baseTime, 0.012, 880, 'sine', 0.025, 0.8);
+          break;
+        case 13: // 13: Harpe glacee
+          [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1318.5].forEach((f, i) => {
+            this.tone(ctx, dest, baseTime, i * 0.055, f * 2, 'sine', 0.085, 1.25);
+            this.tone(ctx, dest, baseTime, i * 0.055, f * 3, 'triangle', 0.028, 0.7);
+          });
+          break;
+        case 14: // 14: Eglise de village
+          this.tone(ctx, dest, baseTime, 0, 392, 'sine', 0.2, 2.0);
+          this.tone(ctx, dest, baseTime, 0, 395.5, 'sine', 0.13, 1.85);
+          this.tone(ctx, dest, baseTime, 0, 587.33, 'triangle', 0.08, 1.35);
+          this.tone(ctx, dest, baseTime, 0, 783.99, 'sine', 0.055, 1.1);
+          break;
+        case 15: // 15: Train polaire (double brass bell)
+          [0, 0.28].forEach((dt) => {
+            this.tone(ctx, dest, baseTime, dt, 1174.66, 'triangle', 0.18, 0.85);
+            this.tone(ctx, dest, baseTime, dt, 2349.32, 'sine', 0.095, 0.62);
+            this.tone(ctx, dest, baseTime, dt, 3524, 'sine', 0.045, 0.38);
+          });
+          break;
+        case 16: // 16: Etoile celeste (major-7th shimmer)
+          [698.46, 880, 1046.5, 1318.5, 1760].forEach((f, i) => {
+            this.tone(ctx, dest, baseTime, i * 0.042, f, 'sine', 0.092, 1.85, f * 1.006);
+            this.tone(ctx, dest, baseTime, i * 0.042 + 0.015, f * 2, 'sine', 0.028, 1.25);
+          });
+          break;
+        default: // 17: Cloche de lutin (playful triple jingle)
+          [0, 0.11, 0.22].forEach((dt, idx) => {
+            const pitch = 1760 + idx * 290;
+            this.tone(ctx, dest, baseTime, dt, pitch, 'sine', 0.115, 0.28);
+            this.tone(ctx, dest, baseTime, dt, pitch * 1.5, 'triangle', 0.055, 0.2);
+          });
+          this.tone(ctx, dest, baseTime, 0.35, 2960, 'sine', 0.1, 0.55);
+          this.tone(ctx, dest, baseTime, 0.35, 3951, 'triangle', 0.045, 0.4);
           break;
       }
     });

@@ -40,7 +40,8 @@ function loadInitialSettings(): CozySettings {
     merged.elf_mode = Math.max(0, Math.min(7, Math.floor(Number(merged.elf_mode ?? DEFAULT_SETTINGS.elf_mode) || 0)));
     merged.elf_count = Math.max(0, Math.min(6, Math.floor(Number(merged.elf_count ?? DEFAULT_SETTINGS.elf_count) || 0)));
     merged.elf_respawn = Math.max(0, Math.min(11, Math.floor(Number(merged.elf_respawn ?? DEFAULT_SETTINGS.elf_respawn) || 0)));
-    merged.bell_sound = Math.max(0, Math.min(7, Math.floor(Number(merged.bell_sound) || 0)));
+    merged.bell_sound_on = Boolean(merged.bell_sound_on ?? DEFAULT_SETTINGS.bell_sound_on);
+    merged.bell_sound = Math.max(0, Math.min(17, Math.floor(Number(merged.bell_sound) || 0)));
     merged.vib_bell_on = Boolean(merged.vib_bell_on ?? DEFAULT_SETTINGS.vib_bell_on);
     merged.vib_firework_on = Boolean(merged.vib_firework_on ?? DEFAULT_SETTINGS.vib_firework_on);
     merged.vib_duration = Math.max(0, Math.min(100, Math.floor(Number(merged.vib_duration ?? DEFAULT_SETTINGS.vib_duration) || 0)));
@@ -478,6 +479,7 @@ export default function App() {
           onUpdateMany={updateManySettings}
           onTrigger={fireTrigger}
           onTestVibration={() => engineRef.current?.previewVibration()}
+          onPreviewBellSound={(idx) => engineRef.current?.previewBellSound(idx)}
           isSnowmanStanding={() => engineRef.current?.isSnowmanStanding() ?? false}
           onSantaPreviewChange={(active) => engineRef.current?.setSantaPreview(active)}
           onThermoPreviewChange={setThermoPreviewActive}

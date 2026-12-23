@@ -117,6 +117,7 @@ class MainActivity : Activity() {
     private val dropdownSetters = ArrayList<(Boolean) -> Unit>()
     private val uiRefreshers = ArrayList<() -> Unit>()
     private val cardEntries = ArrayList<CardEntry>()
+    private val bellPreviewPlayer = CozySoundPlayer()
     private var activeTab = "ambiance"
     private var searchQuery = ""
     private var refreshVisibilityFn: (() -> Unit)? = null
@@ -1117,6 +1118,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        bellPreviewPlayer.setVisible(true)
         val sp = getSharedPreferences("cozy", MODE_PRIVATE)
 
         val root = FrameLayout(this)
@@ -1958,7 +1960,7 @@ class MainActivity : Activity() {
         note(cChairlift, "Les lutins skieurs traversent le haut de l'écran sur un télésiège légèrement balancé au vent, avec skis suspendus, lunettes colorées, buée froide et chocolat chaud. Touche un siège pour le balancer !")
 
         // Pere Noel & 15 Cloches / Grelots / Boules
-        val cSanta = card(col, "santa", "persos", "🎅 Le Père Noël & cloche", "pere noel traineau rennes cadeaux cloche boule", false, "santa_on", true)
+        val cSanta = card(col, "santa", "persos", "🎅 Le Père Noël & cloche", "pere noel traineau rennes cadeaux cloche boule son audio carillon grelots", false, "santa_on", true)
         settingImage(cSanta, R.drawable.arrival_1)
         toggle(cSanta, "Cloche / boule interactive", "bell_on", true)
         val bellStyleLbl = TextView(this)
@@ -2007,6 +2009,98 @@ class MainActivity : Activity() {
             onDragStart = { startPreview("bell") },
             onDragEnd = stopPreview
         ) { "$it %" }
+        // Son de la cloche (18 sons synthétisés, fonctionne sur l'écran d'accueil)
+        val bellSoundDiv = android.view.View(this)
+        bellSoundDiv.setBackgroundColor(Color.parseColor("#24FFFFFF"))
+        val bellDivLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
+        bellDivLp.topMargin = dp(10)
+        bellDivLp.bottomMargin = dp(6)
+        cSanta.addView(bellSoundDiv, bellDivLp)
+        run {
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.HORIZONTAL
+            row.gravity = Gravity.CENTER_VERTICAL
+            val label = TextView(this)
+            label.text = "Son de la cloche (Marche / Arrêt)"
+            label.textSize = 14f
+            label.setTextColor(cText)
+            val (pill, setPill) = makeSwitchPill(sp.getBoolean("bell_sound_on", true)) { on ->
+                sp.edit().putBoolean("bell_sound_on", on).putLong("stamp", System.currentTimeMillis()).apply()
+            }
+            uiRefreshers.add { setPill(sp.getBoolean("bell_sound_on", true)) }
+            row.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(pill, LinearLayout.LayoutParams(dp(48), dp(26)))
+            cSanta.addView(row, lp(6, 6))
+        }
+        val bellSoundLbl = TextView(this)
+        bellSoundLbl.text = "Choisis ton son de cloche (18 sons — appuie pour écouter)"
+        bellSoundLbl.textSize = 13f
+        bellSoundLbl.setTextColor(cSub)
+        cSanta.addView(bellSoundLbl, lp(4, 4))
+        val bellSoundLabels = arrayOf(
+            "🔔 Cloche cristal",
+            "🛎️ Cloche d’or",
+            "🦌 Grelots traîneau",
+            "❄️ Carillon givré",
+            "🎵 Boîte à musique",
+            "⛪ Cathédrale",
+            "✨ Féerique",
+            "🏔️ Cloche alpine",
+            "🎶 Carillon de Noël",
+            "🔮 Boule à neige",
+            "⚡ Clochette d’argent",
+            "🔔 Double ding-dong",
+            "🎄 Bourdon polaire",
+            "🎻 Harpe glacée",
+            "🕯️ Église de village",
+            "🚂 Train polaire",
+            "🌟 Étoile céleste",
+            "🥁 Cloche de lutin"
+        )
+        run {
+            val btns = ArrayList<Button>()
+            fun refreshSounds() {
+                val sel = sp.getInt("bell_sound", 0).coerceIn(0, bellSoundLabels.lastIndex)
+                for (i in btns.indices) {
+                    val on = i == sel
+                    btns[i].background = shape(
+                        if (on) cRed else Color.parseColor("#33FFFFFF"), 18,
+                        if (on) cGold else Color.TRANSPARENT, if (on) 2 else 0
+                    )
+                }
+            }
+            var row = LinearLayout(this)
+            for (i in bellSoundLabels.indices) {
+                if (i % 2 == 0) {
+                    row = LinearLayout(this)
+                    row.orientation = LinearLayout.HORIZONTAL
+                    cSanta.addView(row, lp(2, 0))
+                }
+                val b = Button(this)
+                b.text = bellSoundLabels[i]
+                b.isAllCaps = false
+                b.textSize = 12.5f
+                b.setTextColor(Color.WHITE)
+                b.stateListAnimator = null
+                b.setPadding(dp(4), dp(10), dp(4), dp(10))
+                b.setOnClickListener {
+                    sp.edit().putInt("bell_sound", i).putLong("stamp", System.currentTimeMillis()).apply()
+                    refreshSounds()
+                    bellPreviewPlayer.playBell(i, force = true, ignoreVisibility = true)
+                }
+                val p = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                p.setMargins(dp(3), dp(3), dp(3), dp(3))
+                row.addView(b, p)
+                btns.add(b)
+            }
+            refreshSounds()
+            uiRefreshers.add { refreshSounds() }
+        }
+        button(cSanta, "🔊 Tester le son de la cloche", cGreen) {
+            val idx = sp.getInt("bell_sound", 0).coerceIn(0, bellSoundLabels.lastIndex)
+            bellPreviewPlayer.playBell(idx, force = true, ignoreVisibility = true)
+            Toast.makeText(this, bellSoundLabels[idx], Toast.LENGTH_SHORT).show()
+        }
         slider(cSanta, "Fréquence de passage", "santa_freq", 1, 3) {
             when (it) {
                 0 -> "rare (~15 min)"
@@ -2865,5 +2959,10 @@ class MainActivity : Activity() {
                 btn.background = shape(Color.parseColor("#2A4D69"), 10, Color.parseColor("#64B5F6"), 1)
             }
         }
+    }
+
+    override fun onDestroy() {
+        bellPreviewPlayer.release()
+        super.onDestroy()
     }
 }

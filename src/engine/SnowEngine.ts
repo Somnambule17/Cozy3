@@ -430,6 +430,7 @@ interface ChairRider {
   gogglesUp: boolean;
   goggleColor: string;
   skiColor: string;
+  gear: 'ski' | 'snowboard';
   phase: number;
   attitude: 'wave' | 'kick' | 'laugh' | 'cocoa' | 'barUp';
   breathTimer: number;
@@ -469,6 +470,8 @@ interface ParachuteElf {
   chuteOpen: number;
   starTimer: number;
   walkDir: number;
+  glidePhase: number;
+  sprayTimer: number;
 }
 
 interface ParachuteStar {
@@ -493,6 +496,9 @@ interface ChairliftChair {
   skiVel: number;
   barOpen: number;
   riders: ChairRider[];
+  kind: 'chair' | 'gondola';
+  cabinColor: string;
+  cabinStripe: string;
   frosted: boolean;
   leftWheelHit: boolean;
   rightWheelHit: boolean;
@@ -992,6 +998,7 @@ export class SnowEngine {
 
   // Christmas audio & vibrations
   private audio = new CozyAudio();
+  private bellSoundOn = true;
   private bellSound = 0;
   private vibBellOn = true;
   private vibFireworkOn = true;
@@ -1523,7 +1530,8 @@ export class SnowEngine {
       if (m.style === this.snowmanStyle) m.style = this.pickElfSnowmanStyle();
       m.size = this.snowmanSize;
     }
-    this.bellSound = Math.max(0, Math.min(7, Math.floor(sp.bell_sound ?? 0)));
+    this.bellSoundOn = Boolean(sp.bell_sound_on ?? true);
+    this.bellSound = Math.max(0, Math.min(17, Math.floor(sp.bell_sound ?? 0)));
     this.audio.setEnabled(false);
     this.vibBellOn = Boolean(sp.vib_bell_on ?? true);
     this.vibFireworkOn = Boolean(sp.vib_firework_on ?? true);
@@ -1845,14 +1853,17 @@ export class SnowEngine {
         const ch = this.chairliftChairs[i];
         const cy = this.chairliftCableY(ch.x);
         const seatY = cy + 32 * chScale;
-        const hitW = ch.riders.length === 2 ? 32 * chScale : 28 * chScale;
+        const hitW = ch.kind === 'gondola' ? 36 * chScale : ch.riders.length === 2 ? 32 * chScale : 28 * chScale;
         if (Math.abs(x - ch.x) <= hitW && y >= cy - 4 * chScale && y <= seatY + 26 * chScale) {
           if (!ch.frosted && ch.riders.length > 0) {
-            // Pick closest rider on the chair so the user can either tap OR pull them off!
+            // Pick closest rider on the chair or gondola so the user can either tap OR pull them off!
             let riderIdx = 0;
             if (ch.riders.length === 2) {
               const localX = x - ch.x;
               riderIdx = localX < 0 ? 0 : 1;
+            } else if (ch.riders.length >= 3) {
+              const localX = x - ch.x;
+              riderIdx = localX < -7 * chScale ? 0 : localX > 7 * chScale ? 2 : 1;
             }
             const rider = ch.riders[riderIdx];
             const anchor = this.chairRiderWorldAnchor(ch, riderIdx, chScale);
@@ -2336,6 +2347,8 @@ export class SnowEngine {
             chuteOpen: 0,
             starTimer: 0,
             walkDir: anchorPos.x < this.w * 0.5 ? -1 : 1,
+            glidePhase: Math.random() * Math.PI * 2,
+            sprayTimer: 0,
           });
           this.audio.playElfGiggle();
           this.vibratePattern([28, 18, 22, 18]);
@@ -3759,7 +3772,9 @@ export class SnowEngine {
   }
 
   private ringBell() {
-    this.audio.playBell(this.bellSound);
+    if (this.bellSoundOn) {
+      this.audio.playBell(this.bellSound, true);
+    }
     this.bellRingTimer = 1.65;
     const impulseDir = this.bellAngle >= 0 ? -1 : 1;
     this.bellAngVel = impulseDir * 9.2;
@@ -16796,19 +16811,27 @@ export class SnowEngine {
   }
 
   private refillChairliftMixQueue(lenOverride?: number): number {
-    const len = lenOverride ?? (4 + Math.floor(Math.random() * 4));
-    const maxEmpty = Math.max(1, Math.floor(len * 0.65));
+    const len = lenOverride ?? (5 + Math.floor(Math.random() * 4));
+    const maxEmpty = Math.max(1, Math.floor(len * 0.35));
     const emptyCount = Math.floor(Math.random() * (maxEmpty + 1)); // 0 .. maxEmpty randomly!
-    const duoProb = 0.2 + Math.random() * 0.65;
+    const gondolaProb = 0.38;
+    const duoProb = 0.42 + Math.random() * 0.32;
     const queue: number[] = [];
     for (let i = 0; i < len; i++) {
       if (i < emptyCount) {
         queue.push(0); // empty frosted chair
+      } else if (Math.random() < gondolaProb) {
+        queue.push(3); // cozy alpine gondola (télécabine) with 2-3 elves inside!
       } else {
-        queue.push(Math.random() < duoProb ? 2 : 1); // solo or duo elf riders
+        queue.push(Math.random() < duoProb ? 2 : 1); // solo or duo elf chair
       }
     }
-    // Fisher-Yates shuffle so empty/solo/duo order is completely unpredictable
+    // Ensure at least one gondola appears in each wave for lively variety
+    if (!queue.includes(3) && queue.length >= 2) {
+      const replaceIdx = queue.findIndex((v) => v > 0);
+      queue[replaceIdx >= 0 ? replaceIdx : 0] = 3;
+    }
+    // Fisher-Yates shuffle so empty/solo/duo/gondola order is completely unpredictable
     for (let i = queue.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       const tmp = queue[i];
@@ -16822,25 +16845,34 @@ export class SnowEngine {
   private spawnChairliftChair() {
     const d = this.d;
     const dir = this.chairliftActiveDir;
-    const startX = dir > 0 ? -52 * d : this.w + 52 * d;
+    const startX = dir > 0 ? -56 * d : this.w + 56 * d;
     const baseSpd = (34 + Math.random() * 4) * d;
     if (this.chairliftMixQueue.length === 0) {
       this.refillChairliftMixQueue();
     }
     let slotCount = this.chairliftMixQueue.shift() ?? 1;
     // Avoid an overly long streak of empty chairs across wave boundaries
-    if (slotCount === 0 && this.chairliftEmptyStreak >= 3) {
-      slotCount = Math.random() < 0.5 ? 2 : 1;
+    if (slotCount === 0 && this.chairliftEmptyStreak >= 2) {
+      slotCount = Math.random() < 0.45 ? 3 : Math.random() < 0.6 ? 2 : 1;
     }
+    const isGondola = slotCount === 3;
     const frosted = slotCount === 0;
     this.chairliftEmptyStreak = frosted ? this.chairliftEmptyStreak + 1 : 0;
+    const cabinPalettes: Array<[string, string]> = [
+      ['#B91C1C', '#FEF3C7'], // Alpine Ruby & Cream
+      ['#0369A1', '#E0F2FE'], // Glacier Blue & Ice
+      ['#15803D', '#FEF9C3'], // Pine Green & Gold
+      ['#B45309', '#FFFBEB'], // Vintage Amber & Cream
+      ['#6D28D9', '#F3E8FF'], // Berry Plum & Frost
+    ];
+    const [cabinColor, cabinStripe] = cabinPalettes[Math.floor(Math.random() * cabinPalettes.length)];
     const riders: ChairRider[] = [];
     if (!frosted) {
-      const count = slotCount;
+      const count = isGondola ? (Math.random() < 0.55 ? 3 : 2) : slotCount;
       const gogglePalette = ['#38BDF8', '#FBBF24', '#FB7185', '#34D399', '#A78BFA'];
-      const skiPalette = ['#DC2626', '#2563EB', '#059669', '#D97706', '#7C3AED'];
+      const skiPalette = ['#DC2626', '#2563EB', '#059669', '#D97706', '#7C3AED', '#EC4899'];
       const attitudes: Array<'wave' | 'kick' | 'laugh' | 'cocoa' | 'barUp'> =
-        count === 2
+        count >= 2
           ? ['laugh', 'wave', 'kick', 'cocoa', 'barUp']
           : ['wave', 'kick', 'cocoa', 'barUp'];
       const chairAtt = attitudes[Math.floor(Math.random() * attitudes.length)];
@@ -16856,12 +16888,16 @@ export class SnowEngine {
             ? 'wave'
             : k === 1 && chairAtt === 'wave'
               ? 'kick'
-              : chairAtt;
+              : k === 2
+                ? 'laugh'
+                : chairAtt;
+        const gear: 'ski' | 'snowboard' = Math.random() < 0.42 ? 'snowboard' : 'ski';
         riders.push({
           style: st,
-          gogglesUp: Math.random() < 0.45,
+          gogglesUp: Math.random() < 0.5,
           goggleColor: gogglePalette[Math.floor(Math.random() * gogglePalette.length)],
           skiColor: skiPalette[Math.floor(Math.random() * skiPalette.length)],
+          gear,
           phase: Math.random() * Math.PI * 2,
           attitude: att,
           breathTimer: Math.random() * 3.2,
@@ -16872,31 +16908,43 @@ export class SnowEngine {
     this.chairliftChairs.push({
       x: startX,
       dir,
-      speed: baseSpd,
-      swingAng: (Math.random() - 0.5) * 0.08,
+      speed: isGondola ? baseSpd * 0.96 : baseSpd,
+      swingAng: (Math.random() - 0.5) * (isGondola ? 0.05 : 0.08),
       swingVel: 0,
       skiSwing: 0,
       skiVel: 0,
       barOpen: 0,
       riders,
+      kind: isGondola ? 'gondola' : 'chair',
+      cabinColor,
+      cabinStripe,
       frosted,
       leftWheelHit: false,
       rightWheelHit: false,
       laughTimer: 0,
       seed: Math.random() * 100,
-      snowCap: frosted ? 1 : 0.45,
+      snowCap: frosted ? 1 : isGondola ? 0.72 : 0.45,
     });
+  }
+
+  private chairRiderSlotX(ch: ChairliftChair, riderIdx: number): number {
+    const n = ch.riders.length;
+    if (ch.kind === 'gondola') {
+      if (n >= 3) return riderIdx === 0 ? -12.5 : riderIdx === 1 ? 0 : 12.5;
+      if (n === 2) return riderIdx === 0 ? -9.5 : 9.5;
+      return 0;
+    }
+    return n === 2 ? (riderIdx === 0 ? -9.5 : 9.5) : 0;
   }
 
   private chairRiderWorldAnchor(ch: ChairliftChair, riderIdx: number, chScale: number): { x: number; y: number; barX: number; barY: number } {
     const cableY = this.chairliftCableY(ch.x);
-    const isDuo = ch.riders.length === 2;
-    const slotX = isDuo ? (riderIdx === 0 ? -9.5 : 9.5) : 0;
+    const slotX = this.chairRiderSlotX(ch, riderIdx);
     const cosA = Math.cos(ch.swingAng);
     const sinA = Math.sin(ch.swingAng);
     const lx = slotX * chScale;
-    const ly = 30.2 * chScale;
-    const barLy = (24.5 - ch.barOpen * 12.5) * chScale;
+    const ly = (ch.kind === 'gondola' ? 39.5 : 30.2) * chScale;
+    const barLy = (ch.kind === 'gondola' ? 31.5 : 24.5 - ch.barOpen * 12.5) * chScale;
     return {
       x: ch.x + lx * cosA - ly * sinA,
       y: cableY + lx * sinA + ly * cosA,
@@ -16939,6 +16987,8 @@ export class SnowEngine {
       chuteOpen: 0,
       starTimer: 0,
       walkDir: dr.x < this.w * 0.5 ? -1 : 1,
+      glidePhase: Math.random() * Math.PI * 2,
+      sprayTimer: 0,
     });
     this.audio.playElfGiggle();
     this.vibratePattern([24, 22, 16]);
@@ -17183,11 +17233,48 @@ export class SnowEngine {
           pe.dir = pe.walkDir;
         }
       } else {
-        // Cheerfully glide off-screen on skis!
+        // Realistically glide off-screen: skiers push with poles in rhythmic surges, snowboarders carve smoothly!
         pe.chuteOpen = Math.max(0, pe.chuteOpen - dt * 4);
-        pe.x += pe.walkDir * 58 * d * dt;
+        const isBoard = pe.rider.gear === 'snowboard';
+        pe.glidePhase += dt * (isBoard ? 4.4 : 4.6);
+        const pushPulse = Math.max(0, Math.sin(pe.glidePhase));
+        const speedPx = isBoard
+          ? (68 + Math.sin(pe.glidePhase * 0.85) * 14) * d
+          : (46 + pushPulse * 44) * d;
+        pe.x += pe.walkDir * speedPx * dt;
         pe.y = this.h - 4 * d - this.pileAt(pe.x) - 6 * pe.scale;
-        if (pe.x < -55 * d || pe.x > this.w + 55 * d) {
+
+        // Crisp white snow spray behind snowboard edge / ski tails & pole plant puffs!
+        pe.sprayTimer -= dt;
+        if (pe.sprayTimer <= 0 && this.chairSnowDrops.length < 56) {
+          pe.sprayTimer = isBoard ? 0.055 : 0.09;
+          const tailX = pe.x - pe.walkDir * (isBoard ? 11.5 : 9) * pe.scale;
+          const snowY = pe.y + 4.8 * pe.scale;
+          this.chairSnowDrops.push({
+            x: tailX,
+            y: snowY,
+            vx: -pe.walkDir * (isBoard ? 30 + Math.random() * 28 : 16 + Math.random() * 18) * d,
+            vy: (-34 - Math.random() * (isBoard ? 38 : 22)) * d,
+            r: (isBoard ? 1.7 + Math.random() * 1.4 : 1.3 + Math.random() * 1.0) * d,
+            life: 0,
+            maxLife: isBoard ? 0.55 : 0.42,
+          });
+          // Small snow puff right where ski poles plant into the snow!
+          if (!isBoard && pushPulse > 0.72 && this.chairSnowDrops.length < 58) {
+            const poleX = pe.x + pe.walkDir * 7 * pe.scale;
+            this.chairSnowDrops.push({
+              x: poleX,
+              y: snowY,
+              vx: -pe.walkDir * (12 + Math.random() * 14) * d,
+              vy: (-26 - Math.random() * 22) * d,
+              r: (1.3 + Math.random() * 0.9) * d,
+              life: 0,
+              maxLife: 0.36,
+            });
+          }
+        }
+
+        if (pe.x < -58 * d || pe.x > this.w + 58 * d) {
           this.parachuteElves.splice(i, 1);
         }
         continue;
@@ -17317,13 +17404,294 @@ export class SnowEngine {
     }
     c.restore();
 
-    // 3. Draw each hanging chairlift seat with riders, dangling skis, goggles, cocoa & safety bar
+    // 3. Draw each hanging chairlift seat OR cozy alpine gondola (télécabine) with riders!
     for (const ch of this.chairliftChairs) {
       const cableY = this.chairliftCableY(ch.x) + (ch.hopY ?? 0);
-      const isDuo = ch.riders.length === 2;
-      const benchW = isDuo ? 44 : 28;
       const dir = ch.dir;
       const swing = ch.swingAng;
+
+      if (ch.kind === 'gondola') {
+        const cabW = ch.riders.length >= 3 ? 52 : 44;
+        const cabTop = 17.5;
+        const cabBot = 50.5;
+        const cabH = cabBot - cabTop;
+        const winTop = 21.0;
+        const winBot = 36.2;
+
+        c.save();
+        c.translate(ch.x, cableY);
+        c.rotate(swing);
+        c.scale(chScale, chScale);
+
+        // Dual-roller heavy alpine grip clamp riding the haul cable
+        c.fillStyle = '#334155';
+        c.beginPath();
+        c.roundRect(-6.5, -3.8, 13, 5.8, 2.0);
+        c.fill();
+        c.fillStyle = '#94A3B8';
+        c.beginPath();
+        c.arc(-3.0, -0.9, 1.4, 0, Math.PI * 2);
+        c.arc(3.0, -0.9, 1.4, 0, Math.PI * 2);
+        c.fill();
+
+        // Heavy-duty gondola hanger arm descending to roof bracket
+        c.strokeStyle = '#334155';
+        c.lineWidth = 2.6;
+        c.lineCap = 'round';
+        c.lineJoin = 'round';
+        c.beginPath();
+        c.moveTo(0, 1.8);
+        c.lineTo(0, 9.5);
+        c.quadraticCurveTo(-dir * 4.5, 13.5, 0, 17.5);
+        c.stroke();
+        c.strokeStyle = '#64748B';
+        c.lineWidth = 1.0;
+        c.beginPath();
+        c.moveTo(0.8, 2.2);
+        c.lineTo(0.8, 9.5);
+        c.stroke();
+
+        // Warm golden ambient glow softly radiating around the cozy gondola at night
+        if (nightF > 0.35 && this.softGoldGlow) {
+          c.save();
+          c.globalAlpha = Math.min(0.68, nightF * 0.56);
+          c.drawImage(this.softGoldGlow, -cabW * 0.85, cabTop - 6, cabW * 1.7, cabH + 14);
+          c.restore();
+        }
+
+        // Roof mount plate & cozy amber roof beacon
+        c.fillStyle = '#1E293B';
+        c.beginPath();
+        c.roundRect(-9, cabTop - 2.6, 18, 3.6, 1.4);
+        c.fill();
+        c.fillStyle = nightF > 0.35 ? '#FFE590' : '#FBBF24';
+        c.beginPath();
+        c.arc(0, cabTop - 3.6, 1.65, 0, Math.PI * 2);
+        c.fill();
+
+        // Exterior side ski & snowboard rack holding colorful gear!
+        const rackX = -dir * (cabW * 0.5 + 1.8);
+        c.strokeStyle = '#475569';
+        c.lineWidth = 1.2;
+        c.beginPath();
+        c.moveTo(rackX, 26);
+        c.lineTo(rackX, 46);
+        c.stroke();
+        // Tiny strapped skis & snowboard on the cabin side
+        c.strokeStyle = '#EF4444';
+        c.lineWidth = 1.9;
+        c.beginPath();
+        c.moveTo(rackX - dir * 1.3, 22);
+        c.lineTo(rackX - dir * 1.3, 45);
+        c.stroke();
+        c.strokeStyle = '#38BDF8';
+        c.lineWidth = 2.6;
+        c.beginPath();
+        c.moveTo(rackX - dir * 3.1, 25);
+        c.lineTo(rackX - dir * 3.1, 44);
+        c.stroke();
+
+        // Cabin outer silhouette (rounded retro-modern alpine capsule)
+        c.fillStyle = ch.cabinColor;
+        c.beginPath();
+        c.roundRect(-cabW * 0.5, cabTop, cabW, cabH, [10, 10, 8, 8]);
+        c.fill();
+
+        // Cozy illuminated interior window cavity (warm golden inside so little elves pop!)
+        const interiorGrad = c.createLinearGradient(0, winTop, 0, winBot);
+        if (nightF > 0.35) {
+          interiorGrad.addColorStop(0, '#FFF3C4');
+          interiorGrad.addColorStop(1, '#F59E0B');
+        } else {
+          interiorGrad.addColorStop(0, '#E0F2FE');
+          interiorGrad.addColorStop(1, '#FEF3C7');
+        }
+        c.fillStyle = interiorGrad;
+        c.beginPath();
+        c.roundRect(-cabW * 0.44, winTop, cabW * 0.88, winBot - winTop, [6.5, 6.5, 2.5, 2.5]);
+        c.fill();
+
+        // Clip elves inside the panoramic cabin glass so they sit naturally inside!
+        c.save();
+        c.beginPath();
+        c.roundRect(-cabW * 0.44, winTop, cabW * 0.88, winBot - winTop, [6.5, 6.5, 2.5, 2.5]);
+        c.clip();
+
+        ch.riders.forEach((rider, idx) => {
+          if (this.draggingChairRider && this.draggingChairRider.rider === rider) return;
+          const spec = ELF_SPECS[rider.style % ELF_SPECS.length];
+          const rx = this.chairRiderSlotX(ch, idx);
+          const laughing = ch.laughTimer > 0 || rider.attitude === 'laugh' || (rider.reliefTimer ?? 0) > 0;
+          const bob = Math.sin(this.t * (laughing ? 12 : 3.2) + rider.phase + idx) * (laughing ? 1.1 : 0.45);
+
+          c.save();
+          c.translate(rx, winBot + 5.8 - Math.abs(bob));
+          c.scale(0.76, 0.76);
+
+          // Tiny cozy shoulders visible above the cabin sill
+          c.fillStyle = spec.tunic;
+          c.beginPath();
+          c.roundRect(-5.8, -10.5, 11.6, 10.5, 3.4);
+          c.fill();
+          c.fillStyle = spec.scarf;
+          c.beginPath();
+          c.roundRect(-5.0, -11.4, 10.0, 2.8, 1.3);
+          c.fill();
+
+          // Cute waving hand or tiny cocoa mug peeking inside the glass
+          if (rider.attitude === 'wave' || ch.laughTimer > 0) {
+            const wAng = Math.sin(this.t * 14 + idx) * 0.45;
+            c.save();
+            c.translate(dir * 4.8, -9.2);
+            c.rotate(-dir * 2.2 + wAng);
+            c.strokeStyle = spec.tunic;
+            c.lineWidth = 2.6;
+            c.lineCap = 'round';
+            c.beginPath();
+            c.moveTo(0, 0);
+            c.lineTo(0, 6.2);
+            c.stroke();
+            c.fillStyle = spec.belt;
+            c.beginPath();
+            c.arc(0, 6.6, 1.7, 0, Math.PI * 2);
+            c.fill();
+            c.restore();
+          } else if (rider.attitude === 'cocoa') {
+            c.fillStyle = '#DC2626';
+            c.beginPath();
+            c.roundRect(dir * 2.2 - 2.0, -9.5, 4.0, 4.2, 0.8);
+            c.fill();
+            c.fillStyle = '#FFFFFF';
+            c.beginPath();
+            c.ellipse(dir * 2.2, -9.5, 1.8, 0.65, 0, 0, Math.PI * 2);
+            c.fill();
+          }
+
+          // Elf head & rosy cheeks
+          c.fillStyle = spec.skin;
+          c.beginPath();
+          c.arc(0, -15.4, 5.2, 0, Math.PI * 2);
+          c.fill();
+          c.fillStyle = 'rgba(244, 114, 134, 0.5)';
+          c.beginPath();
+          c.arc(-2.5, -14.2, 1.05, 0, Math.PI * 2);
+          c.arc(2.5, -14.2, 1.05, 0, Math.PI * 2);
+          c.fill();
+
+          // Happy eyes & smile
+          const happyEyes = laughing || rider.blinkTimer < 0.14;
+          if (rider.gogglesUp) {
+            for (const ex of [-1.7, 1.7]) {
+              if (happyEyes) {
+                c.strokeStyle = '#1E293B';
+                c.lineWidth = 0.9;
+                c.beginPath();
+                c.arc(ex, -15.8, 0.95, Math.PI, Math.PI * 2);
+                c.stroke();
+              } else {
+                c.fillStyle = '#1E293B';
+                c.beginPath();
+                c.arc(ex, -15.9, 0.9, 0, Math.PI * 2);
+                c.fill();
+              }
+            }
+          }
+          c.strokeStyle = '#7C2D12';
+          c.lineWidth = 0.85;
+          c.beginPath();
+          c.arc(0, -13.8, laughing ? 1.7 : 1.25, 0.12 * Math.PI, 0.88 * Math.PI);
+          c.stroke();
+
+          // Pointed winter hat + fluffy fur brim + pom-pom
+          const pomSw = Math.sin(this.t * 6.0 + rider.phase) * 1.1;
+          c.fillStyle = spec.hat;
+          c.beginPath();
+          c.moveTo(-5.5, -18.3);
+          c.lineTo(5.5, -18.3);
+          c.quadraticCurveTo(1.8, -23.8, -dir * (2.6 + pomSw), -26.0);
+          c.quadraticCurveTo(-3.2, -23.6, -5.5, -18.3);
+          c.closePath();
+          c.fill();
+          c.fillStyle = spec.trim;
+          c.beginPath();
+          c.roundRect(-5.9, -19.6, 11.8, 2.2, 1.1);
+          c.fill();
+          c.beginPath();
+          c.arc(-dir * (2.6 + pomSw), -26.2, 1.6, 0, Math.PI * 2);
+          c.fill();
+
+          // Colorful alpine goggles
+          const gY = rider.gogglesUp ? -20.0 : -15.7;
+          c.strokeStyle = '#0F172A';
+          c.lineWidth = 1.05;
+          c.fillStyle = rider.goggleColor;
+          c.beginPath();
+          c.roundRect(-4.4, gY - 1.9, 8.8, 3.6, 1.5);
+          c.fill();
+          c.stroke();
+          c.restore();
+        });
+        c.restore();
+
+        // Diagonal glossy reflection sheen across panoramic window glass
+        c.fillStyle = 'rgba(255, 255, 255, 0.22)';
+        c.beginPath();
+        c.moveTo(-cabW * 0.36, winTop + 0.5);
+        c.lineTo(-cabW * 0.20, winTop + 0.5);
+        c.lineTo(-cabW * 0.33, winBot - 0.5);
+        c.lineTo(-cabW * 0.42, winBot - 0.5);
+        c.closePath();
+        c.fill();
+
+        // Thin metallic window mullions & center sliding door seam
+        c.strokeStyle = 'rgba(30, 41, 59, 0.72)';
+        c.lineWidth = 1.25;
+        c.beginPath();
+        c.roundRect(-cabW * 0.44, winTop, cabW * 0.88, winBot - winTop, [6.5, 6.5, 2.5, 2.5]);
+        c.stroke();
+        c.strokeStyle = 'rgba(15, 23, 42, 0.55)';
+        c.lineWidth = 1.0;
+        c.beginPath();
+        c.moveTo(0, winTop);
+        c.lineTo(0, cabBot - 1);
+        if (ch.riders.length >= 3) {
+          c.moveTo(-cabW * 0.16, winTop);
+          c.lineTo(-cabW * 0.16, winBot);
+          c.moveTo(cabW * 0.16, winTop);
+          c.lineTo(cabW * 0.16, winBot);
+        }
+        c.stroke();
+
+        // Festive cream waist stripe & glossy lower body trim
+        c.fillStyle = ch.cabinStripe;
+        c.fillRect(-cabW * 0.5 + 0.5, winBot + 2.2, cabW - 1, 2.6);
+        c.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+        c.lineWidth = 0.8;
+        c.beginPath();
+        c.moveTo(-cabW * 0.42, cabTop + 1.4);
+        c.lineTo(cabW * 0.42, cabTop + 1.4);
+        c.stroke();
+
+        // Bottom rubber bumper guard rail
+        c.fillStyle = '#1E293B';
+        c.beginPath();
+        c.roundRect(-cabW * 0.46, cabBot - 2.6, cabW * 0.92, 3.2, 1.4);
+        c.fill();
+
+        // Cozy snow dusting piled across the rounded gondola roof
+        if (ch.snowCap > 0.08) {
+          c.fillStyle = `rgba(244, 249, 255, ${(0.92 * Math.min(1, ch.snowCap)).toFixed(2)})`;
+          c.beginPath();
+          c.roundRect(-cabW * 0.42, cabTop - 1.6, cabW * 0.84, 3.6, 1.8);
+          c.fill();
+        }
+
+        c.restore();
+        continue;
+      }
+
+      const isDuo = ch.riders.length === 2;
+      const benchW = isDuo ? 44 : 28;
 
       c.save();
       c.translate(ch.x, cableY);
@@ -17389,8 +17757,8 @@ export class SnowEngine {
         c.fill();
       }
 
-      // Draw dangling skis behind bench edge FIRST so seat & boots sit naturally in front
-      const drawRiderSkis = (rx: number, rider: ChairRider, idx: number) => {
+      // Draw dangling skis OR snowboard behind bench edge FIRST so seat & boots sit naturally in front
+      const drawRiderGear = (rx: number, rider: ChairRider, idx: number) => {
         const kickOff =
           rider.attitude === 'kick' || ch.laughTimer > 0
             ? Math.sin(this.t * (ch.laughTimer > 0 ? 11 : 4.2) + rider.phase + idx * 1.4) * 0.24
@@ -17399,25 +17767,49 @@ export class SnowEngine {
         c.save();
         c.translate(rx, 35.5);
         c.rotate(skiAng);
-        for (const ox of [-2.4, 2.4]) {
+        if (rider.gear === 'snowboard') {
+          // Strapped twin-tip snowboard hanging stylishly below boots!
           c.save();
-          c.translate(ox, 0);
-          c.rotate(dir * 0.08);
-          c.strokeStyle = rider.skiColor;
-          c.lineWidth = 2.0;
-          c.lineCap = 'round';
+          c.rotate(dir * 0.14);
+          c.fillStyle = rider.skiColor;
           c.beginPath();
-          c.moveTo(-1, -1);
-          c.lineTo(dir * 8, 13);
-          c.quadraticCurveTo(dir * 10.5, 16.5, dir * 13.5, 14.5);
+          c.roundRect(-3.6, -1.0, 7.2, 18.5, 3.6);
+          c.fill();
+          c.strokeStyle = 'rgba(255,255,255,0.78)';
+          c.lineWidth = 1.1;
+          c.beginPath();
+          c.moveTo(-2.6, 5.5);
+          c.lineTo(2.6, 10.5);
+          c.moveTo(-2.6, 9.2);
+          c.lineTo(2.6, 14.2);
           c.stroke();
-          c.strokeStyle = 'rgba(255,255,255,0.65)';
-          c.lineWidth = 0.65;
+          c.strokeStyle = '#0F172A';
+          c.lineWidth = 1.0;
           c.beginPath();
-          c.moveTo(0, 1);
-          c.lineTo(dir * 7, 11.5);
+          c.roundRect(-3.6, -1.0, 7.2, 18.5, 3.6);
           c.stroke();
           c.restore();
+        } else {
+          for (const ox of [-2.4, 2.4]) {
+            c.save();
+            c.translate(ox, 0);
+            c.rotate(dir * 0.08);
+            c.strokeStyle = rider.skiColor;
+            c.lineWidth = 2.0;
+            c.lineCap = 'round';
+            c.beginPath();
+            c.moveTo(-1, -1);
+            c.lineTo(dir * 8, 13);
+            c.quadraticCurveTo(dir * 10.5, 16.5, dir * 13.5, 14.5);
+            c.stroke();
+            c.strokeStyle = 'rgba(255,255,255,0.65)';
+            c.lineWidth = 0.65;
+            c.beginPath();
+            c.moveTo(0, 1);
+            c.lineTo(dir * 7, 11.5);
+            c.stroke();
+            c.restore();
+          }
         }
         c.restore();
       };
@@ -17426,7 +17818,7 @@ export class SnowEngine {
         ch.riders.forEach((rider, idx) => {
           if (this.draggingChairRider && this.draggingChairRider.rider === rider) return;
           const rx = isDuo ? (idx === 0 ? -9.5 : 9.5) : 0;
-          drawRiderSkis(rx, rider, idx);
+          drawRiderGear(rx, rider, idx);
         });
       }
 
@@ -17483,17 +17875,19 @@ export class SnowEngine {
           c.fillRect(-4.5 + kickOff * 0.4, 2.4, 4.0, 1.3);
           c.fillRect(0.7 - kickOff * 0.4, 2.4, 4.0, 1.3);
 
-          // Ski poles tucked diagonally beside the rider
-          c.strokeStyle = '#475569';
-          c.lineWidth = 1.0;
-          c.beginPath();
-          c.moveTo(dir * 5.8, -10.5);
-          c.lineTo(dir * 8.2, 12);
-          c.stroke();
-          c.fillStyle = '#0F172A';
-          c.beginPath();
-          c.arc(dir * 7.8, 9.8, 1.4, 0, Math.PI * 2);
-          c.fill();
+          // Ski poles tucked diagonally beside skier riders only (snowboarders don't use poles!)
+          if (rider.gear !== 'snowboard') {
+            c.strokeStyle = '#94A3B8';
+            c.lineWidth = 1.1;
+            c.beginPath();
+            c.moveTo(dir * 5.8, -10.5);
+            c.lineTo(dir * 8.2, 12);
+            c.stroke();
+            c.fillStyle = '#0F172A';
+            c.beginPath();
+            c.arc(dir * 7.8, 9.8, 1.4, 0, Math.PI * 2);
+            c.fill();
+          }
 
           // Seated tunic torso
           c.fillStyle = spec.tunic;
@@ -17732,8 +18126,15 @@ export class SnowEngine {
       c.restore();
     }
 
-    // 7. Elves falling & gently parachuting down under their festive red Christmas umbrella!
+    // 7. Elves falling, parachuting, then realistically skiing with poles OR carving on snowboards!
     for (const pe of this.parachuteElves) {
+      const onGround = pe.state === 'landed' || pe.state === 'walk';
+      let slopeTilt = pe.swayAng;
+      if (onGround) {
+        const yL = this.pileAt(pe.x - 10 * d);
+        const yR = this.pileAt(pe.x + 10 * d);
+        slopeTilt = Math.max(-0.28, Math.min(0.28, Math.atan2(yL - yR, 20 * d)));
+      }
       this.drawDetachedChairElf(
         c,
         pe.rider,
@@ -17741,10 +18142,12 @@ export class SnowEngine {
         pe.y,
         pe.dir,
         pe.scale,
-        pe.swayAng,
+        slopeTilt,
         pe.state === 'fall',
         pe.chuteOpen,
-        pe.state === 'landed' || pe.state === 'walk'
+        onGround,
+        pe.state === 'walk',
+        pe.glidePhase
       );
     }
   }
@@ -17759,11 +18162,29 @@ export class SnowEngine {
     tiltAng: number,
     panicking: boolean,
     chuteOpen: number,
-    onGround: boolean
+    onGround: boolean,
+    isGliding = false,
+    glidePhase = 0
   ) {
     const spec = ELF_SPECS[rider.style % ELF_SPECS.length];
     const nightF = this.nightF;
     const dSign = dir >= 0 ? 1 : -1;
+    const isBoard = rider.gear === 'snowboard';
+
+    // Realistic double-pole push cycle for skiers & dynamic carving sway for snowboarders
+    const pushSin = isGliding ? Math.sin(glidePhase) : 0;
+    const pushCos = isGliding ? Math.cos(glidePhase) : 0;
+    const pushForce = Math.max(0, pushSin); // 0..1 when pushing poles backward
+    const bodyLean = onGround
+      ? isBoard
+        ? dSign * (0.06 + Math.sin(glidePhase * 0.9) * 0.08)
+        : dSign * (isGliding ? 0.12 + pushForce * 0.14 : 0.04)
+      : 0;
+    const bodyBob = onGround && isGliding
+      ? isBoard
+        ? Math.abs(Math.sin(glidePhase * 0.9)) * 1.4
+        : pushForce * 1.8
+      : 0;
 
     c.save();
     c.translate(x, y);
@@ -17777,7 +18198,6 @@ export class SnowEngine {
       const canopyR = 20 * open;
       const canopyH = 13 * open;
 
-      // Wooden J-handle & slender shaft held up by the elf's hand
       c.strokeStyle = '#78350F';
       c.lineWidth = 1.6;
       c.lineCap = 'round';
@@ -17786,7 +18206,6 @@ export class SnowEngine {
       c.lineTo(0, canopyY - canopyH - 2);
       c.stroke();
 
-      // Night golden ambient glow halo at umbrella peak
       if (nightF > 0.35 && this.softGoldGlow) {
         c.save();
         c.globalAlpha = nightF * 0.42 * open;
@@ -17794,7 +18213,6 @@ export class SnowEngine {
         c.restore();
       }
 
-      // Red scalloped velvet dome with snow-white candy stripes
       c.fillStyle = '#DC2626';
       c.beginPath();
       c.moveTo(-canopyR, canopyY);
@@ -17808,7 +18226,6 @@ export class SnowEngine {
       c.closePath();
       c.fill();
 
-      // Alternating crisp white festive panels
       c.fillStyle = '#F8FAFC';
       c.beginPath();
       c.moveTo(-canopyR * 0.48, canopyY - 1.2 * open);
@@ -17818,7 +18235,6 @@ export class SnowEngine {
       c.closePath();
       c.fill();
 
-      // Gold trim scallops & finial spire
       c.strokeStyle = '#FBBF24';
       c.lineWidth = 1.0;
       c.beginPath();
@@ -17830,7 +18246,6 @@ export class SnowEngine {
       c.arc(0, canopyY - canopyH - 2.4, 2.0, 0, Math.PI * 2);
       c.fill();
 
-      // Fluttering golden ribbons from umbrella edges
       c.strokeStyle = '#FBBF24';
       c.lineWidth = 0.85;
       for (const side of [-1, 1]) {
@@ -17842,38 +18257,174 @@ export class SnowEngine {
       }
     }
 
-    // 2. Frantically kicking skis (or flat skis when landed/gliding!)
+    // Helper to draw a realistic metallic alpine ski pole (shaft + grip + strap + basket + steel tip)
+    const drawSkiPole = (hx: number, hy: number, tx: number, ty: number) => {
+      c.save();
+      c.lineCap = 'round';
+      // Shaft shadow/dark core
+      c.strokeStyle = '#475569';
+      c.lineWidth = 1.35;
+      c.beginPath();
+      c.moveTo(hx, hy);
+      c.lineTo(tx, ty);
+      c.stroke();
+      // Aluminum metallic gleam along upper shaft
+      c.strokeStyle = '#E2E8F0';
+      c.lineWidth = 0.55;
+      c.beginPath();
+      c.moveTo(hx, hy);
+      c.lineTo(hx + (tx - hx) * 0.85, hy + (ty - hy) * 0.85);
+      c.stroke();
+      // Snow basket disc near the pole tip
+      const ang = Math.atan2(ty - hy, tx - hx);
+      const bx = hx + (tx - hx) * 0.82;
+      const by = hy + (ty - hy) * 0.82;
+      c.strokeStyle = '#0F172A';
+      c.lineWidth = 1.3;
+      c.beginPath();
+      c.moveTo(bx - Math.sin(ang) * 2.4, by + Math.cos(ang) * 2.4);
+      c.lineTo(bx + Math.sin(ang) * 2.4, by - Math.cos(ang) * 2.4);
+      c.stroke();
+      // Handle grip
+      c.strokeStyle = '#1E293B';
+      c.lineWidth = 2.0;
+      c.beginPath();
+      c.moveTo(hx, hy);
+      c.lineTo(hx + (tx - hx) * 0.14, hy + (ty - hy) * 0.14);
+      c.stroke();
+      c.restore();
+    };
+
+    // Subtle snow contact shadow underneath skis or snowboard when grounded
+    if (onGround) {
+      c.fillStyle = 'rgba(15, 23, 42, 0.18)';
+      c.beginPath();
+      c.ellipse(0, 6.2, isBoard ? 14.5 : 12.5, 2.2, 0, 0, Math.PI * 2);
+      c.fill();
+    }
+
+    // Back ski pole drawn BEHIND the elf torso for realistic 3D depth!
+    if (onGround && !isBoard && chuteOpen <= 0.06) {
+      const armReach = isGliding ? Math.cos(glidePhase + 0.15) * 4.2 : 1.0;
+      const tipShift = isGliding ? -pushSin * 11.5 - 1.5 : -2.5;
+      const hxBack = dSign * (4.2 + armReach);
+      const hyBack = -7.6 + bodyBob;
+      const txBack = dSign * (2.5 + tipShift);
+      const tyBack = 5.4 - Math.max(0, -pushSin) * 2.8;
+      drawSkiPole(hxBack, hyBack, txBack, tyBack);
+    }
+
+    // 2. Equipment: Twin-tip snowboard OR pair of curved alpine skis
     const kickRate = panicking ? 17 : onGround ? 5 : 4;
     const kickAmp = panicking ? 0.42 : onGround ? 0.04 : 0.14;
     const kickAng = Math.sin(this.t * kickRate + rider.phase) * kickAmp;
-    for (const ox of [-2.6, 2.6]) {
+
+    if (isBoard) {
       c.save();
-      c.translate(ox, 5.5);
-      c.rotate(onGround ? 0 : (ox < 0 ? kickAng : -kickAng));
-      c.strokeStyle = rider.skiColor;
-      c.lineWidth = 2.0;
-      c.lineCap = 'round';
-      c.beginPath();
-      if (onGround) {
-        c.moveTo(-dSign * 9, 0.5);
-        c.lineTo(dSign * 8, 0.5);
-        c.quadraticCurveTo(dSign * 11, 0.2, dSign * 12.5, -2.5);
-      } else {
-        c.moveTo(-dSign * 4, -2);
-        c.lineTo(dSign * 6, 8);
-        c.quadraticCurveTo(dSign * 8.5, 10.5, dSign * 11, 9);
+      c.translate(0, 5.2);
+      if (!onGround) {
+        c.rotate(kickAng * 0.65);
       }
+      // Twin-tip wide curved snowboard with racing stripe & steel edge
+      c.fillStyle = rider.skiColor;
+      c.beginPath();
+      c.moveTo(-13.5, -1.2);
+      c.quadraticCurveTo(-11.8, 1.4, -8.5, 1.4);
+      c.lineTo(8.5, 1.4);
+      c.quadraticCurveTo(11.8, 1.4, 13.5, -1.2);
+      c.quadraticCurveTo(11.0, -0.4, 8.2, -0.5);
+      c.lineTo(-8.2, -0.5);
+      c.quadraticCurveTo(-11.0, -0.4, -13.5, -1.2);
+      c.closePath();
+      c.fill();
+      c.strokeStyle = 'rgba(255,255,255,0.82)';
+      c.lineWidth = 0.85;
+      c.beginPath();
+      c.moveTo(-8.5, 0.2);
+      c.lineTo(8.5, 0.2);
       c.stroke();
+      // Front & rear snowboard bindings
+      c.fillStyle = '#0F172A';
+      c.fillRect(-5.6, -1.9, 3.0, 2.0);
+      c.fillRect(2.6, -1.9, 3.0, 2.0);
       c.restore();
+    } else {
+      const strideOff = onGround && isGliding ? pushCos * 1.9 : 0;
+      for (const ox of [-2.4, 2.4]) {
+        const sShift = ox < 0 ? strideOff : -strideOff;
+        c.save();
+        c.translate(ox + sShift * dSign, 5.4);
+        c.rotate(onGround ? 0 : (ox < 0 ? kickAng : -kickAng));
+        c.strokeStyle = rider.skiColor;
+        c.lineWidth = 2.05;
+        c.lineCap = 'round';
+        c.beginPath();
+        if (onGround) {
+          c.moveTo(-dSign * 9.5, 0.4);
+          c.lineTo(dSign * 8.2, 0.4);
+          c.quadraticCurveTo(dSign * 11.4, 0.1, dSign * 13.0, -2.6);
+        } else {
+          c.moveTo(-dSign * 4, -2);
+          c.lineTo(dSign * 6, 8);
+          c.quadraticCurveTo(dSign * 8.5, 10.5, dSign * 11, 9);
+        }
+        c.stroke();
+        // Crisp ski edge highlight
+        if (onGround) {
+          c.strokeStyle = 'rgba(255,255,255,0.65)';
+          c.lineWidth = 0.65;
+          c.beginPath();
+          c.moveTo(-dSign * 7.8, 0.1);
+          c.lineTo(dSign * 8.0, 0.1);
+          c.stroke();
+        }
+        c.restore();
+      }
     }
 
-    // 3. Boots
+    // 3. Boots (wide sideways stance on snowboard, subtle stride on skis)
     const legShift = panicking ? Math.sin(this.t * 17 + rider.phase) * 2.6 : 0;
     c.fillStyle = spec.boots;
-    c.beginPath();
-    c.roundRect(-4.6 + legShift * 0.5, 1.0, 4.2, 4.8, 1.6);
-    c.roundRect(0.6 - legShift * 0.5, 1.0, 4.2, 4.8, 1.6);
-    c.fill();
+    if (isBoard && onGround) {
+      c.beginPath();
+      c.roundRect(-6.0, 1.0, 4.2, 4.5, 1.5);
+      c.roundRect(1.8, 1.0, 4.2, 4.5, 1.5);
+      c.fill();
+      c.fillStyle = '#FFFFFF';
+      c.fillRect(-5.8, 0.7, 3.8, 1.1);
+      c.fillRect(2.0, 0.7, 3.8, 1.1);
+    } else {
+      const sOff = onGround && isGliding ? pushCos * 1.4 : 0;
+      c.beginPath();
+      c.roundRect(-4.6 + legShift * 0.5 - sOff * dSign, 1.0, 4.2, 4.8, 1.6);
+      c.roundRect(0.6 - legShift * 0.5 + sOff * dSign, 1.0, 4.2, 4.8, 1.6);
+      c.fill();
+    }
+
+    // Upper body group leans dynamically forward while pushing on skis or carving on snowboard!
+    c.save();
+    c.translate(0, bodyBob);
+    c.rotate(bodyLean);
+
+    // Back arm raised gracefully for balance on snowboard
+    if (onGround && isBoard && chuteOpen <= 0.06) {
+      const bal = Math.sin(glidePhase * 0.9) * 0.18;
+      c.save();
+      c.translate(-dSign * 4.8, -8.2);
+      c.rotate(dSign * (1.28 + bal));
+      c.strokeStyle = spec.tunic;
+      c.lineWidth = 2.6;
+      c.lineCap = 'round';
+      c.beginPath();
+      c.moveTo(0, 0);
+      c.lineTo(0, 7.0);
+      c.stroke();
+      c.fillStyle = spec.belt;
+      c.beginPath();
+      c.arc(0, 7.2, 1.7, 0, Math.PI * 2);
+      c.fill();
+      c.restore();
+    }
 
     // 4. Tunic torso & belt
     c.fillStyle = spec.tunic;
@@ -17885,8 +18436,8 @@ export class SnowEngine {
     c.fillStyle = spec.buckle;
     c.fillRect(-1.5, -3.7, 3.0, 2.6);
 
-    // 5. Fluttering scarf streaming upward in fall or behind on ground
-    const sWave = Math.sin(this.t * 12 + rider.phase) * 3.0;
+    // 5. Fluttering scarf streaming upward in fall or whipping behind when gliding fast
+    const sWave = Math.sin(this.t * (isGliding ? 14 : 12) + rider.phase) * 3.0;
     c.strokeStyle = spec.scarf;
     c.lineWidth = 2.8;
     c.lineCap = 'round';
@@ -17895,11 +18446,12 @@ export class SnowEngine {
     if (!onGround) {
       c.quadraticCurveTo(-dSign * 6, -15 + sWave * 0.4, -dSign * 10, -21 + sWave);
     } else {
-      c.quadraticCurveTo(-dSign * 6.5, -10 + sWave * 0.4, -dSign * 12.5, -7.5 + sWave);
+      const trailLen = isGliding ? 15.5 : 12.5;
+      c.quadraticCurveTo(-dSign * 7.5, -10.5 + sWave * 0.4, -dSign * trailLen, -7.2 + sWave);
     }
     c.stroke();
 
-    // 6. Raised arm holding umbrella handle OR waving frantically while falling/clinging!
+    // 6. Raised arm holding umbrella OR waving frantically OR driving ski pole OR carving arm!
     if (chuteOpen > 0.06) {
       c.strokeStyle = spec.tunic;
       c.lineWidth = 2.8;
@@ -17927,6 +18479,40 @@ export class SnowEngine {
       c.arc(0, 7.8, 1.8, 0, Math.PI * 2);
       c.fill();
       c.restore();
+    } else if (onGround && isBoard) {
+      // Front arm reaching forward/out for cool snowboard balance!
+      const bal = Math.sin(glidePhase * 0.9 + 0.5) * 0.2;
+      c.save();
+      c.translate(dSign * 4.8, -8.2);
+      c.rotate(-dSign * (1.22 + bal));
+      c.strokeStyle = spec.tunic;
+      c.lineWidth = 2.7;
+      c.lineCap = 'round';
+      c.beginPath();
+      c.moveTo(0, 0);
+      c.lineTo(0, 7.2);
+      c.stroke();
+      c.fillStyle = spec.belt;
+      c.beginPath();
+      c.arc(0, 7.4, 1.75, 0, Math.PI * 2);
+      c.fill();
+      c.restore();
+    } else if (onGround && !isBoard) {
+      // Front arm actively gripping and pushing the foreground ski pole!
+      const armSwing = isGliding ? pushCos * 4.4 : 1.0;
+      const hx = dSign * (3.6 + armSwing);
+      const hy = -6.8 + (isGliding ? Math.max(0, pushSin) * 1.4 : 0);
+      c.strokeStyle = spec.tunic;
+      c.lineWidth = 2.7;
+      c.lineCap = 'round';
+      c.beginPath();
+      c.moveTo(dSign * 2.0, -8.6);
+      c.lineTo(hx, hy);
+      c.stroke();
+      c.fillStyle = spec.belt;
+      c.beginPath();
+      c.arc(hx, hy, 1.75, 0, Math.PI * 2);
+      c.fill();
     }
 
     // 7. Head, rosy cheeks, eyes & expression
@@ -17948,7 +18534,6 @@ export class SnowEngine {
       }
     }
     if (panicking) {
-      // Surprised cute "O" mouth while hanging/falling!
       c.fillStyle = '#7C2D12';
       c.beginPath();
       c.arc(0, -13.1, 1.35, 0, Math.PI * 2);
@@ -17962,7 +18547,7 @@ export class SnowEngine {
     }
 
     // 8. Pointed winter hat + goggles
-    const pomSw = Math.sin(this.t * 8 + rider.phase) * 1.6;
+    const pomSw = Math.sin(this.t * (isGliding ? 11 : 8) + rider.phase) * 1.8;
     c.fillStyle = spec.hat;
     c.beginPath();
     c.moveTo(-5.8, -18.4);
@@ -17995,6 +18580,18 @@ export class SnowEngine {
     c.moveTo(1.1, gY + 0.9);
     c.lineTo(2.8, gY - 1.0);
     c.stroke();
+
+    c.restore(); // end upper body lean
+
+    // Front ski pole drawn IN FRONT of elf body, planting cleanly on the snow surface!
+    if (onGround && !isBoard && chuteOpen <= 0.06) {
+      const armSwing = isGliding ? pushCos * 4.4 : 1.0;
+      const hxLocal = dSign * (3.6 + armSwing);
+      const hyLocal = -6.8 + (isGliding ? Math.max(0, pushSin) * 1.4 : 0);
+      const txLocal = dSign * (isGliding ? 3.5 - pushSin * 11.5 : 4.2);
+      const tyLocal = 5.4 - (isGliding ? Math.max(0, -pushSin) * 3.0 : 0);
+      drawSkiPole(hxLocal, hyLocal, txLocal, tyLocal);
+    }
 
     c.restore();
   }

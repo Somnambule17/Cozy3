@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Download, Search, X } from 'lucide-react';
 import {
   AURORA_COLOR_OPTIONS,
+  BELL_SOUND_OPTIONS,
   BELL_STYLE_OPTIONS,
   CozySettings,
   CozyTriggers,
@@ -25,6 +26,7 @@ interface SettingsPanelProps {
   onUpdateMany: (patch: Partial<CozySettings>) => void;
   onTrigger: (key: keyof CozyTriggers) => void;
   onTestVibration: () => void;
+  onPreviewBellSound?: (soundIdx: number) => void;
   isSnowmanStanding: () => boolean;
   onSantaPreviewChange?: (active: boolean) => void;
   onThermoPreviewChange?: (active: boolean) => void;
@@ -88,7 +90,7 @@ const SECTION_META: SectionMeta[] = [
   {
     id: 'santa',
     tab: 'personnages',
-    keywords: 'pere noel santa traineau rennes cloche boule interactive ficelle position hauteur cadeaux feux artifice',
+    keywords: 'pere noel santa traineau rennes cloche boule interactive ficelle position hauteur cadeaux feux artifice son audio carillon grelots',
   },
   {
     id: 'snowman',
@@ -912,6 +914,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onUpdateMany,
   onTrigger,
   onTestVibration,
+  onPreviewBellSound,
   isSnowmanStanding,
   onSantaPreviewChange,
   onThermoPreviewChange,
@@ -1682,6 +1685,59 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     previewDimmed={previewActive && activePreviewSlider !== 'bell_cord'}
                     previewActive={activePreviewSlider === 'bell_cord'}
                   />
+                  <div
+                    className="mt-3 pt-2 transition-opacity duration-150"
+                    style={{
+                      borderTop: previewActive ? '1px solid transparent' : '1px solid rgba(255,255,255,0.12)',
+                      opacity: previewActive ? 0.06 : 1,
+                    }}
+                  >
+                    <ToggleRow
+                      label="Son de la cloche"
+                      checked={settings.bell_sound_on}
+                      onChange={(v) => handleUpdate('bell_sound_on', v)}
+                    />
+                    <div
+                      aria-disabled={!settings.bell_sound_on}
+                      className={!settings.bell_sound_on ? 'pointer-events-none select-none opacity-40' : ''}
+                    >
+                      <p className="mt-1.5 mb-1.5 text-[13px] text-[#B9CFC3]">
+                        Choisis ton son de cloche (18 sons — appuie pour écouter)
+                      </p>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {BELL_SOUND_OPTIONS.map((label, idx) => {
+                          const active = settings.bell_sound === idx;
+                          return (
+                            <button
+                              key={label}
+                              type="button"
+                              onClick={() => {
+                                handleUpdate('bell_sound', idx);
+                                onPreviewBellSound?.(idx);
+                              }}
+                              className="rounded-[12px] px-2 py-2 text-center text-[12px] font-medium leading-tight text-white transition-all active:scale-[0.98]"
+                              style={{
+                                backgroundColor: active ? '#C62828' : 'rgba(255,255,255,0.13)',
+                                border: active ? '2px solid #FFD166' : '1px solid rgba(255,255,255,0.08)',
+                              }}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="mt-2">
+                        <ActionButton
+                          label="🔊 Tester le son de la cloche"
+                          color="#2E7D32"
+                          onClick={() => {
+                            onPreviewBellSound?.(settings.bell_sound);
+                            showToast(BELL_SOUND_OPTIONS[settings.bell_sound] ?? 'Cloche !');
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
               <div className="transition-opacity duration-150" style={{ opacity: previewActive ? 0.06 : 1 }}>

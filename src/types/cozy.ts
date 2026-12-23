@@ -123,6 +123,7 @@ export interface CozySettings {
 
   // Sons de Noël & Vibrations
   sounds_on: boolean;
+  bell_sound_on: boolean;
   bell_sound: number;
   vib_bell_on: boolean;
   vib_firework_on: boolean;
@@ -206,6 +207,16 @@ export const BELL_SOUND_OPTIONS: string[] = [
   '⛪ Cathédrale',
   '✨ Féerique',
   '🏔️ Cloche alpine',
+  '🎶 Carillon de Noël',
+  '🔮 Boule à neige',
+  '⚡ Clochette d’argent',
+  '🔔 Double ding-dong',
+  '🎄 Bourdon polaire',
+  '🎻 Harpe glacée',
+  '🕯️ Église de village',
+  '🚂 Train polaire',
+  '🌟 Étoile céleste',
+  '🥁 Cloche de lutin',
 ];
 
 export const SNOWMAN_STYLE_OPTIONS: string[] = [
@@ -390,6 +401,7 @@ export const DEFAULT_SETTINGS: CozySettings = {
   shake: 40,
 
   sounds_on: false,
+  bell_sound_on: true,
   bell_sound: 0,
   vib_bell_on: true,
   vib_firework_on: true,
