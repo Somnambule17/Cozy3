@@ -31,6 +31,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
@@ -122,6 +123,7 @@ class MainActivity : Activity() {
     private var previewKind: String? = null
     private var previewOverlay: View? = null
     private var mainScrollRef: ScrollView? = null
+    private var overlayPermBtnRef: Button? = null
     private val santaPreviewBmp: Bitmap? by lazy {
         try {
             BitmapFactory.decodeResource(resources, R.drawable.arrival_1)
@@ -1252,9 +1254,9 @@ class MainActivity : Activity() {
         choiceGrid(
             cDecor, "scene",
             arrayOf("🌨️ Hiver", "🌲 Forêt", "🏔️ Chalet", "🏘️ Village", "🧊 Lac gelé", "🎄 Sapin", "🌌 Aurores", "🎪 Marché de Noël"),
-            0, 3
+            6, 3
         )
-        toggle(cDecor, "Le ciel suit l'heure réelle", "cycle_on", true)
+        toggle(cDecor, "Le ciel suit l'heure réelle", "cycle_on", false)
         slider(cDecor, "Heure simulée (pour tester)", "sim_hour", 0, 24) {
             if (it == 0) "heure réelle" else (it - 1).toString() + " h"
         }
@@ -1267,7 +1269,7 @@ class MainActivity : Activity() {
             sp.edit().putBoolean("hasbg", false).putLong("stamp", System.currentTimeMillis()).apply()
             Toast.makeText(this, "Photo retirée", Toast.LENGTH_SHORT).show()
         }
-        slider(cDecor, "Assombrir la photo", "dim", 30, 80) { "$it %" }
+        slider(cDecor, "Assombrir la photo", "dim", 0, 80) { "$it %" }
         note(cDecor, "Une photo choisie remplace le décor intégré. Le ciel « Nuit » reste toujours nocturne.")
 
         val startPreview: (String) -> Unit = { kind ->
@@ -1286,17 +1288,24 @@ class MainActivity : Activity() {
         val cWeather = card(
             col, "weather", "ambiance", "🌡️ Météo réelle (ville / village)",
             "meteo weather meteofrance meteo-france ville village pays departement region temperature thermometre pluie nuage brouillard orage neige soleil reel open-meteo position taille transparence",
-            false, "weather_on", false
+            false, "weather_on", true
         )
         note(cWeather, "Synchronise la météo réelle de ta ville ou de ton village avec les données officielles Météo-France (AROME / ARPEGE via Open-Meteo, gratuit, sans clé) : nuages, brouillard, pluie, orage ou neige s'adaptent automatiquement.")
-        toggle(cWeather, "Activer la météo en direct", "weather_on", false)
-        toggle(cWeather, "Adapter l'ambiance du décor", "weather_apply_scene", true)
+        toggle(cWeather, "Activer la météo en direct", "weather_on", true)
+        toggle(cWeather, "Adapter l'ambiance du décor", "weather_apply_scene", false)
         val unitLbl = TextView(this)
         unitLbl.text = "Unité de température"
         unitLbl.textSize = 14f
         unitLbl.setTextColor(cText)
         cWeather.addView(unitLbl, lp(6, 2))
         choiceGrid(cWeather, "weather_unit", arrayOf("°C", "°F"), 0, 2)
+
+        val refreshLbl = TextView(this)
+        refreshLbl.text = "Fréquence d'actualisation"
+        refreshLbl.textSize = 14f
+        refreshLbl.setTextColor(cText)
+        cWeather.addView(refreshLbl, lp(8, 2))
+        choiceGrid(cWeather, "weather_refresh_idx", WeatherPopupHelper.refreshLabels, 0, 3)
 
         val countryCodes = arrayOf("", "FR", "BE", "CH", "CA", "LU", "MC", "DE", "IT", "ES", "GB", "NL", "PT", "AT", "US", "JP", "NO", "SE", "FI", "IS", "MA", "RE", "GP", "MQ")
         val countryLabels = arrayOf("Tous les pays", "France", "Belgique", "Suisse", "Canada", "Luxembourg", "Monaco", "Allemagne", "Italie", "Espagne", "Royaume-Uni", "Pays-Bas", "Portugal", "Autriche", "États-Unis", "Japon", "Norvège", "Suède", "Finlande", "Islande", "Maroc", "La Réunion", "Guadeloupe", "Martinique")
@@ -1461,7 +1470,7 @@ class MainActivity : Activity() {
                         val mfUrl = URL(
                             "https://api.open-meteo.com/v1/meteofrance?latitude=$lat&longitude=$lon" +
                                 "&current=temperature_2m,apparent_temperature,weather_code,is_day,cloud_cover,wind_speed_10m" +
-                                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum&forecast_days=4&timezone=auto"
+                                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max&forecast_days=4&timezone=auto"
                         )
                         val mfConn = mfUrl.openConnection() as HttpURLConnection
                         mfConn.connectTimeout = 8000
@@ -1478,7 +1487,7 @@ class MainActivity : Activity() {
                         val u = URL(
                             "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
                                 "&current=temperature_2m,apparent_temperature,weather_code,is_day,cloud_cover,wind_speed_10m" +
-                                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=4&timezone=auto"
+                                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max&forecast_days=4&timezone=auto"
                         )
                         val conn = u.openConnection() as HttpURLConnection
                         conn.connectTimeout = 8000
@@ -1515,6 +1524,7 @@ class MainActivity : Activity() {
                         .putString("weather_source", usedSource)
                         .putString("weather_forecast_json", dailyJson)
                         .putLong("weather_fetched_ms", System.currentTimeMillis())
+                        .putLong("weather_stamp", System.currentTimeMillis())
                         .putLong("stamp", System.currentTimeMillis())
                         .apply()
                     runOnUiThread {
@@ -1647,6 +1657,37 @@ class MainActivity : Activity() {
             }
         }
 
+        val overlayBtn = Button(this)
+        overlayBtn.isAllCaps = false
+        overlayBtn.textSize = 13f
+        overlayBtn.setTextColor(Color.WHITE)
+        overlayBtn.setPadding(dp(12), dp(8), dp(12), dp(8))
+        val updateOverlayBtnLabel = {
+            val granted = Settings.canDrawOverlays(this)
+            if (granted) {
+                overlayBtn.text = "✅ Pop-up au-dessus des icônes autorisée"
+                overlayBtn.background = shape(Color.parseColor("#1B5E20"), 10, Color.parseColor("#66BB6A"), 1)
+            } else {
+                overlayBtn.text = "Autoriser la pop-up par-dessus les icônes"
+                overlayBtn.background = shape(Color.parseColor("#2A4D69"), 10, Color.parseColor("#64B5F6"), 1)
+            }
+        }
+        updateOverlayBtnLabel()
+        overlayBtn.setOnClickListener {
+            try {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:$packageName")
+                )
+                startActivity(intent)
+            } catch (_: Throwable) {
+                Toast.makeText(this, "Ouvre Paramètres > Applications > Cozy Neige > Superposition.", Toast.LENGTH_LONG).show()
+            }
+        }
+        overlayPermBtnRef = overlayBtn
+        cWeather.addView(overlayBtn, lp(6, 2))
+        note(cWeather, "Appuie sur le thermomètre pour voir les 4 jours par-dessus tes icônes ; appuie sur un jour pour ouvrir ton app météo.")
+
         val thermoSectionLbl = TextView(this)
         thermoSectionLbl.text = "🌡️ Thermomètre (affichage, place & taille)"
         thermoSectionLbl.textSize = 15f
@@ -1656,13 +1697,13 @@ class MainActivity : Activity() {
         toggle(cWeather, "Afficher le thermomètre (ON / OFF)", "weather_thermo_on", true)
         note(cWeather, "Glisse les curseurs ci-dessous : le menu devient transparent pour placer le thermomètre où tu veux.")
         slider(
-            cWeather, "Position horizontale (gauche ↔ droite)", "weather_thermo_x", 4, 100,
+            cWeather, "Position horizontale (gauche ↔ droite)", "weather_thermo_x", 88, 100,
             onChanged = { previewOverlay?.invalidate() },
             onDragStart = { startPreview("thermo") },
             onDragEnd = stopPreview
         ) { "$it %" }
         slider(
-            cWeather, "Position verticale (haut ↔ bas)", "weather_thermo_y", 2, 92,
+            cWeather, "Position verticale (haut ↔ bas)", "weather_thermo_y", 1, 92,
             onChanged = { previewOverlay?.invalidate() },
             onDragStart = { startPreview("thermo") },
             onDragEnd = stopPreview
@@ -1710,7 +1751,7 @@ class MainActivity : Activity() {
                 "Laiton Rétro",
                 "Aurore Boréale"
             ),
-            0,
+            4,
             2
         )
 
@@ -1718,9 +1759,9 @@ class MainActivity : Activity() {
         val cAurora = card(
             col, "aurora", "ambiance", "🌌 Aurores boréales",
             "aurore boreale aurores couleurs emeraude cyan violet rose rouge or bleu arc-en-ciel menthe nuit on off",
-            false, "aurora_on", true
+            false, "aurora_on", false
         )
-        toggle(cAurora, "Afficher les aurores boréales (la nuit)", "aurora_on", true)
+        toggle(cAurora, "Afficher les aurores boréales (la nuit)", "aurora_on", false)
         val aurLbl = TextView(this)
         aurLbl.text = "Couleur des aurores boréales (10 choix)"
         aurLbl.textSize = 15f
@@ -1737,7 +1778,7 @@ class MainActivity : Activity() {
         flk.textSize = 15f
         flk.setTextColor(cText)
         cSnow.addView(flk, lp(8, 0))
-        choiceGrid(cSnow, "flake_size", arrayOf("❄ Petits", "❅ Moyens", "❆ Gros"), 1, 3)
+        choiceGrid(cSnow, "flake_size", arrayOf("❄ Petits", "❅ Moyens", "❆ Gros"), 0, 3)
         val flkStyle = TextView(this)
         flkStyle.text = "Style des flocons"
         flkStyle.textSize = 15f
@@ -1754,9 +1795,9 @@ class MainActivity : Activity() {
         val cVib = card(col, "vib", "effets", "📳 Vibrations (cloche & feux)", "vibration haptique cloche feux artifice", false)
         toggle(cVib, "Vibration de la cloche (Marche / Arrêt)", "vib_bell_on", true)
         toggle(cVib, "Vibration des feux d'artifice (Marche / Arrêt)", "vib_firework_on", true)
-        slider(cVib, "Longueur de la vibration", "vib_duration", 35, 100) { "${30 + it * 2} %" }
+        slider(cVib, "Longueur de la vibration", "vib_duration", 10, 100) { "${30 + it * 2} %" }
         button(cVib, "📳 Tester la vibration", Color.parseColor("#1B5E20")) {
-            playTestVibration(sp.getInt("vib_duration", 35))
+            playTestVibration(sp.getInt("vib_duration", 10))
         }
         note(cVib, "Active ou coupe les vibrations de la cloche et des feux d'artifice, et ajuste leur durée de 30 % (courte) à 230 % (longue).")
 
@@ -1779,7 +1820,7 @@ class MainActivity : Activity() {
         starColLbl.textSize = 15f
         starColLbl.setTextColor(cText)
         cStars.addView(starColLbl, lp(10, 4))
-        multiColorGrid(cStars, "stars_colors", "0,1,2")
+        multiColorGrid(cStars, "stars_colors", "0,1,2,3,4,5")
         note(cStars, "Elles apparaissent sur la nuit étoilée ou sur une photo sombre.")
 
         // Stalactites (fenetre separee)
@@ -1796,7 +1837,7 @@ class MainActivity : Activity() {
             0,
             2
         )
-        slider(cStalactites, "Quantité de stalactites", "stalactite_count", 5, 12) { (2 + it).toString() }
+        slider(cStalactites, "Quantité de stalactites", "stalactite_count", 1, 12) { (2 + it).toString() }
         slider(
             cStalactites, "Taille des stalactites", "stalactite_size", 50, 100,
             onChanged = { previewOverlay?.invalidate() },
@@ -1845,8 +1886,8 @@ class MainActivity : Activity() {
         // Chasse-neige
         val cPlow = card(col, "plow", "effets", "🚜 Le chasse-neige", "chasse neige lame vitesse tour ecran toucher bas", false)
         settingImage(cPlow, R.drawable.plow)
-        toggle(cPlow, "Passage au toucher en bas de l'écran", "tap_plow_on", true)
-        slider(cPlow, "Fréquence de passage", "plowfreq", 2, 4) {
+        toggle(cPlow, "Passage au toucher en bas de l'écran", "tap_plow_on", false)
+        slider(cPlow, "Fréquence de passage", "plowfreq", 1, 4) {
             when (it) {
                 0 -> "jamais"
                 1 -> "rare (~10 min)"
@@ -1855,8 +1896,8 @@ class MainActivity : Activity() {
                 else -> "très fréquente (~1 min)"
             }
         }
-        slider(cPlow, "Vitesse de roulage", "plowspeed", 50, 100) { "$it %" }
-        slider(cPlow, "Taille du chasse-neige", "size_plow", 50, 100) { (50 + it).toString() + " %" }
+        slider(cPlow, "Vitesse de roulage", "plowspeed", 30, 100) { "$it %" }
+        slider(cPlow, "Taille du chasse-neige", "size_plow", 70, 100) { (50 + it).toString() + " %" }
         slider(cPlow, "Hauteur du sautillement", "plow_bounce", 20, 100) { "$it %" }
         toggle(cPlow, "Neige soulevée derrière le chasse-neige", "plow_wake", true)
         toggle(cPlow, "Faire tout le tour de l'écran", "plow_loop", false)
@@ -1884,7 +1925,7 @@ class MainActivity : Activity() {
             ),
             0, 72
         ) { cv, idx, pw, ph -> renderElfPreview(cv, idx, pw, ph) }
-        toggle(cElves, "Modèle aléatoire à chaque passage", "elf_random_style", false)
+        toggle(cElves, "Modèle aléatoire à chaque passage", "elf_random_style", true)
         choiceGrid(cElves, "elf_mode", arrayOf("Boules de neige", "Bonhomme de neige", "Pousser bonhomme", "Au hasard", "Pêche sur glace", "Feu de camp", "Patin à glace", "Bataille (2 équipes)", "Luge en duo", "Ski"), 3, 2)
         slider(cElves, "Nombre de lutins par animation", "elf_count", 0, 6) {
             when (it) {
@@ -1894,10 +1935,10 @@ class MainActivity : Activity() {
             }
         }
         val elfRespawnLabels = arrayOf("5 s", "10 s", "15 s", "30 s", "45 s", "1 min", "2 min", "5 min", "10 min", "15 min", "30 min", "60 min")
-        slider(cElves, "Vitesse de réapparition", "elf_respawn", 8, 11) { elfRespawnLabels.getOrElse(it) { "10 min" } }
+        slider(cElves, "Vitesse de réapparition", "elf_respawn", 7, 11) { elfRespawnLabels.getOrElse(it) { "5 min" } }
         slider(cElves, "Taille du splash de neige", "splat_size", 50, 100) { (50 + it).toString() + " %" }
         slider(cElves, "Vitesse de déplacement", "elf_speed", 50, 100) { (30 + (140 * it / 100)).toString() + " %" }
-        slider(cElves, "Taille des lutins", "elf_size", 50, 100) { (25 + (125 * it / 100)).toString() + " %" }
+        slider(cElves, "Taille des lutins", "elf_size", 52, 100) { (25 + (125 * it / 100)).toString() + " %" }
         button(cElves, "Faire venir les lutins maintenant", cGreen) {
             sp.edit().putLong("call_elves", System.currentTimeMillis()).apply()
             Toast.makeText(this, "Retourne sur l'écran d'accueil pour les voir", Toast.LENGTH_SHORT).show()
@@ -1945,11 +1986,11 @@ class MainActivity : Activity() {
                 "❄️ Boule flocons",
                 "🍭 Boule bonbon"
             ),
-            0,
+            10,
             68
         ) { cv, idx, pw, ph -> renderBellPreview(cv, idx, pw, ph) }
         slider(
-            cSanta, "Position horizontale (gauche ↔ droite)", "bell_x", 11, 100,
+            cSanta, "Position horizontale (gauche ↔ droite)", "bell_x", 28, 100,
             onChanged = { previewOverlay?.invalidate() },
             onDragStart = { startPreview("bell") },
             onDragEnd = stopPreview
@@ -1961,7 +2002,7 @@ class MainActivity : Activity() {
             onDragEnd = stopPreview
         ) { "$it %" }
         slider(
-            cSanta, "Longueur de la ficelle", "bell_cord", 18, 100,
+            cSanta, "Longueur de la ficelle", "bell_cord", 27, 100,
             onChanged = { previewOverlay?.invalidate() },
             onDragStart = { startPreview("bell") },
             onDragEnd = stopPreview
@@ -2014,15 +2055,15 @@ class MainActivity : Activity() {
                 "🤠 Cow-boy d'hiver",
                 "❄️ Viking nordique"
             ),
-            0,
+            1,
             72
         ) { cv, idx, pw, ph -> renderSnowmanPreview(cv, idx, pw, ph) }
-        slider(cMan, "Taille du bonhomme de neige", "size_snowman", 50, 100) { (50 + it).toString() + " %" }
+        slider(cMan, "Taille du bonhomme de neige", "size_snowman", 51, 100) { (50 + it).toString() + " %" }
         val snowmanRespawnLabels = arrayOf("Immédiat", "5 s", "10 s", "20 s", "30 s", "1 min", "2 min", "5 min", "10 min", "15 min", "30 min")
         slider(cMan, "Délai d'apparition du bonhomme principal", "snowman_respawn", 0, 10) {
             snowmanRespawnLabels[it.coerceIn(0, snowmanRespawnLabels.lastIndex)]
         }
-        slider(cMan, "Sensibilité aux chocs", "shake", 60, 100) { "$it %" }
+        slider(cMan, "Sensibilité aux chocs", "shake", 40, 100) { "$it %" }
         button(cMan, "Secouer / faire tomber le bonhomme", cRed) {
             sp.edit().putLong("call_shake", System.currentTimeMillis()).apply()
             Toast.makeText(this, "Retourne sur l'écran d'accueil pour le voir", Toast.LENGTH_SHORT).show()
@@ -2034,10 +2075,10 @@ class MainActivity : Activity() {
 
         // Inclinaison
         val cTilt = card(col, "tilt", "effets", "📱 Inclinaison du téléphone", "inclinaison accelerometre gravite glisse roule", false)
-        toggle(cTilt, "La neige du sol glisse dans le coin", "tilt_snow", true)
+        toggle(cTilt, "La neige du sol glisse dans le coin", "tilt_snow", false)
         toggle(cTilt, "Le bonhomme de neige roule dans le coin", "tilt_man", true)
-        toggle(cTilt, "La neige des icônes glisse en poudreuse", "tilt_ledge", true)
-        slider(cTilt, "Sensibilité à l'inclinaison", "tilt_sens", 50, 100) { "$it %" }
+        toggle(cTilt, "La neige des icônes glisse en poudreuse", "tilt_ledge", false)
+        slider(cTilt, "Sensibilité à l'inclinaison", "tilt_sens", 30, 100) { "$it %" }
         note(
             cTilt,
             "Penche ton téléphone vers la droite ou vers la gauche : la neige glisse et s'entasse dans le coin le plus bas, et le bonhomme de neige roule. Quand il s'arrête, il garde sa nouvelle position même si tu redresses le téléphone."
@@ -2064,12 +2105,12 @@ class MainActivity : Activity() {
                 val d = resources.displayMetrics.density
 
                 if (kind == "thermo") {
-                    val txPct = sp.getInt("weather_thermo_x", 4).coerceIn(0, 100) / 100f
-                    val tyPct = sp.getInt("weather_thermo_y", 2).coerceIn(0, 92) / 100f
+                    val txPct = sp.getInt("weather_thermo_x", 88).coerceIn(0, 100) / 100f
+                    val tyPct = sp.getInt("weather_thermo_y", 1).coerceIn(0, 92) / 100f
                     val sc = (50 + sp.getInt("weather_thermo_scale", 50).coerceIn(0, 130)) / 100f
                     val transp = sp.getInt("weather_thermo_opacity", 0).coerceIn(0, 85) / 100f
                     val masterA = ((1f - transp) * 255f).toInt().coerceIn(38, 255)
-                    val st = sp.getInt("weather_thermo_style", 0).coerceIn(0, 9)
+                    val st = sp.getInt("weather_thermo_style", 4).coerceIn(0, 9)
                     val tempC = sp.getFloat("weather_temp_c", 3f)
                     val unit = sp.getInt("weather_unit", 0)
                     val tempTxt = if (unit == 1) "${(tempC * 9f / 5f + 32f).roundToInt()}°F" else "${tempC.roundToInt()}°C"
@@ -2188,10 +2229,10 @@ class MainActivity : Activity() {
                     p.color = Color.parseColor("#FFE39A")
                     c.drawText(txt, px, by + bh * 0.66f, p)
                 } else if (kind == "bell") {
-                    val bxVal = sp.getInt("bell_x", 11).coerceIn(0, 100)
+                    val bxVal = sp.getInt("bell_x", 28).coerceIn(0, 100)
                     val byVal = sp.getInt("bell_y", 0).coerceIn(0, 90)
-                    val bcVal = sp.getInt("bell_cord", 18).coerceIn(0, 100)
-                    val bStyle = sp.getInt("bell_style", 0).coerceIn(0, 14)
+                    val bcVal = sp.getInt("bell_cord", 27).coerceIn(0, 100)
+                    val bStyle = sp.getInt("bell_style", 10).coerceIn(0, 14)
 
                     val marginX = 24f * d
                     val usableW = max(20f * d, vw - 2f * marginX)
@@ -2224,7 +2265,7 @@ class MainActivity : Activity() {
                     renderBellPreview(c, bStyle, bSize, bSize)
                     c.restore()
                 } else if (kind == "stalactites") {
-                    val count = 2 + sp.getInt("stalactite_count", 5).coerceIn(0, 12)
+                    val count = 2 + sp.getInt("stalactite_count", 1).coerceIn(0, 12)
                     val szVal = sp.getInt("stalactite_size", 50).coerceIn(0, 100)
                     val opVal = sp.getInt("stalactite_opacity", 65).coerceIn(0, 100)
                     val scale = 0.5f + szVal / 100f
@@ -2810,5 +2851,19 @@ class MainActivity : Activity() {
         dialog.setContentView(card)
         dialog.window?.setLayout((dm.widthPixels * 0.92f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
         dialog.show()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        overlayPermBtnRef?.let { btn ->
+            val granted = Settings.canDrawOverlays(this)
+            if (granted) {
+                btn.text = "✅ Pop-up au-dessus des icônes autorisée"
+                btn.background = shape(Color.parseColor("#1B5E20"), 10, Color.parseColor("#66BB6A"), 1)
+            } else {
+                btn.text = "Autoriser la pop-up par-dessus les icônes"
+                btn.background = shape(Color.parseColor("#2A4D69"), 10, Color.parseColor("#64B5F6"), 1)
+            }
+        }
     }
 }

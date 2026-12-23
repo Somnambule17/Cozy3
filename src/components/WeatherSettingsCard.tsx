@@ -244,6 +244,39 @@ export const WeatherSettingsCard: React.FC<WeatherSettingsCardProps> = ({
         </div>
       </div>
 
+      {/* Auto-refresh frequency */}
+      <div className="space-y-1.5">
+        <span className="block text-[12px] font-medium text-[#B8D2C8]">
+          Fréquence d&apos;actualisation
+        </span>
+        <div className="grid grid-cols-3 gap-1.5">
+          {[
+            { label: '15 min', val: 15 },
+            { label: '30 min', val: 30 },
+            { label: '1 heure', val: 60 },
+            { label: '2 heures', val: 120 },
+            { label: '6 heures', val: 360 },
+            { label: 'Manuelle', val: 0 },
+          ].map((opt) => {
+            const active = settings.weather_refresh_min === opt.val;
+            return (
+              <button
+                key={opt.val}
+                type="button"
+                onClick={() => onUpdate('weather_refresh_min', opt.val)}
+                className={`cursor-pointer rounded-[10px] border px-2 py-1.5 text-[11.5px] font-semibold transition ${
+                  active
+                    ? 'border-[#FFD97D]/80 bg-[#FFD97D] text-[#0B211A] shadow'
+                    : 'border-[#FFD97D]/20 bg-[#0A1F1A]/80 text-[#C6DED6] hover:border-[#FFD97D]/45 hover:bg-white/5'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Country selector */}
       <div className="space-y-1">
         <label htmlFor="cozy-weather-country" className="block text-[12px] font-medium text-[#B8D2C8]">

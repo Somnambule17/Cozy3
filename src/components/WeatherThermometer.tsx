@@ -1,11 +1,12 @@
 import React from 'react';
+import { RefreshCw } from 'lucide-react';
 import {
   formatTemperature,
-  getWeatherEmoji,
   getWeatherLabel,
   LiveWeatherData,
   THERMOMETER_THEMES,
 } from '../engine/WeatherService';
+import { AnimatedWeatherIcon } from './AnimatedWeatherIcon';
 
 interface WeatherThermometerProps {
   weather: LiveWeatherData;
@@ -18,6 +19,7 @@ interface WeatherThermometerProps {
   transparencyPct?: number; // 0..85
   previewHighlight?: boolean;
   refreshing?: boolean;
+  justRefreshed?: boolean;
   onRefresh: () => void;
 }
 
@@ -92,12 +94,12 @@ export const WeatherThermometer: React.FC<WeatherThermometerProps> = ({
   transparencyPct = 0,
   previewHighlight = false,
   refreshing = false,
+  justRefreshed = false,
   onRefresh,
 }) => {
   const theme = THERMOMETER_THEMES[Math.max(0, Math.min(THERMOMETER_THEMES.length - 1, styleIndex))] ?? THERMOMETER_THEMES[0];
   const tempText = formatTemperature(weather.temperature, unit);
   const label = getWeatherLabel(weather.weatherCode);
-  const emoji = getWeatherEmoji(weather.condition, weather.isDay);
 
   const clampedX = Math.max(0, Math.min(100, posX));
   const clampedY = Math.max(0, Math.min(92, posY));
@@ -132,7 +134,10 @@ export const WeatherThermometer: React.FC<WeatherThermometerProps> = ({
         borderRadius: theme.radiusCss,
         boxShadow: previewHighlight
           ? `${theme.shadowCss}, 0 0 0 3px rgba(255, 217, 125, 0.35)`
-          : theme.shadowCss,
+          : justRefreshed
+            ? `${theme.shadowCss}, 0 0 0 3px rgba(255, 217, 125, 0.65), 0 0 18px rgba(255, 217, 125, 0.45)`
+            : theme.shadowCss,
+        transition: 'box-shadow 350ms ease, opacity 150ms ease',
       }}
     >
       <ThermometerGlyph
@@ -149,9 +154,19 @@ export const WeatherThermometer: React.FC<WeatherThermometerProps> = ({
           >
             {tempText}
           </span>
-          <span className="text-[13px] leading-none" aria-hidden="true">
-            {emoji}
-          </span>
+          <AnimatedWeatherIcon
+            condition={weather.condition}
+            isDay={weather.isDay}
+            windSpeed={weather.windSpeed}
+            size={21}
+          />
+          {refreshing && (
+            <RefreshCw
+              className="h-3 w-3 animate-spin opacity-80"
+              style={{ color: theme.tempColor }}
+              aria-hidden="true"
+            />
+          )}
         </div>
         {city && (
           <span

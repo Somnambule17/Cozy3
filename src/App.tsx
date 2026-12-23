@@ -47,12 +47,16 @@ function loadInitialSettings(): CozySettings {
     merged.weather_on = Boolean(merged.weather_on ?? DEFAULT_SETTINGS.weather_on);
     merged.weather_apply_scene = Boolean(merged.weather_apply_scene ?? DEFAULT_SETTINGS.weather_apply_scene);
     merged.weather_thermo_on = Boolean(merged.weather_thermo_on ?? DEFAULT_SETTINGS.weather_thermo_on);
-    merged.weather_thermo_style = Math.max(0, Math.min(9, Math.floor(Number(merged.weather_thermo_style ?? 0) || 0)));
+    merged.weather_thermo_style = Math.max(0, Math.min(9, Math.floor(Number(merged.weather_thermo_style ?? DEFAULT_SETTINGS.weather_thermo_style) || 0)));
     merged.weather_thermo_x = Math.max(0, Math.min(100, Number(merged.weather_thermo_x ?? DEFAULT_SETTINGS.weather_thermo_x) || 0));
     merged.weather_thermo_y = Math.max(0, Math.min(92, Number(merged.weather_thermo_y ?? DEFAULT_SETTINGS.weather_thermo_y) || 0));
     merged.weather_thermo_scale = Math.max(50, Math.min(180, Number(merged.weather_thermo_scale ?? DEFAULT_SETTINGS.weather_thermo_scale) || 100));
     merged.weather_thermo_opacity = Math.max(0, Math.min(85, Number(merged.weather_thermo_opacity ?? DEFAULT_SETTINGS.weather_thermo_opacity) || 0));
     merged.weather_unit = merged.weather_unit === 1 ? 1 : 0;
+    const allowedRefresh = [0, 15, 30, 60, 120, 360];
+    merged.weather_refresh_min = allowedRefresh.includes(Number(merged.weather_refresh_min))
+      ? Number(merged.weather_refresh_min)
+      : DEFAULT_SETTINGS.weather_refresh_min;
     merged.weather_country_code = typeof merged.weather_country_code === 'string' ? merged.weather_country_code : DEFAULT_SETTINGS.weather_country_code;
     merged.weather_dept = typeof merged.weather_dept === 'string' ? merged.weather_dept : '';
     merged.weather_city = typeof merged.weather_city === 'string' ? merged.weather_city : '';
@@ -84,6 +88,8 @@ export default function App() {
   const [thermoPreviewActive, setThermoPreviewActive] = useState(false);
   const [forecastOpen, setForecastOpen] = useState(false);
   const [weatherRefreshing, setWeatherRefreshing] = useState(false);
+  const [weatherJustRefreshed, setWeatherJustRefreshed] = useState(false);
+  const weatherPulseTimerRef = useRef<number | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [showSplash, setShowSplash] = useState<boolean>(() => {
     try {
@@ -167,6 +173,13 @@ export default function App() {
       try {
         const data = await fetchCurrentWeather(settings.weather_lat, settings.weather_lon);
         updateSetting('weather_cached', data);
+        setWeatherJustRefreshed(true);
+        if (weatherPulseTimerRef.current !== null) {
+          window.clearTimeout(weatherPulseTimerRef.current);
+        }
+        weatherPulseTimerRef.current = window.setTimeout(() => {
+          setWeatherJustRefreshed(false);
+        }, 1600);
         if (!silent) {
           showToast(
             `${settings.weather_city || 'Météo'} : ${formatTemperature(data.temperature, settings.weather_unit)} · ${getWeatherLabel(data.weatherCode)}`
@@ -181,22 +194,27 @@ export default function App() {
     [settings.weather_lat, settings.weather_lon, settings.weather_city, settings.weather_unit, updateSetting, showToast]
   );
 
-  // Auto-refresh live weather every 15 minutes when enabled & city configured
+  // Auto-refresh live weather using user-configured interval (0 = manual only)
   useEffect(() => {
     if (!settings.weather_on || settings.weather_lat === null || settings.weather_lon === null) {
       return;
     }
+    const intervalMin = settings.weather_refresh_min;
+    if (intervalMin <= 0) {
+      return;
+    }
+    const intervalMs = intervalMin * 60 * 1000;
     const stale =
-      !settings.weather_cached || Date.now() - settings.weather_cached.fetchedAt > 15 * 60 * 1000;
+      !settings.weather_cached || Date.now() - settings.weather_cached.fetchedAt > intervalMs;
     if (stale) {
       void refreshWeather(true);
     }
     const id = window.setInterval(() => {
       void refreshWeather(true);
-    }, 15 * 60 * 1000);
+    }, intervalMs);
     return () => window.clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings.weather_on, settings.weather_lat, settings.weather_lon]);
+  }, [settings.weather_on, settings.weather_lat, settings.weather_lon, settings.weather_refresh_min]);
 
   // Initialize SnowEngine & animation loop
   useEffect(() => {
@@ -375,6 +393,7 @@ export default function App() {
             transparencyPct={settings.weather_thermo_opacity}
             previewHighlight={thermoPreviewActive}
             refreshing={weatherRefreshing}
+            justRefreshed={weatherJustRefreshed}
             onRefresh={() => {
               setForecastOpen((prev) => {
                 const next = !prev;
@@ -382,10 +401,14 @@ export default function App() {
                   const hasDaily =
                     Array.isArray(settings.weather_cached?.daily) &&
                     settings.weather_cached.daily.length > 0;
+                  const maxAgeMs =
+                    settings.weather_refresh_min > 0
+                      ? settings.weather_refresh_min * 60 * 1000
+                      : Number.POSITIVE_INFINITY;
                   const stale =
                     !settings.weather_cached ||
                     settings.weather_cached.source !== 'Météo-France' ||
-                    Date.now() - settings.weather_cached.fetchedAt > 15 * 60 * 1000;
+                    Date.now() - settings.weather_cached.fetchedAt > maxAgeMs;
                   if (!hasDaily || stale) {
                     void refreshWeather(true);
                   }

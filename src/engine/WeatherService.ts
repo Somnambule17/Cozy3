@@ -204,6 +204,7 @@ export interface DailyForecastItem {
   tempMax: number;
   precipProbMax: number; // 0..100 (legacy / fallback)
   precipSumMm?: number; // Météo-France daily accumulation in mm
+  windSpeedMax?: number; // km/h max daily wind for windy cloud animations
 }
 
 export interface LiveWeatherData {
@@ -409,6 +410,7 @@ interface OpenMeteoForecastPayload {
     temperature_2m_min?: number[];
     precipitation_sum?: Array<number | null>;
     precipitation_probability_max?: Array<number | null>;
+    wind_speed_10m_max?: Array<number | null>;
   };
 }
 
@@ -446,6 +448,10 @@ function parseForecastPayload(
         typeof data.daily.precipitation_sum?.[i] === 'number'
           ? (data.daily.precipitation_sum[i] ?? 0)
           : undefined;
+      const wMax =
+        typeof data.daily.wind_speed_10m_max?.[i] === 'number'
+          ? (data.daily.wind_speed_10m_max[i] ?? 0)
+          : undefined;
       daily.push({
         date: data.daily.time[i],
         weatherCode: dCode,
@@ -454,6 +460,7 @@ function parseForecastPayload(
         tempMax: tMax,
         precipProbMax: Math.max(0, Math.min(100, Math.round(pProb))),
         precipSumMm: typeof pSum === 'number' ? Math.max(0, Math.round(pSum * 10) / 10) : undefined,
+        windSpeedMax: typeof wMax === 'number' ? Math.max(0, Math.round(wMax)) : undefined,
       });
     }
   }
@@ -489,7 +496,7 @@ export async function fetchCurrentWeather(
       latitude: latitude.toFixed(4),
       longitude: longitude.toFixed(4),
       current: 'temperature_2m,apparent_temperature,weather_code,is_day,cloud_cover,wind_speed_10m',
-      daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum',
+      daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max',
       forecast_days: '4',
       timezone: 'auto',
     });
@@ -508,7 +515,7 @@ export async function fetchCurrentWeather(
     latitude: latitude.toFixed(4),
     longitude: longitude.toFixed(4),
     current: 'temperature_2m,apparent_temperature,weather_code,is_day,cloud_cover,wind_speed_10m',
-    daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max',
+    daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max',
     forecast_days: '4',
     timezone: 'auto',
   });

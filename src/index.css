@@ -352,6 +352,211 @@ body,
   animation: cozySplashTwinkle ease-in-out infinite;
 }
 
+/* Animated weather icons (thermometer pill + 4-day forecast popup) */
+@keyframes wiSpinSlow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes wiRayPulse {
+  0%, 100% {
+    opacity: 0.16;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 0.36;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes wiCloudDrift {
+  0%, 100% {
+    transform: translateX(-1.3px);
+  }
+  50% {
+    transform: translateX(1.3px);
+  }
+}
+
+@keyframes wiCloudDriftFast {
+  0%, 100% {
+    transform: translateX(-2.6px) skewX(-2deg);
+  }
+  50% {
+    transform: translateX(2.6px) skewX(2deg);
+  }
+}
+
+@keyframes wiWindSweep {
+  0% {
+    opacity: 0;
+    transform: translateX(-5px);
+  }
+  30%, 70% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(6px);
+  }
+}
+
+@keyframes wiRainFall {
+  0% {
+    opacity: 0;
+    transform: translate(0, -1px);
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-3.4px, 7.5px);
+  }
+}
+
+@keyframes wiSnowFall {
+  0% {
+    opacity: 0;
+    transform: translate(0, -1px);
+  }
+  22% {
+    opacity: 1;
+  }
+  55% {
+    transform: translate(2.1px, 4.2px);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-1.4px, 9px);
+  }
+}
+
+@keyframes wiFogDrift {
+  0%, 100% {
+    opacity: 0.52;
+    transform: translateX(-2.2px);
+  }
+  50% {
+    opacity: 0.95;
+    transform: translateX(2.2px);
+  }
+}
+
+@keyframes wiLightningFlash {
+  0%, 58%, 68%, 76%, 100% {
+    opacity: 0.28;
+    filter: drop-shadow(0 0 0 rgba(253, 224, 71, 0));
+  }
+  61%, 71% {
+    opacity: 1;
+    filter: drop-shadow(0 0 4px rgba(253, 224, 71, 0.95));
+  }
+}
+
+@keyframes wiStormCloudGlow {
+  0%, 58%, 68%, 76%, 100% {
+    filter: brightness(1);
+    transform: translateX(0);
+  }
+  61%, 71% {
+    filter: brightness(1.38);
+    transform: translateX(0.6px);
+  }
+}
+
+@keyframes wiMoonSway {
+  0%, 100% {
+    transform: rotate(-5deg);
+  }
+  50% {
+    transform: rotate(5deg);
+  }
+}
+
+@keyframes wiTwinkle {
+  0%, 100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.wi-spin-slow {
+  animation: wiSpinSlow 14s linear infinite;
+}
+
+.wi-ray-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: wiRayPulse 2.8s ease-in-out infinite;
+}
+
+.wi-cloud-drift {
+  animation: wiCloudDrift 3.8s ease-in-out infinite;
+}
+
+.wi-cloud-drift-slow {
+  animation: wiCloudDrift 5.2s ease-in-out infinite reverse;
+}
+
+.wi-cloud-drift-fast {
+  animation: wiCloudDriftFast 1.75s ease-in-out infinite;
+}
+
+.wi-wind-sweep {
+  animation: wiWindSweep 1.65s ease-in-out infinite;
+}
+
+.wi-rain-fall {
+  animation: wiRainFall 0.95s linear infinite;
+}
+
+.wi-snow-fall {
+  animation: wiSnowFall 2.2s ease-in-out infinite;
+}
+
+.wi-fog-drift {
+  animation: wiFogDrift 3.6s ease-in-out infinite;
+}
+
+.wi-fog-rev {
+  animation-direction: reverse;
+}
+
+.wi-lightning {
+  animation: wiLightningFlash 2.6s ease-in-out infinite;
+}
+
+.wi-storm-glow {
+  animation: wiStormCloudGlow 2.6s ease-in-out infinite;
+}
+
+.wi-moon-sway {
+  animation: wiMoonSway 4.8s ease-in-out infinite;
+}
+
+.wi-twinkle {
+  animation: wiTwinkle 2.1s ease-in-out infinite;
+}
+
+.wi-delay-1 {
+  animation-delay: 0.32s;
+}
+
+.wi-delay-2 {
+  animation-delay: 0.64s;
+}
+
+.wi-delay-3 {
+  animation-delay: 0.48s;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cozy-backdrop-in,
   .cozy-panel-in,
@@ -365,5 +570,20 @@ body,
   .cozy-switch-knob,
   .cozy-settings-gear {
     transition-duration: 0.01ms !important;
+  }
+  .wi-spin-slow,
+  .wi-ray-pulse,
+  .wi-cloud-drift,
+  .wi-cloud-drift-slow,
+  .wi-cloud-drift-fast,
+  .wi-wind-sweep,
+  .wi-rain-fall,
+  .wi-snow-fall,
+  .wi-fog-drift,
+  .wi-lightning,
+  .wi-storm-glow,
+  .wi-moon-sway,
+  .wi-twinkle {
+    animation-duration: 0.01ms !important;
   }
 }

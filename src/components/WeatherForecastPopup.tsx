@@ -1,14 +1,14 @@
 import React, { useEffect } from 'react';
-import { RefreshCw, Wind, Thermometer } from 'lucide-react';
+import { RefreshCw, Wind, Thermometer, ExternalLink } from 'lucide-react';
 import {
   formatForecastDayLabel,
   formatTemperature,
-  getWeatherEmoji,
   getWeatherLabel,
   LiveWeatherData,
   THERMOMETER_THEMES,
 } from '../engine/WeatherService';
 import { ThermometerGlyph } from './WeatherThermometer';
+import { AnimatedWeatherIcon } from './AnimatedWeatherIcon';
 
 interface WeatherForecastPopupProps {
   weather: LiveWeatherData;
@@ -88,8 +88,14 @@ export const WeatherForecastPopup: React.FC<WeatherForecastPopupProps> = ({
           className="flex items-start justify-between gap-3 px-5 pt-4 pb-3.5"
           style={{ borderBottom: `1px solid ${dividerColor}` }}
         >
-          <div className="flex min-w-0 items-center gap-3">
-            <ThermometerGlyph tempC={weather.temperature} styleIndex={theme.id} />
+          <div className="flex min-w-0 items-center gap-2.5">
+            <ThermometerGlyph tempC={weather.temperature} styleIndex={theme.id} size="sm" />
+            <AnimatedWeatherIcon
+              condition={weather.condition}
+              isDay={weather.isDay}
+              windSpeed={weather.windSpeed}
+              size={38}
+            />
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h2
@@ -98,9 +104,6 @@ export const WeatherForecastPopup: React.FC<WeatherForecastPopupProps> = ({
                 >
                   {city || 'Ma ville'}
                 </h2>
-                <span className="text-base leading-none" aria-hidden="true">
-                  {getWeatherEmoji(weather.condition, weather.isDay)}
-                </span>
               </div>
               <p
                 className="mt-0.5 text-xs font-medium opacity-90"
@@ -177,9 +180,13 @@ export const WeatherForecastPopup: React.FC<WeatherForecastPopupProps> = ({
               const leftPct = ((day.tempMin - allMin) / span) * 100;
               const widthPct = Math.max(12, ((day.tempMax - day.tempMin) / span) * 100);
               return (
-                <div
+                <a
                   key={day.date}
-                  className="flex items-center gap-2.5 rounded-xl px-3 py-2"
+                  href="https://meteofrance.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={`Ouvrir la météo détaillée (${formatForecastDayLabel(day.date, idx)})`}
+                  className="flex cursor-pointer items-center gap-2 rounded-xl px-3 py-2 transition hover:brightness-110 active:scale-[0.99]"
                   style={{
                     backgroundColor: idx === 0 ? subtleSurface : 'transparent',
                     border: idx === 0 ? `1px solid ${dividerColor}` : '1px solid transparent',
@@ -200,9 +207,14 @@ export const WeatherForecastPopup: React.FC<WeatherForecastPopupProps> = ({
                     </div>
                   </div>
 
-                  <span className="w-6 shrink-0 text-center text-lg leading-none" aria-hidden="true">
-                    {getWeatherEmoji(day.condition, true)}
-                  </span>
+                  <div className="flex w-7 shrink-0 items-center justify-center">
+                    <AnimatedWeatherIcon
+                      condition={day.condition}
+                      isDay={true}
+                      windSpeed={day.windSpeedMax ?? 0}
+                      size={26}
+                    />
+                  </div>
 
                   <div className="w-11 shrink-0 text-center">
                     {typeof day.precipSumMm === 'number' && day.precipSumMm >= 0.1 ? (
@@ -249,10 +261,22 @@ export const WeatherForecastPopup: React.FC<WeatherForecastPopupProps> = ({
                       {formatTemperature(day.tempMax, unit)}
                     </span>
                   </div>
-                </div>
+
+                  <ExternalLink
+                    className="h-3 w-3 shrink-0 opacity-45"
+                    style={{ color: theme.cityColor }}
+                    aria-hidden="true"
+                  />
+                </a>
               );
             })
           )}
+          <p
+            className="px-1 pt-1 text-center text-[10px] opacity-65"
+            style={{ color: theme.cityColor }}
+          >
+            Toucher un jour pour ouvrir la météo détaillée
+          </p>
         </div>
       </div>
     </div>

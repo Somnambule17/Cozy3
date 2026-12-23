@@ -19,6 +19,7 @@ export interface CozySettings {
   weather_thermo_scale: number; // 50..180 (% taille)
   weather_thermo_opacity: number; // 0..85 (% transparence)
   weather_unit: number; // 0 = °C, 1 = °F
+  weather_refresh_min: number; // 0 = manuelle, sinon intervalle en minutes (15, 30, 60, 120, 360)
   weather_country_code: string;
   weather_dept: string;
   weather_city: string;
@@ -280,22 +281,23 @@ export const STALACTITE_STYLE_OPTIONS: string[] = [
 ];
 
 export const DEFAULT_SETTINGS: CozySettings = {
-  scene: 0,
-  cycle_on: true,
+  scene: 6,
+  cycle_on: false,
   sim_hour: 0,
   hasbg: false,
   bgDataUrl: null,
-  dim: 30,
+  dim: 0,
 
-  weather_on: false,
-  weather_apply_scene: true,
+  weather_on: true,
+  weather_apply_scene: false,
   weather_thermo_on: true,
-  weather_thermo_style: 0,
-  weather_thermo_x: 4,
-  weather_thermo_y: 2,
+  weather_thermo_style: 4,
+  weather_thermo_x: 88,
+  weather_thermo_y: 1,
   weather_thermo_scale: 100,
   weather_thermo_opacity: 0,
   weather_unit: 0,
+  weather_refresh_min: 15,
   weather_country_code: 'FR',
   weather_dept: '',
   weather_city: '',
@@ -305,12 +307,12 @@ export const DEFAULT_SETTINGS: CozySettings = {
   weather_lon: null,
   weather_cached: null,
 
-  aurora_on: true,
+  aurora_on: false,
   aurora_color: 0,
 
   snow_on: true,
   snow_realistic: true,
-  flake_size: 1,
+  flake_size: 0,
   flake_style: 0,
   density: 50,
   speed: 50,
@@ -321,11 +323,11 @@ export const DEFAULT_SETTINGS: CozySettings = {
   stars_night: false,
   stars_freq: 1,
   stars_speed: 50,
-  stars_colors: [0, 1, 2],
+  stars_colors: [0, 1, 2, 3, 4, 5],
 
   stalactites_on: true,
   stalactite_style: 0,
-  stalactite_count: 5,
+  stalactite_count: 1,
   stalactite_size: 50,
   stalactite_opacity: 65,
   stalactite_regen: 25,
@@ -345,10 +347,10 @@ export const DEFAULT_SETTINGS: CozySettings = {
   dock_pos: 7,
   ledge_disabled: [],
 
-  tap_plow_on: true,
-  plowfreq: 2,
-  plowspeed: 50,
-  size_plow: 50,
+  tap_plow_on: false,
+  plowfreq: 1,
+  plowspeed: 30,
+  size_plow: 70,
   plow_bounce: 20,
   plow_wake: true,
   plow_loop: false,
@@ -356,14 +358,14 @@ export const DEFAULT_SETTINGS: CozySettings = {
 
   elves_on: true,
   elf_style: 0,
-  elf_random_style: false,
+  elf_random_style: true,
   elf_mode: 3,
   elf_count: 0,
-  elf_respawn: 8,
+  elf_respawn: 7,
   splat_size: 50,
   elf_interval: 9,
   elf_speed: 50,
-  elf_size: 50,
+  elf_size: 52,
 
   chairlift_on: true,
   chairlift_freq: 2,
@@ -371,10 +373,10 @@ export const DEFAULT_SETTINGS: CozySettings = {
 
   santa_on: true,
   bell_on: true,
-  bell_style: 0,
-  bell_x: 11,
+  bell_style: 10,
+  bell_x: 28,
   bell_y: 0,
-  bell_cord: 18,
+  bell_cord: 27,
   santa_freq: 1,
   santa_speed: 40,
   santa_height: 10,
@@ -382,21 +384,21 @@ export const DEFAULT_SETTINGS: CozySettings = {
 
   snowman_on: true,
   snowman_front: false,
-  snowman_style: 0,
-  size_snowman: 50,
+  snowman_style: 1,
+  size_snowman: 51,
   snowman_respawn: 0,
-  shake: 60,
+  shake: 40,
 
   sounds_on: false,
   bell_sound: 0,
   vib_bell_on: true,
   vib_firework_on: true,
-  vib_duration: 35,
+  vib_duration: 10,
 
-  tilt_snow: true,
+  tilt_snow: false,
   tilt_man: true,
-  tilt_ledge: true,
-  tilt_sens: 50,
+  tilt_ledge: false,
+  tilt_sens: 30,
   sim_tilt: 0,
 };
 

@@ -2,6 +2,7 @@ package app.cozy.snow
 
 import android.app.WallpaperManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -13,6 +14,7 @@ import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PixelFormat
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
@@ -28,12 +30,17 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.provider.Settings
 import android.service.wallpaper.WallpaperService
 import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.SurfaceHolder
+import android.view.View
+import android.view.WindowManager
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.File
@@ -91,7 +98,8 @@ class WeatherForecastDay(
     val tempMin: Float,
     val tempMax: Float,
     val precipProb: Int,
-    val precipSumMm: Float = -1f
+    val precipSumMm: Float = -1f,
+    val windMax: Float = 0f
 )
 
 class Flake(var x: Float, var y: Float, var r: Float, var vy: Float, var ph: Float) {
@@ -1040,7 +1048,7 @@ class SnowWallpaperService : WallpaperService() {
         private var moonGlow: RadialGradient? = null
         private var smoothDt = 0.0167f
         private val screenXfer = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
-        private var auroraOn = true
+        private var auroraOn = false
         private var auroraColor = 0
         private var auroraSpriteColor = -1
         private var auroraBmp: Bitmap? = null
@@ -1090,20 +1098,20 @@ class SnowWallpaperService : WallpaperService() {
         // Reglages (modifiables depuis l'appli)
         private var densityF = 1f
         private var speedF = 1f
-        private var plowInterval = 300f
-        private var shakeThr = 11f
+        private var plowInterval = 600f
+        private var shakeThr = 14f
         private var plowSpeed = 160f
         private var accF = 1f
         private var flakeSizeF = 1f
         private var flakeStyle = 0
 
         // Decor, ciel et heure reelle
-        private var sceneIdx = 0
+        private var sceneIdx = 6
         private var builtScene = -1
         private var builtW = 0
         private var builtH = 0
         private var sceneBmp: Bitmap? = null
-        private var cycleOn = true
+        private var cycleOn = false
         private var simHour = 0
         private var hourNow = 23f
         private var timeCheck = 0f
@@ -1154,10 +1162,10 @@ class SnowWallpaperService : WallpaperService() {
         private var wakeOn = true
         private var santaOn = true
         private var bellOn = true
-        private var bellStyle = 0
-        private var bellX = 11
+        private var bellStyle = 10
+        private var bellX = 28
         private var bellY = 0
-        private var bellCord = 18
+        private var bellCord = 27
         private val bellSnow = ArrayList<BellSnowParticle>()
         private var bellAngle = 0f
         private var bellAngVel = 0f
@@ -1424,7 +1432,7 @@ class SnowWallpaperService : WallpaperService() {
             GiftStyleDef(Color.parseColor("#D14878"), Color.parseColor("#FFF4E6"), Color.parseColor("#EA759E"), 3, 1, false, false),
             GiftStyleDef(Color.parseColor("#F4ECE2"), Color.parseColor("#21874C"), Color.parseColor("#D6323F"), 1, 1, true, true)
         )
-        private var snowmanSize = 1f
+        private var snowmanSize = 1.01f
         private var snowOn = true
         private var snowRealistic = true
         private var snowGust = 0f
@@ -1432,10 +1440,10 @@ class SnowWallpaperService : WallpaperService() {
         private var snowGustTimer = 0f
         private var snowmanOn = true
         private var snowmanFront = false
-        private var tiltSnowOn = true
+        private var tiltSnowOn = false
         private var tiltManOn = true
-        private var tiltLedgeOn = true
-        private var tiltThr = 0.275f
+        private var tiltLedgeOn = false
+        private var tiltThr = 0.345f
         private var tiltRaw = 0f
         private var tilt = 0f
         private var snowmanX = 0f
@@ -1562,7 +1570,7 @@ class SnowWallpaperService : WallpaperService() {
         private var dimAlpha = 0
 
         // Bonhomme de neige + interactions + audio
-        private var snowmanStyle = 0
+        private var snowmanStyle = 1
         private var snowmanScale = 0f
         private var snowmanRespawnDelay = 0f
         private var snowmanRespawnTimer = 0f
@@ -1612,10 +1620,10 @@ class SnowWallpaperService : WallpaperService() {
         private var bellSound = 0
         private var vibBellOn = true
         private var vibFireworkOn = true
-        private var vibDurationPct = 35
+        private var vibDurationPct = 10
 
         // Chasse-neige
-        private var plowScale = 1f
+        private var plowScale = 1.2f
         private var plowBounceAmp = 1.1f * d
         private val plowPhoto: Bitmap? by lazy {
             try { BitmapFactory.decodeResource(this@SnowWallpaperService.resources, R.drawable.plow) } catch (e: Throwable) { null }
@@ -1645,15 +1653,15 @@ class SnowWallpaperService : WallpaperService() {
             try { BitmapFactory.decodeResource(this@SnowWallpaperService.resources, R.drawable.snowman) } catch (e: Throwable) { null }
         }
         private var screenShake = 0f
-        private var tapPlowOn = true
+        private var tapPlowOn = false
         private var elvesOn = true
         private var elfStyle = 0
-        private var elfRandomStyle = false
+        private var elfRandomStyle = true
         private var elfMode = 3
         private var elfCount = 0
         private var elfInterval = 600f
         private var elfSpeed = 1f
-        private var elfScale = 0.875f
+        private var elfScale = 0.90f
         private var elfCountdown = 12f
         private val elves = ArrayList<ElfActor>()
         private val elfBalls = ArrayList<ElfSnowball>()
@@ -1695,12 +1703,12 @@ class SnowWallpaperService : WallpaperService() {
         private val parachuteStars = ArrayList<ParachuteStar>()
         private val chairStarColors = intArrayOf(0xFFFDE68A.toInt(), 0xFFFFFFFF.toInt(), 0xFFFCA5A5.toInt(), 0xFFBAE6FD.toInt(), 0xFFFBBF24.toInt())
         // Live weather atmosphere (Open-Meteo)
-        private var weatherOn = false
-        private var weatherApplyScene = true
+        private var weatherOn = true
+        private var weatherApplyScene = false
         private var weatherThermoOn = true
-        private var weatherThermoStyle = 0
-        private var weatherThermoX = 4
-        private var weatherThermoY = 2
+        private var weatherThermoStyle = 4
+        private var weatherThermoX = 88
+        private var weatherThermoY = 1
         private var weatherThermoScale = 1f
         private var weatherThermoOpacity = 0
         private var weatherUnit = 0
@@ -1725,6 +1733,13 @@ class SnowWallpaperService : WallpaperService() {
         private val weatherPopupRefreshRect = RectF()
         private var weatherPopupOpen = false
         private var weatherPopupAnim = 0f
+        private var weatherRefreshMin = 15
+        private var weatherRefreshFlash = 0f
+        private var weatherLastStamp = 0L
+        private var weatherStampTimer = 0f
+        private var weatherOverlayView: View? = null
+        private var weatherOverlayWm: WindowManager? = null
+        private val mainUiHandler = Handler(Looper.getMainLooper())
         private var weatherActive = false
         private var weatherSuppressSnow = false
         private var weatherCloudMix = 0f
@@ -1887,7 +1902,15 @@ class SnowWallpaperService : WallpaperService() {
                 if (accSensor != null) {
                     sm.registerListener(sensorListener, accSensor, SensorManager.SENSOR_DELAY_GAME)
                 }
+                if (weatherOn && weatherCity.isNotEmpty() && weatherRefreshMin > 0) {
+                    val intervalMs = weatherRefreshMin * 60_000L
+                    if (weatherFetchedMs <= 0L || System.currentTimeMillis() - weatherFetchedMs >= intervalMs) {
+                        refreshWeatherBackground()
+                    }
+                }
                 choreographer.postFrameCallback(frameCb)
+            } else {
+                dismissWeatherOverlay()
             }
         }
 
@@ -1897,6 +1920,7 @@ class SnowWallpaperService : WallpaperService() {
             soundPlayer.setVisible(false)
             choreographer.removeFrameCallback(frameCb)
             sm.unregisterListener(sensorListener)
+            dismissWeatherOverlay()
         }
 
         override fun onDestroy() {
@@ -1905,6 +1929,7 @@ class SnowWallpaperService : WallpaperService() {
             soundPlayer.release()
             choreographer.removeFrameCallback(frameCb)
             sm.unregisterListener(sensorListener)
+            dismissWeatherOverlay()
             auroraBmp?.recycle()
             auroraBmp = null
             auroraCanvas = null
@@ -1955,7 +1980,7 @@ class SnowWallpaperService : WallpaperService() {
                         vibratePattern(longArrayOf(0L, 8L))
                         return
                     }
-                    // Tap directly on the thermometer pill to open the 4-day forecast popup
+                    // Tap directly on the thermometer pill to open the 4-day forecast popup OVER home screen icons
                     if (weatherOn && weatherThermoOn && weatherCity.isNotEmpty() && weatherFetchedMs > 0L && !thermoHitRect.isEmpty) {
                         val tPad = 8f * d
                         if (event.x >= thermoHitRect.left - tPad &&
@@ -1963,11 +1988,8 @@ class SnowWallpaperService : WallpaperService() {
                             event.y >= thermoHitRect.top - tPad &&
                             event.y <= thermoHitRect.bottom + tPad
                         ) {
-                            weatherPopupOpen = true
                             vibratePattern(longArrayOf(0L, 12L))
-                            if (weatherForecastDays.isEmpty() || System.currentTimeMillis() - weatherFetchedMs > 900_000L) {
-                                refreshWeatherBackground()
-                            }
+                            showWeatherPopupOverIcons()
                             return
                         }
                     }
@@ -2845,7 +2867,7 @@ class SnowWallpaperService : WallpaperService() {
         private fun loadSettings() {
             if (w == 0 || h == 0) return
             val sp = getSharedPreferences("cozy", MODE_PRIVATE)
-            auroraOn = sp.getBoolean("aurora_on", true)
+            auroraOn = sp.getBoolean("aurora_on", false)
             auroraColor = sp.getInt("aurora_color", 0).coerceIn(0, 9)
             snowOn = sp.getBoolean("snow_on", true)
             snowRealistic = sp.getBoolean("snow_realistic", true)
@@ -2856,7 +2878,7 @@ class SnowWallpaperService : WallpaperService() {
             stalactiteOpacity = 1f - sp.getInt("stalactite_opacity", 65) / 100f
             stalactiteScale = 0.5f + sp.getInt("stalactite_size", 50) / 100f
             stalactiteRegenDelay = (5 + sp.getInt("stalactite_regen", 25)).toFloat()
-            val icicleCount = 2 + sp.getInt("stalactite_count", 5).coerceIn(0, 12)
+            val icicleCount = 2 + sp.getInt("stalactite_count", 1).coerceIn(0, 12)
             if (icicles.size != icicleCount) {
                 icicles.clear()
                 for (i in 0 until icicleCount) {
@@ -2868,12 +2890,12 @@ class SnowWallpaperService : WallpaperService() {
             densityF = 0.2f + 1.6f * sp.getInt("density", 50) / 100f
             speedF = 0.3f + 1.4f * sp.getInt("speed", 50) / 100f
             // Live weather prefs
-            weatherOn = sp.getBoolean("weather_on", false)
-            weatherApplyScene = sp.getBoolean("weather_apply_scene", true)
+            weatherOn = sp.getBoolean("weather_on", true)
+            weatherApplyScene = sp.getBoolean("weather_apply_scene", false)
             weatherThermoOn = sp.getBoolean("weather_thermo_on", true)
-            weatherThermoStyle = sp.getInt("weather_thermo_style", 0).coerceIn(0, 9)
-            weatherThermoX = sp.getInt("weather_thermo_x", 4).coerceIn(0, 100)
-            weatherThermoY = sp.getInt("weather_thermo_y", 2).coerceIn(0, 92)
+            weatherThermoStyle = sp.getInt("weather_thermo_style", 4).coerceIn(0, 9)
+            weatherThermoX = sp.getInt("weather_thermo_x", 88).coerceIn(0, 100)
+            weatherThermoY = sp.getInt("weather_thermo_y", 1).coerceIn(0, 92)
             weatherThermoScale = (50 + sp.getInt("weather_thermo_scale", 50).coerceIn(0, 130)) / 100f
             weatherThermoOpacity = sp.getInt("weather_thermo_opacity", 0).coerceIn(0, 85)
             weatherUnit = sp.getInt("weather_unit", 0)
@@ -2890,6 +2912,9 @@ class SnowWallpaperService : WallpaperService() {
             weatherIsDay = sp.getBoolean("weather_is_day", true)
             weatherSource = sp.getString("weather_source", "Météo-France") ?: "Météo-France"
             weatherFetchedMs = sp.getLong("weather_fetched_ms", 0L)
+            weatherLastStamp = sp.getLong("weather_stamp", 0L)
+            val rIdx = sp.getInt("weather_refresh_idx", 0).coerceIn(0, WeatherPopupHelper.refreshMinutes.lastIndex)
+            weatherRefreshMin = WeatherPopupHelper.refreshMinutes[rIdx]
             val fJson = sp.getString("weather_forecast_json", "") ?: ""
             if (fJson != weatherForecastJson) {
                 weatherForecastJson = fJson
@@ -2912,24 +2937,24 @@ class SnowWallpaperService : WallpaperService() {
                 weatherActive = false
                 weatherSuppressSnow = false
             }
-            plowInterval = when (sp.getInt("plowfreq", 2)) {
+            plowInterval = when (sp.getInt("plowfreq", 1)) {
                 0 -> -1f
                 1 -> 600f
                 2 -> 300f
                 3 -> 120f
                 else -> 60f
             }
-            shakeThr = 20f - 15f * sp.getInt("shake", 60) / 100f
-            plowSpeed = (60f + 200f * sp.getInt("plowspeed", 50) / 100f) * d
-            tapPlowOn = sp.getBoolean("tap_plow_on", true)
+            shakeThr = 20f - 15f * sp.getInt("shake", 40) / 100f
+            plowSpeed = (60f + 200f * sp.getInt("plowspeed", 30) / 100f) * d
+            tapPlowOn = sp.getBoolean("tap_plow_on", false)
             accF = 0.2f + 1.6f * sp.getInt("accum", 50) / 100f
             wakeOn = sp.getBoolean("plow_wake", true)
             santaOn = sp.getBoolean("santa_on", true)
             bellOn = sp.getBoolean("bell_on", true)
-            bellStyle = sp.getInt("bell_style", 0).coerceIn(0, 14)
-            bellX = sp.getInt("bell_x", 11).coerceIn(0, 100)
+            bellStyle = sp.getInt("bell_style", 10).coerceIn(0, 14)
+            bellX = sp.getInt("bell_x", 28).coerceIn(0, 100)
             bellY = sp.getInt("bell_y", 0).coerceIn(0, 90)
-            bellCord = sp.getInt("bell_cord", 18).coerceIn(0, 100)
+            bellCord = sp.getInt("bell_cord", 27).coerceIn(0, 100)
             if (bellSnow.isEmpty()) {
                 for (i in 0 until 26) {
                     val a = Random.nextFloat() * 6.283185f
@@ -2962,10 +2987,10 @@ class SnowWallpaperService : WallpaperService() {
                 seenSantaCall = cs
                 startSanta()
             }
-            plowScale = (50 + sp.getInt("size_plow", 50)) / 100f
+            plowScale = (50 + sp.getInt("size_plow", 70)) / 100f
             plowBounceAmp = (sp.getInt("plow_bounce", 20).coerceIn(0, 100) / 100f) * 5.5f * d
-            snowmanStyle = sp.getInt("snowman_style", 0).coerceIn(0, 9)
-            snowmanSize = (50 + sp.getInt("size_snowman", 50)) / 100f
+            snowmanStyle = sp.getInt("snowman_style", 1).coerceIn(0, 9)
+            snowmanSize = (50 + sp.getInt("size_snowman", 51)) / 100f
             val smRespSec = floatArrayOf(0f, 5f, 10f, 20f, 30f, 60f, 120f, 300f, 600f, 900f, 1800f)
             val smRespIdx = sp.getInt("snowman_respawn", 0).coerceIn(0, smRespSec.lastIndex)
             snowmanRespawnDelay = smRespSec[smRespIdx]
@@ -2976,10 +3001,10 @@ class SnowWallpaperService : WallpaperService() {
                 if (m.style == snowmanStyle) m.style = pickElfSnowmanStyle()
                 m.size = snowmanSize
             }
-            sceneIdx = sp.getInt("scene", 0).coerceIn(0, 7)
-            cycleOn = sp.getBoolean("cycle_on", true)
+            sceneIdx = sp.getInt("scene", 6).coerceIn(0, 7)
+            cycleOn = sp.getBoolean("cycle_on", false)
             simHour = sp.getInt("sim_hour", 0)
-            val nfs = when (sp.getInt("flake_size", 1)) {
+            val nfs = when (sp.getInt("flake_size", 0)) {
                 0 -> 0.55f
                 2 -> 1.7f
                 else -> 1f
@@ -2993,11 +3018,11 @@ class SnowWallpaperService : WallpaperService() {
                 flakeStyle = nStyle
                 for (f in flakes) applyFlakeStyle(f)
             }
-            tiltSnowOn = sp.getBoolean("tilt_snow", true)
+            tiltSnowOn = sp.getBoolean("tilt_snow", false)
             tiltManOn = sp.getBoolean("tilt_man", true)
-            tiltLedgeOn = sp.getBoolean("tilt_ledge", true)
+            tiltLedgeOn = sp.getBoolean("tilt_ledge", false)
             plowLoop = sp.getBoolean("plow_loop", false)
-            tiltThr = 0.45f - 0.35f * sp.getInt("tilt_sens", 50) / 100f
+            tiltThr = 0.45f - 0.35f * sp.getInt("tilt_sens", 30) / 100f
             maxPileH = h * (0.02f + 0.10f * sp.getInt("maxpile", 40) / 100f)
             ledgeF = 0.2f + 1.6f * sp.getInt("ledge_rate", 50) / 100f
             starsOn = sp.getBoolean("stars_on", true)
@@ -3009,7 +3034,7 @@ class SnowWallpaperService : WallpaperService() {
                 else -> 4f
             }
             starsSpeedFactor = 0.35f + (sp.getInt("stars_speed", 50).coerceIn(0, 100) / 100f) * 1.85f
-            val rawStarCols = sp.getString("stars_colors", "0,1,2") ?: "0,1,2"
+            val rawStarCols = sp.getString("stars_colors", "0,1,2,3,4,5") ?: "0,1,2,3,4,5"
             val parsedCols = ArrayList<Int>()
             for (part in rawStarCols.split(",")) {
                 val idx = part.trim().toIntOrNull()
@@ -3052,18 +3077,18 @@ class SnowWallpaperService : WallpaperService() {
             cBodyLight = bodyLights[pc]
             elvesOn = sp.getBoolean("elves_on", true)
             elfStyle = sp.getInt("elf_style", 0).coerceIn(0, 9)
-            elfRandomStyle = sp.getBoolean("elf_random_style", false)
+            elfRandomStyle = sp.getBoolean("elf_random_style", true)
             elfMode = sp.getInt("elf_mode", 3).coerceIn(0, 9)
             elfCount = sp.getInt("elf_count", 0).coerceIn(0, 6)
             snowSplatSize = 0.5f + sp.getInt("splat_size", 50).coerceIn(0, 100) / 100f
             val respawnSecs = intArrayOf(5, 10, 15, 30, 45, 60, 120, 300, 600, 900, 1800, 3600)
-            val respawnIdx = sp.getInt("elf_respawn", 8).coerceIn(0, respawnSecs.lastIndex)
+            val respawnIdx = sp.getInt("elf_respawn", 7).coerceIn(0, respawnSecs.lastIndex)
             elfInterval = respawnSecs[respawnIdx].toFloat()
             if (elves.isEmpty() && elfCountdown > elfInterval) {
                 elfCountdown = elfInterval
             }
             elfSpeed = 0.3f + 1.4f * sp.getInt("elf_speed", 50) / 100f
-            elfScale = 0.25f + 1.25f * sp.getInt("elf_size", 50) / 100f
+            elfScale = 0.25f + 1.25f * sp.getInt("elf_size", 52) / 100f
             chairliftOn = sp.getBoolean("chairlift_on", true)
             chairliftFreq = sp.getInt("chairlift_freq", 2).coerceIn(0, 4)
             chairliftDir = sp.getInt("chairlift_dir", 2).coerceIn(0, 2)
@@ -3106,7 +3131,7 @@ class SnowWallpaperService : WallpaperService() {
             soundPlayer.enabled = false
             vibBellOn = sp.getBoolean("vib_bell_on", true)
             vibFireworkOn = sp.getBoolean("vib_firework_on", true)
-            vibDurationPct = sp.getInt("vib_duration", 35).coerceIn(0, 100)
+            vibDurationPct = sp.getInt("vib_duration", 10).coerceIn(0, 100)
             val base = ((w.toFloat() * h) / (3500f * d * d)).toInt().coerceIn(60, 220)
             val target = (base * densityF).toInt().coerceIn(15, 400)
             while (flakes.size < target) {
@@ -3122,7 +3147,7 @@ class SnowWallpaperService : WallpaperService() {
         private fun loadBackground() {
             if (w == 0 || h == 0) return
             val sp = getSharedPreferences("cozy", MODE_PRIVATE)
-            dimAlpha = (sp.getInt("dim", 30) * 255 / 100).coerceIn(0, 255)
+            dimAlpha = (sp.getInt("dim", 0) * 255 / 100).coerceIn(0, 255)
             val stamp = sp.getLong("stamp", 0L)
             if (stamp == bgStamp && bgW == w && bgH == h) return
             bgStamp = stamp
@@ -18335,7 +18360,7 @@ class SnowWallpaperService : WallpaperService() {
                         val mfUrl = URL(
                             "https://api.open-meteo.com/v1/meteofrance?latitude=$lat&longitude=$lon" +
                                 "&current=temperature_2m,apparent_temperature,weather_code,is_day,cloud_cover,wind_speed_10m" +
-                                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum&forecast_days=4&timezone=auto"
+                                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max&forecast_days=4&timezone=auto"
                         )
                         val mfConn = mfUrl.openConnection() as HttpURLConnection
                         mfConn.connectTimeout = 8000
@@ -18352,7 +18377,7 @@ class SnowWallpaperService : WallpaperService() {
                         val u = URL(
                             "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
                                 "&current=temperature_2m,apparent_temperature,weather_code,is_day,cloud_cover,wind_speed_10m" +
-                                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=4&timezone=auto"
+                                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max&forecast_days=4&timezone=auto"
                         )
                         val conn = u.openConnection() as HttpURLConnection
                         conn.connectTimeout = 8000
@@ -18401,6 +18426,7 @@ class SnowWallpaperService : WallpaperService() {
                         .putString("weather_source", usedSource)
                         .putString("weather_forecast_json", dailyJson)
                         .putLong("weather_fetched_ms", nowMs)
+                        .putLong("weather_stamp", nowMs)
                         .apply()
                     weatherTempC = tempC
                     weatherApparentC = appC
@@ -18412,8 +18438,10 @@ class SnowWallpaperService : WallpaperService() {
                     weatherIsDay = isDay
                     weatherSource = usedSource
                     weatherFetchedMs = nowMs
+                    weatherLastStamp = nowMs
                     weatherForecastJson = dailyJson
                     weatherForecastDays = parseWeatherForecast(dailyJson)
+                    weatherRefreshFlash = 1f
                     if (weatherApplyScene) {
                         weatherActive = true
                         weatherSuppressSnow = cond != "snow"
@@ -18430,15 +18458,100 @@ class SnowWallpaperService : WallpaperService() {
             }.start()
         }
 
+        private fun dismissWeatherOverlay() {
+            mainUiHandler.post {
+                val view = weatherOverlayView
+                val wm = weatherOverlayWm
+                if (view != null && wm != null) {
+                    try {
+                        wm.removeView(view)
+                    } catch (_: Throwable) {
+                        // already removed
+                    }
+                }
+                weatherOverlayView = null
+                weatherOverlayWm = null
+            }
+        }
+
+        private fun showWeatherPopupOverIcons() {
+            // 1. Best experience on ALL Android versions (8–15): true overlay right above home screen app icons
+            if (Settings.canDrawOverlays(this@SnowWallpaperService)) {
+                mainUiHandler.post {
+                    dismissWeatherOverlay()
+                    try {
+                        val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                        val lp = WindowManager.LayoutParams(
+                            WindowManager.LayoutParams.MATCH_PARENT,
+                            WindowManager.LayoutParams.MATCH_PARENT,
+                            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                            PixelFormat.TRANSLUCENT
+                        )
+                        val popup = WeatherPopupHelper.buildPopupView(
+                            context = this@SnowWallpaperService,
+                            onClose = { dismissWeatherOverlay() },
+                            onWeatherUpdated = {
+                                loadSettings()
+                                weatherRefreshFlash = 1f
+                            }
+                        )
+                        wm.addView(popup, lp)
+                        weatherOverlayView = popup
+                        weatherOverlayWm = wm
+                    } catch (_: Throwable) {
+                        // Fallback to translucent Activity below
+                        try {
+                            val intent = Intent(this@SnowWallpaperService, WeatherPopupActivity::class.java)
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                            startActivity(intent)
+                        } catch (_: Throwable) {
+                            weatherPopupOpen = true
+                        }
+                    }
+                }
+                return
+            }
+            // 2. Translucent Activity (renders over home screen icons without overlay permission)
+            try {
+                val intent = Intent(this@SnowWallpaperService, WeatherPopupActivity::class.java)
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                startActivity(intent)
+            } catch (_: Throwable) {
+                // 3. Last-resort canvas popup fallback
+                weatherPopupOpen = true
+                if (weatherForecastDays.isEmpty()) {
+                    refreshWeatherBackground()
+                }
+            }
+        }
+
         private fun updateWeather(dt: Float) {
             val targetPopup = if (weatherPopupOpen) 1f else 0f
             weatherPopupAnim += (targetPopup - weatherPopupAnim) * min(1f, dt * 11f)
             if (!weatherPopupOpen && weatherPopupAnim < 0.01f) weatherPopupAnim = 0f
 
+            if (weatherRefreshFlash > 0f) {
+                weatherRefreshFlash = max(0f, weatherRefreshFlash - dt * 0.72f)
+            }
+
+            // Real-time sync: immediately pick up updates made from MainActivity or WeatherPopupActivity
+            weatherStampTimer += dt
+            if (weatherStampTimer > 0.4f) {
+                weatherStampTimer = 0f
+                val sp = getSharedPreferences("cozy", MODE_PRIVATE)
+                val stp = sp.getLong("weather_stamp", 0L)
+                if (stp != 0L && stp != weatherLastStamp) {
+                    loadSettings()
+                    weatherRefreshFlash = 1f
+                }
+            }
+
             weatherCheckTimer += dt
-            if (weatherOn && weatherCity.isNotEmpty() && weatherCheckTimer > 60f) {
+            if (weatherOn && weatherCity.isNotEmpty() && weatherRefreshMin > 0 && weatherCheckTimer > 15f) {
                 weatherCheckTimer = 0f
-                if (System.currentTimeMillis() - weatherFetchedMs > 900_000L) {
+                val intervalMs = weatherRefreshMin * 60_000L
+                if (weatherFetchedMs <= 0L || System.currentTimeMillis() - weatherFetchedMs >= intervalMs) {
                     refreshWeatherBackground()
                 }
             }
@@ -18683,27 +18796,20 @@ class SnowWallpaperService : WallpaperService() {
                 "${rounded}°C"
             }
             val cityLabel = if (weatherCity.length > 14) weatherCity.substring(0, 13) + "…" else weatherCity
-            val emoji = when (weatherCondition) {
-                "clear" -> if (weatherIsDay) "☀️" else "🌙"
-                "partly_cloudy" -> if (weatherIsDay) "⛅" else "☁️"
-                "cloudy" -> "☁️"
-                "fog" -> "🌫️"
-                "rain" -> "🌧️"
-                "snow" -> "❄️"
-                "storm" -> "⛈️"
-                else -> "☁️"
-            }
-
             val sc = weatherThermoScale.coerceIn(0.5f, 1.8f)
             val sd = d * sc
             val pillH = 38f * sd
+            val iconSize = 20f * sd
+            val liveSuffix = if (weatherFetching) " ↻" else ""
             paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             paint.textSize = 13f * sd
-            val tempW = paint.measureText("$tempTxt $emoji")
+            val tempW = paint.measureText(tempTxt)
+            val suffixW = if (weatherFetching) paint.measureText(liveSuffix) else 0f
+            val topRowW = tempW + 4f * sd + iconSize + suffixW
             paint.typeface = Typeface.DEFAULT
             paint.textSize = 9.5f * sd
             val cityW = paint.measureText(cityLabel)
-            val pillW = 30f * sd + max(tempW, cityW) + 12f * sd
+            val pillW = 30f * sd + max(topRowW, cityW) + 12f * sd
 
             val padX = 12f * d
             val padTop = 36f * d
@@ -18872,18 +18978,50 @@ class SnowWallpaperService : WallpaperService() {
             paint.color = bulbStrokeCol
             c.drawCircle(tx, tubeBot + 3.2f * sd, 4.1f * sd, paint)
 
-            // Temperature + weather emoji + city text
+            // Temperature + animated weather icon + live refresh indicator + city text
             val textX = px + 26f * sd
+            paint.textAlign = Paint.Align.LEFT
             paint.style = Paint.Style.FILL
             paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             paint.textSize = 13f * sd
             paint.color = tempCol
-            c.drawText("$tempTxt $emoji", textX, py + 17.5f * sd, paint)
+            c.drawText(tempTxt, textX, py + 17.5f * sd, paint)
+            val iconCx = textX + tempW + 4f * sd + iconSize * 0.5f
+            val iconCy = py + 13.5f * sd
+            WeatherPopupHelper.drawAnimatedIcon(
+                c = c,
+                cx = iconCx,
+                cy = iconCy,
+                sizePx = iconSize,
+                cond = weatherCondition,
+                isDay = weatherIsDay,
+                windKmh = weatherWindKmh,
+                timeSec = t,
+                paint = paint,
+                path = path,
+                rect = rect
+            )
+            if (weatherFetching) {
+                paint.style = Paint.Style.FILL
+                paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                paint.textSize = 13f * sd
+                paint.color = tempCol
+                c.drawText(liveSuffix, textX + tempW + 4f * sd + iconSize, py + 17.5f * sd, paint)
+            }
 
             paint.typeface = Typeface.DEFAULT
             paint.textSize = 9.5f * sd
             paint.color = cityCol
             c.drawText(cityLabel, textX, py + 29.5f * sd, paint)
+
+            // Brief golden halo pulse confirming real-time refresh took effect
+            if (weatherRefreshFlash > 0.02f) {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = max(1.5f, 2.6f * sd)
+                paint.color = Color.argb((weatherRefreshFlash * 220f).toInt().coerceIn(0, 220), 255, 217, 125)
+                rect.set(px - 1f * sd, py - 1f * sd, px + pillW + 1f * sd, py + pillH + 1f * sd)
+                c.drawRoundRect(rect, cornerR, cornerR, paint)
+            }
 
             c.restoreToCount(layerSave)
             paint.colorFilter = savedFilter
@@ -18979,6 +19117,7 @@ class SnowWallpaperService : WallpaperService() {
                 val maxs = daily.optJSONArray("temperature_2m_max")
                 val probs = daily.optJSONArray("precipitation_probability_max")
                 val sums = daily.optJSONArray("precipitation_sum")
+                val winds = daily.optJSONArray("wind_speed_10m_max")
                 val count = min(4, times.length())
                 val out = ArrayList<WeatherForecastDay>(count)
                 for (i in 0 until count) {
@@ -18988,7 +19127,8 @@ class SnowWallpaperService : WallpaperService() {
                     val tMax = maxs?.optDouble(i, weatherTempC.toDouble())?.toFloat() ?: weatherTempC
                     val prob = (probs?.optInt(i, 0) ?: 0).coerceIn(0, 100)
                     val sumMm = if (sums != null && !sums.isNull(i)) sums.optDouble(i, -1.0).toFloat() else -1f
-                    out.add(WeatherForecastDay(dt, cCode, weatherConditionFor(cCode), tMin, tMax, prob, sumMm))
+                    val wMax = if (winds != null && !winds.isNull(i)) winds.optDouble(i, 0.0).toFloat() else 0f
+                    out.add(WeatherForecastDay(dt, cCode, weatherConditionFor(cCode), tMin, tMax, prob, sumMm, wMax))
                 }
                 out
             } catch (_: Throwable) {
@@ -19075,24 +19215,36 @@ class SnowWallpaperService : WallpaperService() {
             c.drawRoundRect(rect, 22f * d, 22f * d, paint)
             if (dashed) paint.pathEffect = null
 
-            // Header: city + condition + refresh button
-            val cityDisp = if (weatherCity.length > 19) weatherCity.substring(0, 18) + "…" else weatherCity
-            val curEmoji = weatherEmojiFor(weatherCondition, weatherIsDay)
+            // Header: animated weather icon + city + condition + refresh button
+            WeatherPopupHelper.drawAnimatedIcon(
+                c = c,
+                cx = left + 34f * d,
+                cy = top + 30f * d,
+                sizePx = 36f * d,
+                cond = weatherCondition,
+                isDay = weatherIsDay,
+                windKmh = weatherWindKmh,
+                timeSec = t,
+                paint = paint,
+                path = path,
+                rect = rect
+            )
+            val cityDisp = if (weatherCity.length > 17) weatherCity.substring(0, 16) + "…" else weatherCity
             paint.textAlign = Paint.Align.LEFT
             paint.style = Paint.Style.FILL
             paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             paint.textSize = 16.5f * d
             paint.color = tempCol
-            c.drawText("$cityDisp $curEmoji", left + 18f * d, top + 28f * d, paint)
+            c.drawText(cityDisp, left + 58f * d, top + 28f * d, paint)
 
             val cal = Calendar.getInstance()
             cal.timeInMillis = weatherFetchedMs
             val hh = cal.get(Calendar.HOUR_OF_DAY).toString().padStart(2, '0')
             val mm = cal.get(Calendar.MINUTE).toString().padStart(2, '0')
             paint.typeface = Typeface.DEFAULT
-            paint.textSize = 11.5f * d
+            paint.textSize = 11.2f * d
             paint.color = cityCol
-            c.drawText("${weatherLabelFor(weatherCode)} · $hh:$mm · $weatherSource", left + 18f * d, top + 46f * d, paint)
+            c.drawText("${weatherLabelFor(weatherCode)} · $hh:$mm · $weatherSource", left + 58f * d, top + 46f * d, paint)
 
             // Refresh circle button
             val rbR = 15f * d
@@ -19188,13 +19340,25 @@ class SnowWallpaperService : WallpaperService() {
                     paint.color = cityCol
                     c.drawText(weatherLabelFor(day.code), textLeft, ry + 32f * d, paint)
 
-                    // Emoji
+                    // Animated weather icon
                     val emojiX = left + padIn + 96f * d
-                    paint.textAlign = Paint.Align.CENTER
-                    paint.textSize = 16.5f * d
-                    c.drawText(weatherEmojiFor(day.cond, true), emojiX, ry + 27f * d, paint)
+                    WeatherPopupHelper.drawAnimatedIcon(
+                        c = c,
+                        cx = emojiX,
+                        cy = ry + rowH * 0.5f,
+                        sizePx = 24f * d,
+                        cond = day.cond,
+                        isDay = true,
+                        windKmh = day.windMax,
+                        timeSec = t,
+                        paint = paint,
+                        path = path,
+                        rect = rect
+                    )
 
                     // Rain/snow badge (Météo-France mm accumulation or fallback %)
+                    paint.style = Paint.Style.FILL
+                    paint.textAlign = Paint.Align.CENTER
                     if (day.precipSumMm >= 0.1f) {
                         val bx = left + padIn + 128f * d
                         val tenths = (day.precipSumMm * 10f + 0.5f).toInt()
