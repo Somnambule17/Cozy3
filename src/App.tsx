@@ -65,6 +65,14 @@ function loadInitialSettings(): CozySettings {
     merged.weather_country = typeof merged.weather_country === 'string' ? merged.weather_country : '';
     merged.weather_lat = typeof merged.weather_lat === 'number' && Number.isFinite(merged.weather_lat) ? merged.weather_lat : null;
     merged.weather_lon = typeof merged.weather_lon === 'number' && Number.isFinite(merged.weather_lon) ? merged.weather_lon : null;
+    merged.chairlift_vehicle = Math.max(0, Math.min(2, Math.floor(Number(merged.chairlift_vehicle ?? DEFAULT_SETTINGS.chairlift_vehicle) || 0)));
+    merged.chairlift_height = Math.max(10, Math.min(65, Math.round(Number(merged.chairlift_height ?? DEFAULT_SETTINGS.chairlift_height) || 15)));
+    merged.chairlift_size = Math.max(60, Math.min(160, Math.round(Number(merged.chairlift_size ?? DEFAULT_SETTINGS.chairlift_size) || 100)));
+    merged.chairlift_snowboard_pct = Math.max(0, Math.min(100, Math.round(Number(merged.chairlift_snowboard_pct ?? DEFAULT_SETTINGS.chairlift_snowboard_pct) || 42)));
+    merged.event_mode = Math.max(0, Math.min(4, Math.floor(Number(merged.event_mode ?? DEFAULT_SETTINGS.event_mode) || 0)));
+    merged.event_auto_nye = Boolean(merged.event_auto_nye ?? DEFAULT_SETTINGS.event_auto_nye);
+    merged.battery_saver_mode = Math.max(0, Math.min(2, Math.floor(Number(merged.battery_saver_mode ?? DEFAULT_SETTINGS.battery_saver_mode) || 0)));
+    merged.battery_saver_threshold = Math.max(10, Math.min(50, Math.round(Number(merged.battery_saver_threshold ?? DEFAULT_SETTINGS.battery_saver_threshold) || 20)));
     if (!Array.isArray(merged.stars_colors) || merged.stars_colors.length === 0) {
       merged.stars_colors = [...DEFAULT_SETTINGS.stars_colors];
     }
@@ -84,7 +92,22 @@ export default function App() {
     call_santa: 0,
     call_elves: 0,
     call_shake: 0,
+    call_nye_show: 0,
   });
+  const [batteryStatus, setBatteryStatus] = useState<{
+    supported: boolean;
+    levelPct: number | null;
+    charging: boolean;
+  }>({ supported: false, levelPct: null, charging: false });
+  const batterySaverRef = useRef(false);
+  const effectiveBatterySaver =
+    settings.battery_saver_mode === 1 ||
+    (settings.battery_saver_mode === 0 &&
+      batteryStatus.supported &&
+      !batteryStatus.charging &&
+      batteryStatus.levelPct !== null &&
+      batteryStatus.levelPct <= settings.battery_saver_threshold);
+  batterySaverRef.current = effectiveBatterySaver;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [thermoPreviewActive, setThermoPreviewActive] = useState(false);
   const [forecastOpen, setForecastOpen] = useState(false);
@@ -249,10 +272,12 @@ export default function App() {
 
     let rafId = 0;
     let lastTime = performance.now();
+    let lastRender = 0;
     let smoothDt = 1 / 60;
     const onVisChange = () => {
       if (!document.hidden) {
         lastTime = performance.now();
+        lastRender = 0;
         smoothDt = 1 / 60;
       }
     };
@@ -260,6 +285,10 @@ export default function App() {
     const loop = (now: number) => {
       rafId = requestAnimationFrame(loop);
       if (document.hidden) return;
+      if (batterySaverRef.current && lastRender > 0 && now - lastRender < 32) {
+        return;
+      }
+      lastRender = now;
       const rawDt = (now - lastTime) / 1000;
       lastTime = now;
       if (rawDt > 0 && rawDt < 0.25) {
@@ -280,6 +309,53 @@ export default function App() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Detect browser Battery Status API when supported
+  useEffect(() => {
+    const nav = navigator as Navigator & {
+      getBattery?: () => Promise<{
+        level: number;
+        charging: boolean;
+        addEventListener: (type: string, cb: () => void) => void;
+        removeEventListener: (type: string, cb: () => void) => void;
+      }>;
+    };
+    if (typeof nav.getBattery !== 'function') return;
+    let mounted = true;
+    let batteryObj: Awaited<ReturnType<NonNullable<typeof nav.getBattery>>> | null = null;
+    const sync = () => {
+      if (!mounted || !batteryObj) return;
+      setBatteryStatus({
+        supported: true,
+        levelPct: Math.round(batteryObj.level * 100),
+        charging: Boolean(batteryObj.charging),
+      });
+    };
+    nav
+      .getBattery()
+      .then((b) => {
+        if (!mounted) return;
+        batteryObj = b;
+        sync();
+        b.addEventListener('levelchange', sync);
+        b.addEventListener('chargingchange', sync);
+      })
+      .catch(() => {
+        // Ignore unsupported/blocked battery API
+      });
+    return () => {
+      mounted = false;
+      if (batteryObj) {
+        batteryObj.removeEventListener('levelchange', sync);
+        batteryObj.removeEventListener('chargingchange', sync);
+      }
+    };
+  }, []);
+
+  // Sync effective battery saver state into SnowEngine
+  useEffect(() => {
+    engineRef.current?.setBatterySaverActive(effectiveBatterySaver);
+  }, [effectiveBatterySaver]);
 
   // Sync settings to engine
   useEffect(() => {
@@ -487,6 +563,10 @@ export default function App() {
             engineRef.current?.setSantaPreview(false);
             setThermoPreviewActive(false);
             setSettingsOpen(false);
+          }}
+          batteryStatus={{
+            ...batteryStatus,
+            active: effectiveBatterySaver,
           }}
           toast={toast}
           showToast={showToast}

@@ -31,6 +31,12 @@ interface SettingsPanelProps {
   onSantaPreviewChange?: (active: boolean) => void;
   onThermoPreviewChange?: (active: boolean) => void;
   onClose: () => void;
+  batteryStatus?: {
+    supported: boolean;
+    levelPct: number | null;
+    charging: boolean;
+    active: boolean;
+  };
   toast: string | null;
   showToast: (msg: string) => void;
 }
@@ -103,9 +109,14 @@ const SECTION_META: SectionMeta[] = [
     keywords: 'lutins noel elfes boules neige splash bonhomme pousser intervalle vitesse taille',
   },
   {
+    id: 'events',
+    tab: 'ambiance',
+    keywords: 'evenements fete reveillon nouvel an minuit feu artifice compte rebours noel gala lutins chaises',
+  },
+  {
     id: 'chairlift',
     tab: 'personnages',
-    keywords: 'telesiege ski lunettes lutins haut cable chocolat chaud frequence sens',
+    keywords: 'telesiege telecabine cabine ski snowboard lunettes lutins haut cable hauteur taille chocolat chaud frequence sens',
   },
   {
     id: 'stalactites',
@@ -126,6 +137,11 @@ const SECTION_META: SectionMeta[] = [
     id: 'tilt',
     tab: 'effets',
     keywords: 'inclinaison gyroscope capteur glisse roule poudreuse sensibilite simuler bureau plat',
+  },
+  {
+    id: 'battery',
+    tab: 'export',
+    keywords: 'batterie economie energie performance fps seuil faible automatique systeme',
   },
   {
     id: 'export',
@@ -919,6 +935,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onSantaPreviewChange,
   onThermoPreviewChange,
   onClose,
+  batteryStatus,
   toast,
   showToast,
 }) => {
@@ -1917,15 +1934,22 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             </Card>
           )}
 
-          {/* Télésiège alpin */}
+          {/* Télésiège alpin & télécabines */}
           {showSection('chairlift') && (
             <Card
-              title="🚠 Télésiège alpin"
+              title="🚠 Télésiège & télécabines"
               open={isSectionOpen('chairlift')}
               onToggle={() => toggleSection('chairlift')}
               switchChecked={settings.chairlift_on}
               onSwitchChange={(v) => handleUpdate('chairlift_on', v)}
             >
+              <p className="mt-1 mb-1 text-[14px] text-[#F3F7F4]">Type de véhicules</p>
+              <ChoiceGrid
+                options={['Mélange', 'Télésièges seuls', 'Télécabines seules']}
+                value={settings.chairlift_vehicle}
+                cols={3}
+                onChange={(v) => handleUpdate('chairlift_vehicle', v)}
+              />
               <SliderRow
                 label="Fréquence de passage"
                 value={settings.chairlift_freq}
@@ -1935,6 +1959,27 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 }
                 onChange={(v) => handleUpdate('chairlift_freq', v)}
               />
+              <SliderRow
+                label="Hauteur du câble"
+                value={settings.chairlift_height - 10}
+                max={55}
+                format={(v) => `${10 + v} %`}
+                onChange={(v) => handleUpdate('chairlift_height', 10 + v)}
+              />
+              <SliderRow
+                label="Taille des cabines / sièges"
+                value={settings.chairlift_size - 60}
+                max={100}
+                format={(v) => `${60 + v} %`}
+                onChange={(v) => handleUpdate('chairlift_size', 60 + v)}
+              />
+              <SliderRow
+                label="Mélange skieurs / snowboarders"
+                value={settings.chairlift_snowboard_pct}
+                max={100}
+                format={(v) => `${100 - v} % ski · ${v} % surf`}
+                onChange={(v) => handleUpdate('chairlift_snowboard_pct', v)}
+              />
               <p className="mt-2 mb-1 text-[14px] text-[#F3F7F4]">Sens de circulation</p>
               <ChoiceGrid
                 options={['Gauche → Droite', 'Droite → Gauche', 'Les deux']}
@@ -1943,9 +1988,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 onChange={(v) => handleUpdate('chairlift_dir', v)}
               />
               <Note>
-                Les lutins skieurs traversent le haut de l&apos;écran sur un télésiège légèrement
-                balancé au vent, avec skis suspendus, lunettes colorées, buée froide et chocolat
-                chaud. Touche un siège pour le balancer !
+                Les lutins skieurs (avec bâtons animés) et snowboarders traversent en télésiège ou
+                en télécabines éclairées. Touche une cabine ou un siège pour les décrocher !
               </Note>
             </Card>
           )}
@@ -2354,6 +2398,108 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           )}
 
           {/* ================= APP & EXPORT ================= */}
+
+          {/* Événements automatiques & Modes de fête */}
+          {showSection('events') && (
+            <Card
+              title="🎆 Événements & modes de fête"
+              open={isSectionOpen('events')}
+              onToggle={() => toggleSection('events')}
+            >
+              <ToggleRow
+                label="Déclenchement auto du Réveillon (31 déc. → 1er janv.)"
+                checked={settings.event_auto_nye}
+                onChange={(v) => handleUpdate('event_auto_nye', v)}
+              />
+              <p className="mt-2 mb-1 text-[14px] text-[#F3F7F4]">Mode de fête (en 1 clic)</p>
+              <ChoiceGrid
+                options={[
+                  'Auto (calendrier)',
+                  'Normal',
+                  'Réveillon / Nouvel An',
+                  'Fête de Noël',
+                  'Nuit de gala',
+                ]}
+                value={settings.event_mode}
+                cols={2}
+                onChange={(v) => {
+                  handleUpdate('event_mode', v);
+                  const names = [
+                    'Calendrier automatique activé',
+                    'Ambiance normale',
+                    'Mode Réveillon / Nouvel An activé',
+                    'Mode Fête de Noël activé',
+                    'Mode Nuit de gala activé',
+                  ];
+                  showToast(names[v] ?? 'Mode mis à jour');
+                }}
+              />
+              <div className="mt-2.5">
+                <ActionButton
+                  label="🎆 Lancer le compte à rebours (10 s)"
+                  color="#D97706"
+                  onClick={() => {
+                    onTrigger('call_nye_show');
+                    showToast('Les lutins s’installent pour le feu d’artifice !');
+                  }}
+                />
+              </div>
+              <Note>
+                Pour le Réveillon (ou via le bouton ci-dessus), les lutins s&apos;installent sur
+                des chaises pliantes ou directement sur la neige avec cierges magiques et lèvent les
+                yeux pendant le compte à rebours puis le grand feu d&apos;artifice de minuit.
+              </Note>
+            </Card>
+          )}
+
+          {/* Mode économie de batterie */}
+          {showSection('battery') && (
+            <Card
+              title="🔋 Économie de batterie"
+              open={isSectionOpen('battery')}
+              onToggle={() => toggleSection('battery')}
+            >
+              <div
+                className="mb-2.5 rounded-xl px-3 py-2 text-[13px] font-medium"
+                style={{
+                  backgroundColor: batteryStatus?.active
+                    ? 'rgba(245, 158, 11, 0.16)'
+                    : 'rgba(16, 185, 129, 0.12)',
+                  border: batteryStatus?.active
+                    ? '1px solid rgba(251, 191, 36, 0.4)'
+                    : '1px solid rgba(52, 211, 153, 0.28)',
+                  color: batteryStatus?.active ? '#FDE68A' : '#A7F3D0',
+                }}
+              >
+                {batteryStatus?.active
+                  ? 'Mode économie actif (~30 ips, effets allégés)'
+                  : 'Mode fluidité normale'}
+                {batteryStatus?.supported && batteryStatus.levelPct !== null
+                  ? ` · Batterie : ${batteryStatus.levelPct} %${batteryStatus.charging ? ' (en charge)' : ''}`
+                  : ''}
+              </div>
+              <p className="mt-1 mb-1 text-[14px] text-[#F3F7F4]">Comportement</p>
+              <ChoiceGrid
+                options={['Auto (batterie faible)', 'Toujours actif', 'Désactivé']}
+                value={settings.battery_saver_mode}
+                cols={3}
+                onChange={(v) => handleUpdate('battery_saver_mode', v)}
+              />
+              <SliderRow
+                label="Seuil de batterie faible"
+                value={settings.battery_saver_threshold - 10}
+                max={40}
+                format={(v) => `${10 + v} %`}
+                onChange={(v) => handleUpdate('battery_saver_threshold', 10 + v)}
+              />
+              <Note>
+                Sur Android, l&apos;application détecte automatiquement le mode économie
+                d&apos;énergie du téléphone ainsi que le niveau de batterie. Quand il s&apos;active,
+                la fréquence d&apos;images et les particules secondaires sont réduites pour
+                économiser la batterie.
+              </Note>
+            </Card>
+          )}
 
           {/* Export GitHub Actions build.yml & projet Android */}
           {showSection('export') && (

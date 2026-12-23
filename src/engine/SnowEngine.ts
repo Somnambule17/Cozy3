@@ -1164,10 +1164,14 @@ export class SnowEngine {
   private elfScale = 0.875;
   private elfCountdown = 12;
 
-  // Alpine chairlift (télésiège) across upper viewport
+  // Alpine chairlift (télésiège & télécabines) across upper viewport
   private chairliftOn = true;
   private chairliftFreq = 2;
   private chairliftDir = 2;
+  private chairliftVehicle = 0; // 0 = mix, 1 = chairs only, 2 = gondolas only
+  private chairliftHeightPct = 15;
+  private chairliftSizePct = 100;
+  private chairliftSnowboardPct = 42;
   private chairliftActiveDir = 1;
   private chairliftBatchLeft = 3;
   private chairliftSpawnTimer = 2.0;
@@ -1235,12 +1239,59 @@ export class SnowEngine {
   private iceShards: IceShard[] = [];
   private icicleCraters: IcicleImpact[] = [];
 
+  // Events, NYE countdown show & Battery saver
+  private eventMode = 0; // 0=auto calendar, 1=normal, 2=NYE, 3=Christmas, 4=Gala
+  private eventAutoNye = true;
+  private batterySaverActive = false;
+  private nyePhase: 'idle' | 'countdown' | 'show' = 'idle';
+  private nyeTimer = 0;
+  private nyeLastSec = -1;
+  private nyeShowDuration = 28;
+  private nyeSalvoTimer = 0;
+  private nyeBannerTimer = 0;
+  private nyeAutoFiredYear = -1;
+  private nyeCheerTimer = 0;
+  private nyeSpectators: Array<{
+    xRatio: number;
+    targetXRatio: number;
+    depthY: number; // negative = further back, positive = closer foreground
+    seat: 'chair' | 'ground';
+    state: 'waiting' | 'walking' | 'seated' | 'leaving';
+    startDelay: number;
+    walkSpeed: number;
+    walkPhase: number;
+    seatBlend: number; // 0 = standing, 1 = seated
+    style: number;
+    partyHat: boolean;
+    prop: 'sparkler' | 'cocoa' | 'cheer';
+    dir: number;
+    walkDir: number;
+    phase: number;
+    appear: number;
+    scale: number;
+    stepPuffCd: number;
+  }> = [];
+  private nyeConfetti: Array<{
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    rot: number;
+    vrot: number;
+    color: string;
+    size: number;
+    life: number;
+    maxLife: number;
+  }> = [];
+  private galaFireworkTimer = 3.2;
+
   // Trigger tracking
   private seenTriggers: CozyTriggers = {
     call_plow: 0,
     call_santa: 0,
     call_elves: 0,
     call_shake: 0,
+    call_nye_show: 0,
   };
 
   // Sprites loaded from /assets/
@@ -1613,6 +1664,15 @@ export class SnowEngine {
     this.chairliftOn = sp.chairlift_on ?? true;
     this.chairliftFreq = Math.max(0, Math.min(4, Math.floor(sp.chairlift_freq ?? 2)));
     this.chairliftDir = Math.max(0, Math.min(2, Math.floor(sp.chairlift_dir ?? 2)));
+    const prevVehicle = this.chairliftVehicle;
+    this.chairliftVehicle = Math.max(0, Math.min(2, Math.floor(sp.chairlift_vehicle ?? 0)));
+    this.chairliftHeightPct = Math.max(10, Math.min(65, Number(sp.chairlift_height ?? 15)));
+    this.chairliftSizePct = Math.max(60, Math.min(160, Number(sp.chairlift_size ?? 100)));
+    this.chairliftSnowboardPct = Math.max(0, Math.min(100, Number(sp.chairlift_snowboard_pct ?? 42)));
+    if (prevVehicle !== this.chairliftVehicle) {
+      this.chairliftMixQueue = [];
+      this.chairliftEmptyStreak = 0;
+    }
     if (this.chairliftDir === 0) this.chairliftActiveDir = 1;
     else if (this.chairliftDir === 1) this.chairliftActiveDir = -1;
     if (!this.chairliftOn) {
@@ -1621,6 +1681,26 @@ export class SnowEngine {
       this.draggingChairRider = null;
       this.parachuteElves = [];
       this.parachuteStars = [];
+    }
+
+    const prevEventMode = this.eventMode;
+    this.eventMode = Math.max(0, Math.min(4, Math.floor(sp.event_mode ?? 0)));
+    this.eventAutoNye = Boolean(sp.event_auto_nye ?? true);
+    if (prevEventMode !== this.eventMode) {
+      if (this.eventMode === 2 || this.eventMode === 3 || this.eventMode === 4) {
+        if (this.nyeSpectators.length === 0) this.spawnNyeSpectators(false);
+        else {
+          for (const s of this.nyeSpectators) {
+            if (s.state === 'leaving') s.state = 'walking';
+          }
+        }
+        this.galaFireworkTimer = 1.1;
+      } else if (this.eventMode === 1 && this.nyePhase === 'idle') {
+        for (const s of this.nyeSpectators) {
+          s.state = 'leaving';
+          s.walkDir = s.xRatio < 0.5 ? -1 : 1;
+        }
+      }
     }
 
     // Background photo
@@ -1639,9 +1719,10 @@ export class SnowEngine {
       img.src = sp.bgDataUrl;
     }
 
-    // Target flake count
+    // Target flake count (reduced smoothly when battery saver is active)
     const base = Math.max(60, Math.min(220, Math.floor((this.w * this.h) / (3500 * this.d * this.d))));
-    const target = Math.max(15, Math.min(400, Math.floor(base * this.densityF)));
+    const saverScale = this.batterySaverActive ? 0.45 : 1;
+    const target = Math.max(12, Math.min(400, Math.floor(base * this.densityF * saverScale)));
     while (this.flakes.length < target) {
       const f: Flake = {
         x: 0,
@@ -1700,6 +1781,23 @@ export class SnowEngine {
     if (triggers.call_shake !== this.seenTriggers.call_shake) {
       this.seenTriggers.call_shake = triggers.call_shake;
       this.onShake();
+    }
+    if (triggers.call_nye_show !== this.seenTriggers.call_nye_show) {
+      this.seenTriggers.call_nye_show = triggers.call_nye_show;
+      this.startNyeShow(false);
+    }
+  }
+
+  public setBatterySaverActive(active: boolean) {
+    if (this.batterySaverActive === active) return;
+    this.batterySaverActive = active;
+    if (this.w > 0 && this.h > 0) {
+      const base = Math.max(60, Math.min(220, Math.floor((this.w * this.h) / (3500 * this.d * this.d))));
+      const saverScale = active ? 0.45 : 1;
+      const target = Math.max(12, Math.min(400, Math.floor(base * this.densityF * saverScale)));
+      if (this.flakes.length > target) {
+        this.flakes.length = target;
+      }
     }
   }
 
@@ -1848,7 +1946,7 @@ export class SnowEngine {
 
     // Interactive tap or grab on an overhead alpine chairlift seat
     if (this.chairliftOn && this.chairliftChairs.length > 0) {
-      const chScale = Math.max(0.76, Math.min(1.18, this.elfScale * 0.92)) * this.d;
+      const chScale = this.chairliftScale();
       for (let i = this.chairliftChairs.length - 1; i >= 0; i--) {
         const ch = this.chairliftChairs[i];
         const cy = this.chairliftCableY(ch.x);
@@ -2061,7 +2159,7 @@ export class SnowEngine {
         this.releaseChairRiderToParachute(dr);
         return;
       }
-      const chScale = Math.max(0.76, Math.min(1.18, this.elfScale * 0.92)) * this.d;
+      const chScale = this.chairliftScale();
       const dx = x - dr.lastX;
       const dy = y - dr.lastY;
       dr.moved += Math.hypot(dx, dy);
@@ -2226,7 +2324,7 @@ export class SnowEngine {
       const dr = this.draggingChairRider;
       this.draggingChairRider = null;
       const ch = dr.chair;
-      const chScale = Math.max(0.76, Math.min(1.18, this.elfScale * 0.92)) * this.d;
+      const chScale = this.chairliftScale();
       if (!this.chairliftChairs.includes(ch) || !ch.riders.includes(dr.rider)) {
         this.releaseChairRiderToParachute(dr);
         return;
@@ -2316,7 +2414,7 @@ export class SnowEngine {
           }
         }
         if (bestCh) {
-          const chScale = Math.max(0.76, Math.min(1.18, this.elfScale * 0.92)) * this.d;
+          const chScale = this.chairliftScale();
           const riderIdx = bestCh.riders.length - 1;
           const rider = bestCh.riders.splice(riderIdx, 1)[0];
           const anchorPos = this.chairRiderWorldAnchor(bestCh, riderIdx, chScale);
@@ -3061,8 +3159,9 @@ export class SnowEngine {
     // Launch 1 primary mortar shell (plus frequent twin companion shell for richer sky)
     const shellCount = Math.random() < 0.48 ? 2 : 1;
     for (let s = 0; s < shellCount; s++) {
-      const style = FIREWORK_STYLES[Math.floor(Math.random() * FIREWORK_STYLES.length)];
-      const pal = FIREWORK_PALETTES[Math.floor(Math.random() * FIREWORK_PALETTES.length)];
+      const themedFw = this.pickThemedFirework();
+      const style = themedFw.style;
+      const pal: [string, string] = [themedFw.primary, themedFw.secondary];
       const primaryColor =
         s === 0 && style === 'willow'
           ? '#FFD670'
@@ -7813,8 +7912,9 @@ export class SnowEngine {
     this.beaconPhase += dt;
     this.updatePlowEffects(dt);
     this.updateFireworks(dt);
+    this.updateFestiveEvents(dt);
     // Subtle cold breath wisps from active elves in chilly twilight/night air
-    if (this.elvesOn && this.elves.length > 0 && this.puffs.length < 320 && this.nightF > 0.25) {
+    if (!this.batterySaverActive && this.elvesOn && this.elves.length > 0 && this.puffs.length < 320 && this.nightF > 0.25) {
       for (const e of this.elves) {
         if (Math.random() < dt * 0.72) {
           this.puffs.push({
@@ -9005,7 +9105,8 @@ export class SnowEngine {
 
     // Subtle animated snow crystal glints across the ground drift
     const glintBoost = this.nightF > 0.45 ? 0.68 : 0.92;
-    for (let g = 0; g < 16; g++) {
+    const glintCount = this.batterySaverActive ? 0 : 16;
+    for (let g = 0; g < glintCount; g++) {
       const gx = ((g * 0.6180339 + 0.07) % 1) * this.w;
       const pDepth = this.pileAt(gx);
       if (pDepth < 2 * this.d) continue;
@@ -9045,6 +9146,9 @@ export class SnowEngine {
     this.drawPlow(c);
     this.drawPlowClods(c);
     this.drawElves(c);
+    this.drawFestiveGarland(c);
+    this.drawNyeSpectators(c);
+    this.drawNyeOverlay(c);
     this.drawFunPopups(c);
     this.drawSnowSplats(c);
     this.drawWeatherRain(c);
@@ -16742,8 +16846,12 @@ export class SnowEngine {
     }
   }
 
+  private chairliftScale(): number {
+    return Math.max(0.55, Math.min(1.65, this.elfScale * 0.92 * (this.chairliftSizePct / 100))) * this.d;
+  }
+
   private chairliftAnchorY(): number {
-    return Math.max(46 * this.d, Math.min(this.h * 0.20, this.h * 0.145));
+    return Math.max(46 * this.d, Math.min(this.h * 0.68, this.h * (this.chairliftHeightPct / 100)));
   }
 
   private chairliftCableY(x: number): number {
@@ -16812,24 +16920,37 @@ export class SnowEngine {
 
   private refillChairliftMixQueue(lenOverride?: number): number {
     const len = lenOverride ?? (5 + Math.floor(Math.random() * 4));
-    const maxEmpty = Math.max(1, Math.floor(len * 0.35));
-    const emptyCount = Math.floor(Math.random() * (maxEmpty + 1)); // 0 .. maxEmpty randomly!
-    const gondolaProb = 0.38;
-    const duoProb = 0.42 + Math.random() * 0.32;
     const queue: number[] = [];
-    for (let i = 0; i < len; i++) {
-      if (i < emptyCount) {
-        queue.push(0); // empty frosted chair
-      } else if (Math.random() < gondolaProb) {
-        queue.push(3); // cozy alpine gondola (télécabine) with 2-3 elves inside!
-      } else {
-        queue.push(Math.random() < duoProb ? 2 : 1); // solo or duo elf chair
+    if (this.chairliftVehicle === 2) {
+      // Télécabines seules
+      for (let i = 0; i < len; i++) queue.push(3);
+    } else if (this.chairliftVehicle === 1) {
+      // Télésièges seuls
+      const maxEmpty = Math.max(1, Math.floor(len * 0.35));
+      const emptyCount = Math.floor(Math.random() * (maxEmpty + 1));
+      const duoProb = 0.42 + Math.random() * 0.32;
+      for (let i = 0; i < len; i++) {
+        queue.push(i < emptyCount ? 0 : Math.random() < duoProb ? 2 : 1);
       }
-    }
-    // Ensure at least one gondola appears in each wave for lively variety
-    if (!queue.includes(3) && queue.length >= 2) {
-      const replaceIdx = queue.findIndex((v) => v > 0);
-      queue[replaceIdx >= 0 ? replaceIdx : 0] = 3;
+    } else {
+      // Mélange télésièges & télécabines
+      const maxEmpty = Math.max(1, Math.floor(len * 0.35));
+      const emptyCount = Math.floor(Math.random() * (maxEmpty + 1)); // 0 .. maxEmpty randomly!
+      const gondolaProb = 0.38;
+      const duoProb = 0.42 + Math.random() * 0.32;
+      for (let i = 0; i < len; i++) {
+        if (i < emptyCount) {
+          queue.push(0); // empty frosted chair
+        } else if (Math.random() < gondolaProb) {
+          queue.push(3); // cozy alpine gondola (télécabine) with 2-3 elves inside!
+        } else {
+          queue.push(Math.random() < duoProb ? 2 : 1); // solo or duo elf chair
+        }
+      }
+      if (!queue.includes(3) && queue.length >= 2) {
+        const replaceIdx = queue.findIndex((v) => v > 0);
+        queue[replaceIdx >= 0 ? replaceIdx : 0] = 3;
+      }
     }
     // Fisher-Yates shuffle so empty/solo/duo/gondola order is completely unpredictable
     for (let i = queue.length - 1; i > 0; i--) {
@@ -16850,10 +16971,18 @@ export class SnowEngine {
     if (this.chairliftMixQueue.length === 0) {
       this.refillChairliftMixQueue();
     }
-    let slotCount = this.chairliftMixQueue.shift() ?? 1;
+    let slotCount = this.chairliftMixQueue.shift() ?? (this.chairliftVehicle === 2 ? 3 : 1);
+    if (this.chairliftVehicle === 2) {
+      slotCount = 3;
+    } else if (this.chairliftVehicle === 1 && slotCount === 3) {
+      slotCount = Math.random() < 0.55 ? 2 : 1;
+    }
     // Avoid an overly long streak of empty chairs across wave boundaries
     if (slotCount === 0 && this.chairliftEmptyStreak >= 2) {
-      slotCount = Math.random() < 0.45 ? 3 : Math.random() < 0.6 ? 2 : 1;
+      slotCount =
+        this.chairliftVehicle === 1
+          ? Math.random() < 0.55 ? 2 : 1
+          : Math.random() < 0.45 ? 3 : Math.random() < 0.6 ? 2 : 1;
     }
     const isGondola = slotCount === 3;
     const frosted = slotCount === 0;
@@ -16891,7 +17020,7 @@ export class SnowEngine {
               : k === 2
                 ? 'laugh'
                 : chairAtt;
-        const gear: 'ski' | 'snowboard' = Math.random() < 0.42 ? 'snowboard' : 'ski';
+        const gear: 'ski' | 'snowboard' = Math.random() < this.chairliftSnowboardPct / 100 ? 'snowboard' : 'ski';
         riders.push({
           style: st,
           gogglesUp: Math.random() < 0.5,
@@ -16966,7 +17095,7 @@ export class SnowEngine {
       this.chairliftCableBounce = Math.max(this.chairliftCableBounce, 1.0);
       this.emitSnowBurstAt(ch.x, this.chairliftCableY(ch.x) + 28 * this.d, 8, 68 * this.d);
     }
-    const chScale = Math.max(0.76, Math.min(1.18, this.elfScale * 0.92)) * this.d;
+    const chScale = this.chairliftScale();
     const dir = ch.dir;
     if (this.parachuteElves.length >= 10) {
       const dropIdx = this.parachuteElves.findIndex((p) => p.state === 'landed' || p.state === 'walk');
@@ -17076,7 +17205,7 @@ export class SnowEngine {
           ch.skiVel += pushDir * (2.5 + power * 2.6);
           ch.laughTimer = Math.max(ch.laughTimer, 1.45);
           if (ch.snowCap > 0.1 || ch.frosted) {
-            const seatY = this.chairliftCableY(ch.x) + 32 * Math.max(0.76, Math.min(1.18, this.elfScale * 0.92)) * d;
+            const seatY = this.chairliftCableY(ch.x) + 32 * this.chairliftScale();
             this.emitSnowBurstAt(ch.x, seatY - 4 * d, ch.frosted ? 10 : 6, (54 + power * 36) * d);
             ch.snowCap = Math.max(0, ch.snowCap - 0.35);
             if (this.chairSnowDrops.length < 58 && (ch.frosted || power > 0.65)) {
@@ -17134,7 +17263,7 @@ export class SnowEngine {
     // If user is clinging onto a rider while the chair moves past break radius, detach gracefully
     if (this.draggingChairRider) {
       const dr = this.draggingChairRider;
-      const chScale = Math.max(0.76, Math.min(1.18, this.elfScale * 0.92)) * d;
+      const chScale = this.chairliftScale();
       const anchor = this.chairRiderWorldAnchor(dr.chair, dr.riderIdx, chScale);
       const dist = Math.hypot(dr.x - anchor.x, dr.y - 6 * chScale - anchor.y);
       if (dr.moved > 12 * d && dist > 120 * chScale) {
@@ -17309,7 +17438,7 @@ export class SnowEngine {
     if (!this.chairliftOn || this.w === 0) return;
     const d = this.d;
     const anchorY = this.chairliftAnchorY();
-    const chScale = Math.max(0.76, Math.min(1.18, this.elfScale * 0.92)) * d;
+    const chScale = this.chairliftScale();
     const nightF = this.nightF;
     this.ensurePerfSprites();
 
@@ -17768,25 +17897,30 @@ export class SnowEngine {
         c.translate(rx, 35.5);
         c.rotate(skiAng);
         if (rider.gear === 'snowboard') {
-          // Strapped twin-tip snowboard hanging stylishly below boots!
+          // Strapped twin-tip snowboard held horizontally flat beneath the dangling boots
           c.save();
-          c.rotate(dir * 0.14);
+          c.translate(0, 2.2);
+          c.rotate(dir * 0.04);
           c.fillStyle = rider.skiColor;
           c.beginPath();
-          c.roundRect(-3.6, -1.0, 7.2, 18.5, 3.6);
+          c.roundRect(-12.2, -2.4, 24.4, 4.8, 2.4);
           c.fill();
-          c.strokeStyle = 'rgba(255,255,255,0.78)';
-          c.lineWidth = 1.1;
-          c.beginPath();
-          c.moveTo(-2.6, 5.5);
-          c.lineTo(2.6, 10.5);
-          c.moveTo(-2.6, 9.2);
-          c.lineTo(2.6, 14.2);
-          c.stroke();
-          c.strokeStyle = '#0F172A';
+          // Crisp white center racing stripe
+          c.strokeStyle = 'rgba(255,255,255,0.82)';
           c.lineWidth = 1.0;
           c.beginPath();
-          c.roundRect(-3.6, -1.0, 7.2, 18.5, 3.6);
+          c.moveTo(-8.4, 0);
+          c.lineTo(8.4, 0);
+          c.stroke();
+          // Side-by-side bindings where boots rest flat
+          c.fillStyle = '#0F172A';
+          c.fillRect(-5.6, -2.6, 2.8, 5.2);
+          c.fillRect(2.8, -2.6, 2.8, 5.2);
+          // Dark board edge outline
+          c.strokeStyle = '#0F172A';
+          c.lineWidth = 0.9;
+          c.beginPath();
+          c.roundRect(-12.2, -2.4, 24.4, 4.8, 2.4);
           c.stroke();
           c.restore();
         } else {
@@ -18077,7 +18211,7 @@ export class SnowEngine {
     if (this.draggingChairRider) {
       const dr = this.draggingChairRider;
       const ch = dr.chair;
-      const chScale = Math.max(0.76, Math.min(1.18, this.elfScale * 0.92)) * d;
+      const chScale = this.chairliftScale();
       const anchor = this.chairRiderWorldAnchor(ch, dr.riderIdx, chScale);
       const spec = ELF_SPECS[dr.rider.style % ELF_SPECS.length];
 
@@ -18855,5 +18989,829 @@ export class SnowEngine {
       }
     }
     c.restore();
+  }
+
+  // ==================== FESTIVE EVENTS, NYE COUNTDOWN & SEATED ELVES ====================
+
+  private getEffectiveEventMode(): number {
+    if (this.eventMode !== 0) return this.eventMode;
+    const now = new Date();
+    const m = now.getMonth(); // 0=Jan, 11=Dec
+    const day = now.getDate();
+    if (this.eventAutoNye && ((m === 11 && day === 31) || (m === 0 && day === 1))) return 2;
+    if (m === 11 && day >= 24 && day <= 26) return 3;
+    return 1;
+  }
+
+  private pickThemedFirework(): { style: FireworkStyle; primary: string; secondary: string } {
+    const effMode = this.getEffectiveEventMode();
+    if (effMode === 2) {
+      // Réveillon / Nouvel An : or champagne, argent diamant, bleu nuit & formes étoilées/saule
+      const pals: Array<[string, string]> = [
+        ['#FFD700', '#FFF8DC'],
+        ['#E2E8F0', '#FFD166'],
+        ['#F59E0B', '#FFFFFF'],
+        ['#38BDF8', '#FEF3C7'],
+        ['#FDE047', '#F472B6'],
+      ];
+      const styles: FireworkStyle[] = ['star', 'kamuro', 'willow', 'chrysanthemum', 'ring', 'spiral', 'rainbow'];
+      const p = pals[Math.floor(Math.random() * pals.length)];
+      return { style: styles[Math.floor(Math.random() * styles.length)], primary: p[0], secondary: p[1] };
+    }
+    if (effMode === 3) {
+      // Fête de Noël : rouge Père Noël, vert sapin, or chaud, blanc neige & flocons/étoiles/cœurs
+      const pals: Array<[string, string]> = [
+        ['#DC2626', '#FEF3C7'],
+        ['#16A34A', '#FFD166'],
+        ['#FFFFFF', '#EF4444'],
+        ['#FFD166', '#22C55E'],
+        ['#F43F5E', '#E0F2FE'],
+      ];
+      const styles: FireworkStyle[] = ['snowflake', 'snowflake', 'star', 'heart', 'willow', 'chrysanthemum', 'ring'];
+      const p = pals[Math.floor(Math.random() * pals.length)];
+      return { style: styles[Math.floor(Math.random() * styles.length)], primary: p[0], secondary: p[1] };
+    }
+    if (effMode === 4) {
+      // Nuit de gala : violet royal, fuchsia, saphir, or rose & papillons/cœurs/anneaux
+      const pals: Array<[string, string]> = [
+        ['#A855F7', '#FDE047'],
+        ['#EC4899', '#E0F2FE'],
+        ['#38BDF8', '#F472B6'],
+        ['#2DD4BF', '#C084FC'],
+        ['#F59E0B', '#E879F9'],
+      ];
+      const styles: FireworkStyle[] = ['butterfly', 'heart', 'ring', 'rainbow', 'spiral', 'star', 'kamuro'];
+      const p = pals[Math.floor(Math.random() * pals.length)];
+      return { style: styles[Math.floor(Math.random() * styles.length)], primary: p[0], secondary: p[1] };
+    }
+    const pal = FIREWORK_PALETTES[Math.floor(Math.random() * FIREWORK_PALETTES.length)];
+    return {
+      style: FIREWORK_STYLES[Math.floor(Math.random() * FIREWORK_STYLES.length)],
+      primary: pal[0],
+      secondary: pal[1],
+    };
+  }
+
+  private getThemedSpectatorOutfit(styleIdx: number, effMode: number): {
+    tunic: string;
+    belt: string;
+    scarf: string;
+    hat: string;
+    trim: string;
+    partyHatColor: string;
+    partyStripe: string;
+    bowtie: boolean;
+  } {
+    const base = ELF_SPECS[styleIdx % ELF_SPECS.length];
+    if (effMode === 2) {
+      // Réveillon / Nouvel An : smoking noir/or, champagne, bleu nuit étoilé, bordeaux velours
+      const nyeList = [
+        { tunic: '#1E293B', belt: '#F59E0B', scarf: '#FEF3C7', hat: '#0F172A', trim: '#FFD166', partyHatColor: '#F59E0B', partyStripe: '#FFFBEB', bowtie: true },
+        { tunic: '#B45309', belt: '#FEF3C7', scarf: '#1E293B', hat: '#D97706', trim: '#FFFFFF', partyHatColor: '#1E293B', partyStripe: '#FCD34D', bowtie: true },
+        { tunic: '#1E3A8A', belt: '#FDE047', scarf: '#E0F2FE', hat: '#172554', trim: '#FDE047', partyHatColor: '#FBBF24', partyStripe: '#FFFFFF', bowtie: true },
+        { tunic: '#7F1D1D', belt: '#FCD34D', scarf: '#FEF3C7', hat: '#991B1B', trim: '#FDE68A', partyHatColor: '#E2E8F0', partyStripe: '#F59E0B', bowtie: true },
+        { tunic: '#334155', belt: '#E2E8F0', scarf: '#FCD34D', hat: '#1E293B', trim: '#E2E8F0', partyHatColor: '#D97706', partyStripe: '#FEF3C7', bowtie: true },
+      ];
+      return nyeList[styleIdx % nyeList.length];
+    }
+    if (effMode === 3) {
+      // Fête de Noël : rouge Père Noël, vert sapin, crème fourrure, sucre d'orge
+      const xmasList = [
+        { tunic: '#DC2626', belt: '#1E293B', scarf: '#16A34A', hat: '#DC2626', trim: '#FFFFFF', partyHatColor: '#DC2626', partyStripe: '#FFFFFF', bowtie: false },
+        { tunic: '#15803D', belt: '#F59E0B', scarf: '#DC2626', hat: '#15803D', trim: '#FEF3C7', partyHatColor: '#16A34A', partyStripe: '#FEF08A', bowtie: false },
+        { tunic: '#B91C1C', belt: '#FCD34D', scarf: '#FFFFFF', hat: '#B91C1C', trim: '#FFFFFF', partyHatColor: '#B91C1C', partyStripe: '#FFD166', bowtie: false },
+        { tunic: '#166534', belt: '#DC2626', scarf: '#FDE047', hat: '#166534', trim: '#FFFFFF', partyHatColor: '#DC2626', partyStripe: '#16A34A', bowtie: false },
+        { tunic: '#991B1B', belt: '#16A34A', scarf: '#FEF3C7', hat: '#DC2626', trim: '#FDE68A', partyHatColor: '#15803D', partyStripe: '#FFFFFF', bowtie: false },
+      ];
+      return xmasList[styleIdx % xmasList.length];
+    }
+    if (effMode === 4) {
+      // Nuit de gala : violet royal, bleu saphir, rose fuchsia, turquoise velours
+      const galaList = [
+        { tunic: '#6B21A8', belt: '#FDE047', scarf: '#F9A8D4', hat: '#581C87', trim: '#FDE047', partyHatColor: '#A855F7', partyStripe: '#FDE047', bowtie: true },
+        { tunic: '#BE185D', belt: '#FBCFE8', scarf: '#E0F2FE', hat: '#9D174D', trim: '#FFFFFF', partyHatColor: '#EC4899', partyStripe: '#FFFFFF', bowtie: true },
+        { tunic: '#0369A1', belt: '#FDE047', scarf: '#BAE6FD', hat: '#0C4A6E', trim: '#E0F2FE', partyHatColor: '#38BDF8', partyStripe: '#F472B6', bowtie: true },
+        { tunic: '#0F766E', belt: '#E2E8F0', scarf: '#C4B5FD', hat: '#115E59', trim: '#FDE68A', partyHatColor: '#2DD4BF', partyStripe: '#FFFFFF', bowtie: true },
+        { tunic: '#3730A3', belt: '#F472B6', scarf: '#E0E7FF', hat: '#312E81', trim: '#FBCFE8', partyHatColor: '#818CF8', partyStripe: '#FDE047', bowtie: true },
+      ];
+      return galaList[styleIdx % galaList.length];
+    }
+    return {
+      tunic: base.tunic,
+      belt: base.belt,
+      scarf: base.scarf,
+      hat: base.hat,
+      trim: base.trim,
+      partyHatColor: '#F59E0B',
+      partyStripe: '#FEF3C7',
+      bowtie: false,
+    };
+  }
+
+  private spawnNyeSpectators(tightDelay = false) {
+    const isNarrow = this.w < 460 * this.d;
+    const total = isNarrow ? 8 : 11;
+    // Build organic natural clusters (duos/trios snuggled close + solo elves + varied depth)
+    const anchors: Array<{ x: number; depthY: number }> = [];
+    const clusterCount = isNarrow ? 3 : 4;
+    const centers: number[] = [];
+    for (let cIdx = 0; cIdx < clusterCount; cIdx++) {
+      let cx = 0.11 + Math.random() * 0.78;
+      for (let t = 0; t < 12; t++) {
+        if (centers.every((other) => Math.abs(other - cx) > 0.16)) break;
+        cx = 0.09 + Math.random() * 0.82;
+      }
+      centers.push(cx);
+    }
+    // Fill spots: some cozy pairs/trios closely touching, some lonely watchers
+    let placed = 0;
+    for (const cx of centers) {
+      if (placed >= total) break;
+      const groupSize = Math.random() < 0.35 ? 1 : Math.random() < 0.65 ? 2 : 3;
+      const baseDepth = (Math.random() - 0.35) * 14; // -5 .. +9 px depth offset
+      for (let m = 0; m < groupSize && placed < total; m++) {
+        // Tight side-by-side spacing (0.042..0.068) so duos/trios feel cozy and snuggled!
+        const offset = groupSize === 1 ? 0 : (m - (groupSize - 1) * 0.5) * (0.046 + Math.random() * 0.022);
+        anchors.push({
+          x: Math.max(0.06, Math.min(0.94, cx + offset)),
+          depthY: Math.max(-7, Math.min(11, baseDepth + (Math.random() - 0.5) * 4)),
+        });
+        placed++;
+      }
+    }
+    while (anchors.length < total) {
+      anchors.push({
+        x: 0.08 + Math.random() * 0.84,
+        depthY: (Math.random() - 0.4) * 16,
+      });
+    }
+    // Sort back-to-front by depthY so foreground elves naturally overlap background ones!
+    anchors.sort((a, b) => a.depthY - b.depthY);
+
+    const effMode = this.getEffectiveEventMode();
+    this.nyeSpectators = anchors.map((pt, i) => {
+      // Spawn from left or right edge (mostly closest edge, sometimes crossing for life!)
+      const fromLeft = Math.random() < 0.82 ? pt.x < 0.5 : Math.random() < 0.5;
+      const startX = fromLeft ? -0.07 - Math.random() * 0.04 : 1.07 + Math.random() * 0.04;
+      const seat: 'chair' | 'ground' = Math.random() < 0.5 ? 'chair' : 'ground';
+      const propRoll = Math.random();
+      const prop: 'sparkler' | 'cocoa' | 'cheer' =
+        propRoll < 0.38 ? 'sparkler' : propRoll < 0.68 ? 'cocoa' : 'cheer';
+      const partyHat = effMode === 3 ? Math.random() < 0.18 : Math.random() < 0.68;
+      // Scale subtly with depth: closer (positive depthY) is slightly larger
+      const depthScale = 0.86 + ((pt.depthY + 7) / 18) * 0.24;
+      return {
+        xRatio: startX,
+        targetXRatio: pt.x,
+        depthY: pt.depthY,
+        seat,
+        state: 'waiting',
+        startDelay: tightDelay ? Math.random() * 2.6 : Math.random() * 4.8,
+        walkSpeed: 0.13 + Math.random() * 0.09,
+        walkPhase: Math.random() * Math.PI * 2,
+        seatBlend: 0,
+        style: i,
+        partyHat,
+        prop,
+        dir: pt.x < 0.5 ? 1 : -1,
+        walkDir: fromLeft ? 1 : -1,
+        phase: Math.random() * Math.PI * 2,
+        appear: 1,
+        scale: depthScale,
+        stepPuffCd: Math.random() * 0.2,
+      };
+    });
+  }
+
+  private startNyeShow(isMidnightAuto: boolean) {
+    this.nyePhase = 'countdown';
+    this.nyeTimer = 10.0;
+    this.nyeLastSec = 10;
+    this.nyeShowDuration = isMidnightAuto ? 75 : 28;
+    this.nyeSalvoTimer = 0.2;
+    this.nyeBannerTimer = 0;
+    this.nyeCheerTimer = 0;
+    this.spawnNyeSpectators(true);
+  }
+
+  private launchShowFirework(startX: number, targetYRatio: number) {
+    const d = this.d;
+    const themedFw = this.pickThemedFirework();
+    const startY = Math.max(this.h * 0.72, this.h - 14 * d - this.pileAt(startX));
+    const targetY = Math.max(46 * d, Math.min(this.h * 0.48, this.h * targetYRatio));
+    const targetX = Math.max(36 * d, Math.min(this.w - 36 * d, startX + (Math.random() - 0.5) * 90 * d));
+    const flightTime = 0.55 + Math.random() * 0.25;
+    const gRocket = 240 * d;
+    const vx0 = (targetX - startX) / flightTime;
+    const vy0 = (targetY - startY - 0.5 * gRocket * flightTime * flightTime) / flightTime;
+    this.fireworkRockets.push({
+      x: startX,
+      y: startY,
+      vx: vx0,
+      vy: vy0,
+      gravity: gRocket,
+      trail: [{ x: startX, y: startY }],
+      trailAcc: 0,
+      color: themedFw.primary,
+      secondaryColor: themedFw.secondary,
+      style: themedFw.style,
+      life: 0,
+      flightTime,
+      smokeAcc: 0,
+      sparkAcc: 0,
+    });
+    this.audio.playFireworkLaunch();
+    this.nyeCheerTimer = 1.6;
+  }
+
+  private spawnNyeConfettiBurst(count: number) {
+    const effMode = this.getEffectiveEventMode();
+    const palette =
+      effMode === 3
+        ? ['#DC2626', '#16A34A', '#FFD166', '#FFFFFF', '#FDE68A']
+        : effMode === 4
+          ? ['#A855F7', '#EC4899', '#38BDF8', '#FDE047', '#FFFFFF']
+          : ['#FFD166', '#FFF8DC', '#E2E8F0', '#F59E0B', '#38BDF8', '#FFFFFF'];
+    const cap = this.batterySaverActive ? Math.floor(count * 0.5) : count;
+    for (let i = 0; i < cap; i++) {
+      this.nyeConfetti.push({
+        x: Math.random() * this.w,
+        y: -10 * this.d - Math.random() * this.h * 0.25,
+        vx: (Math.random() - 0.5) * 58 * this.d,
+        vy: (36 + Math.random() * 68) * this.d,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 7,
+        color: palette[i % palette.length],
+        size: (3 + Math.random() * 3.5) * this.d,
+        life: 0,
+        maxLife: 4.5 + Math.random() * 3.5,
+      });
+    }
+  }
+
+  private updateFestiveEvents(dt: number) {
+    if (this.w === 0 || this.h === 0) return;
+
+    // Auto-trigger real New Year's Eve countdown on Dec 31 at 23:59:50
+    if (this.eventAutoNye && this.nyePhase === 'idle') {
+      const now = new Date();
+      if (
+        now.getMonth() === 11 &&
+        now.getDate() === 31 &&
+        now.getHours() === 23 &&
+        now.getMinutes() === 59 &&
+        now.getSeconds() >= 50 &&
+        this.nyeAutoFiredYear !== now.getFullYear()
+      ) {
+        this.nyeAutoFiredYear = now.getFullYear();
+        this.startNyeShow(true);
+      }
+    }
+
+    if (this.nyeCheerTimer > 0) this.nyeCheerTimer = Math.max(0, this.nyeCheerTimer - dt);
+    if (this.nyeBannerTimer > 0) this.nyeBannerTimer = Math.max(0, this.nyeBannerTimer - dt);
+
+    // Animate spectators walking in from left/right edges, settling into cozy seats, or walking back out
+    const effMode = this.getEffectiveEventMode();
+    const keepSpectators = this.nyePhase !== 'idle' || effMode === 2 || effMode === 3 || effMode === 4;
+    if (keepSpectators && this.nyeSpectators.length === 0) {
+      this.spawnNyeSpectators(false);
+    }
+    for (let i = this.nyeSpectators.length - 1; i >= 0; i--) {
+      const s = this.nyeSpectators[i];
+      if (!keepSpectators && s.state !== 'leaving') {
+        s.state = 'leaving';
+        s.walkDir = s.xRatio < 0.5 ? -1 : 1;
+      }
+      if (s.state === 'waiting') {
+        s.startDelay -= dt;
+        if (s.startDelay <= 0) {
+          s.state = 'walking';
+        }
+      } else if (s.state === 'walking') {
+        const diff = s.targetXRatio - s.xRatio;
+        const step = s.walkSpeed * dt;
+        s.walkPhase += dt * (8.5 + s.walkSpeed * 18);
+        s.walkDir = diff >= 0 ? 1 : -1;
+        // Soft snow puffs at walking boots
+        if (!this.batterySaverActive) {
+          s.stepPuffCd -= dt;
+          if (s.stepPuffCd <= 0 && s.xRatio > 0.01 && s.xRatio < 0.99 && this.chairSnowDrops.length < 70) {
+            s.stepPuffCd = 0.24 + Math.random() * 0.14;
+            const sx = s.xRatio * this.w;
+            const sy = this.h - 4 * this.d - this.pileAt(sx) + s.depthY * this.d;
+            this.chairSnowDrops.push({
+              x: sx,
+              y: sy,
+              vx: -s.walkDir * (14 + Math.random() * 14) * this.d,
+              vy: -(16 + Math.random() * 16) * this.d,
+              r: (1.0 + Math.random() * 1.1) * this.d,
+              life: 0,
+              maxLife: 0.34,
+            });
+          }
+        }
+        if (Math.abs(diff) <= step) {
+          s.xRatio = s.targetXRatio;
+          s.state = 'seated';
+        } else {
+          s.xRatio += Math.sign(diff) * step;
+        }
+      } else if (s.state === 'seated') {
+        s.seatBlend = Math.min(1, s.seatBlend + dt * 2.2);
+      } else if (s.state === 'leaving') {
+        if (s.seatBlend > 0) {
+          s.seatBlend = Math.max(0, s.seatBlend - dt * 2.8);
+        } else {
+          s.walkPhase += dt * 11;
+          s.xRatio += s.walkDir * (s.walkSpeed * 1.15) * dt;
+          if (s.xRatio < -0.12 || s.xRatio > 1.12) {
+            this.nyeSpectators.splice(i, 1);
+          }
+        }
+      }
+    }
+
+    if (this.nyePhase === 'countdown') {
+      this.nyeTimer -= dt;
+      const secLeft = Math.ceil(this.nyeTimer);
+      if (secLeft < this.nyeLastSec && secLeft >= 1) {
+        this.nyeLastSec = secLeft;
+        this.nyeCheerTimer = 0.7;
+      }
+      if (this.nyeTimer <= 0) {
+        this.nyePhase = 'show';
+        this.nyeTimer = this.nyeShowDuration;
+        this.nyeBannerTimer = 6.5;
+        this.nyeSalvoTimer = 0.05;
+        this.spawnNyeConfettiBurst(90);
+        // Opening grand salvo
+        this.launchShowFirework(this.w * 0.25, 0.20);
+        this.launchShowFirework(this.w * 0.50, 0.14);
+        this.launchShowFirework(this.w * 0.75, 0.20);
+      }
+    } else if (this.nyePhase === 'show') {
+      this.nyeTimer -= dt;
+      this.nyeSalvoTimer -= dt;
+      if (this.nyeSalvoTimer <= 0) {
+        const isSaver = this.batterySaverActive;
+        const count = isSaver ? 1 : this.nyeTimer < 6 ? 3 : Math.random() < 0.55 ? 2 : 1;
+        for (let k = 0; k < count; k++) {
+          const lx = (0.14 + Math.random() * 0.72) * this.w;
+          const ly = 0.12 + Math.random() * 0.24;
+          this.launchShowFirework(lx, ly);
+        }
+        if (Math.random() < 0.35) this.spawnNyeConfettiBurst(20);
+        this.nyeSalvoTimer = isSaver ? 1.55 : this.nyeTimer < 6 ? 0.58 : 0.78 + Math.random() * 0.65;
+      }
+      if (this.nyeTimer <= 0) {
+        this.nyePhase = 'idle';
+      }
+    } else if (effMode === 2 || effMode === 4) {
+      // Gentle rhythmic fireworks in one-click NYE or Gala mode
+      this.galaFireworkTimer -= dt;
+      if (this.galaFireworkTimer <= 0) {
+        const lx = (0.16 + Math.random() * 0.68) * this.w;
+        const ly = 0.13 + Math.random() * 0.22;
+        this.launchShowFirework(lx, ly);
+        if (!this.batterySaverActive && Math.random() < 0.4) {
+          this.launchShowFirework((0.16 + Math.random() * 0.68) * this.w, 0.16 + Math.random() * 0.2);
+        }
+        this.galaFireworkTimer = this.batterySaverActive ? 5.2 : effMode === 2 ? 2.6 + Math.random() * 2.0 : 3.4 + Math.random() * 2.4;
+      }
+    }
+
+    // Update falling confetti
+    for (let i = this.nyeConfetti.length - 1; i >= 0; i--) {
+      const cf = this.nyeConfetti[i];
+      cf.life += dt;
+      cf.x += (cf.vx + Math.sin(this.t * 3.2 + i) * 20 * this.d) * dt;
+      cf.y += cf.vy * dt;
+      cf.rot += cf.vrot * dt;
+      if (cf.life >= cf.maxLife || cf.y > this.h + 16 * this.d) {
+        this.nyeConfetti.splice(i, 1);
+      }
+    }
+  }
+
+  private drawFestiveGarland(c: CanvasRenderingContext2D) {
+    const effMode = this.getEffectiveEventMode();
+    if (effMode !== 2 && effMode !== 3 && effMode !== 4 && this.nyePhase === 'idle') return;
+    const d = this.d;
+    const colors =
+      effMode === 3
+        ? ['#EF4444', '#FBBF24', '#22C55E', '#FFFBEB']
+        : ['#FFD166', '#FFFFFF', '#60D5FF', '#F9A8D4'];
+    const span = Math.min(this.w * 0.46, 260 * d);
+    const bulbs = this.batterySaverActive ? 7 : 10;
+
+    c.save();
+    for (const side of [-1, 1]) {
+      const x0 = side < 0 ? 0 : this.w;
+      const x1 = side < 0 ? span : this.w - span;
+      const y0 = 6 * d;
+      const y1 = 2 * d;
+      const cx = (x0 + x1) * 0.5;
+      const cy = 44 * d;
+
+      c.strokeStyle = 'rgba(20, 32, 34, 0.72)';
+      c.lineWidth = 1.6 * d;
+      c.beginPath();
+      c.moveTo(x0, y0);
+      c.quadraticCurveTo(cx, cy, x1, y1);
+      c.stroke();
+
+      for (let i = 1; i < bulbs; i++) {
+        const u = i / bulbs;
+        const bx = (1 - u) * (1 - u) * x0 + 2 * (1 - u) * u * cx + u * u * x1;
+        const by = (1 - u) * (1 - u) * y0 + 2 * (1 - u) * u * cy + u * u * y1;
+        const tw = 0.55 + 0.45 * Math.sin(this.t * 3.8 + i * 1.4 + side);
+        const col = colors[i % colors.length];
+        if (!this.batterySaverActive) {
+          c.fillStyle = col;
+          c.globalAlpha = 0.28 * tw;
+          c.beginPath();
+          c.arc(bx, by + 2.5 * d, 7.5 * d, 0, Math.PI * 2);
+          c.fill();
+        }
+        c.globalAlpha = 0.78 + 0.22 * tw;
+        c.fillStyle = col;
+        c.beginPath();
+        c.arc(bx, by + 2.5 * d, 2.7 * d, 0, Math.PI * 2);
+        c.fill();
+      }
+      c.globalAlpha = 1;
+    }
+    c.restore();
+  }
+
+  private drawNyeSpectators(c: CanvasRenderingContext2D) {
+    if (this.nyeSpectators.length === 0) return;
+    const d = this.d;
+    const effMode = this.getEffectiveEventMode();
+    const cheering = this.nyeCheerTimer > 0 || this.nyePhase === 'show';
+
+    c.save();
+    for (const s of this.nyeSpectators) {
+      if (s.state === 'waiting') continue;
+      if (s.xRatio < -0.09 || s.xRatio > 1.09) continue;
+
+      const outfit = this.getThemedSpectatorOutfit(s.style, effMode);
+      const px = s.xRatio * this.w;
+      const groundY = this.h - 4 * d - this.pileAt(px) + s.depthY * d;
+      const sc = s.scale * Math.max(0.74, Math.min(1.26, this.elfScale)) * d;
+      const isWalking = s.state === 'walking' || (s.state === 'leaving' && s.seatBlend <= 0.05);
+      const faceDir = isWalking ? s.walkDir : s.dir;
+      const seatT = s.seatBlend; // 0 = standing/walking, 1 = comfortably seated
+      const walkBob = isWalking ? Math.abs(Math.sin(s.walkPhase)) * 2.5 : 0;
+      const cheerBob = seatT > 0.7 ? Math.abs(Math.sin(this.t * (cheering ? 7.5 : 2.6) + s.phase)) * (cheering ? 2.4 : 0.7) : 0;
+
+      c.save();
+      c.translate(px, groundY);
+      c.scale(sc, sc);
+
+      // Soft contact shadow on snow
+      c.fillStyle = 'rgba(15, 23, 42, 0.28)';
+      c.beginPath();
+      c.ellipse(0, 1.5, s.seat === 'chair' && seatT > 0.2 ? 11.5 : 9.2, 3.1, 0, 0, Math.PI * 2);
+      c.fill();
+
+      // Folding wooden alpine chair unfolds cleanly as the elf sits down!
+      let seatOffsetY = 0;
+      if (s.seat === 'chair' && seatT > 0.04) {
+        c.save();
+        c.globalAlpha = Math.min(1, seatT * 1.4);
+        c.scale(0.55 + 0.45 * seatT, 0.65 + 0.35 * seatT);
+        c.strokeStyle = '#78350F';
+        c.lineWidth = 2.2;
+        c.lineCap = 'round';
+        c.beginPath();
+        c.moveTo(-8, 1);
+        c.lineTo(7, -11);
+        c.moveTo(8, 1);
+        c.lineTo(-7, -11);
+        c.moveTo(-faceDir * 7.5, -11);
+        c.lineTo(-faceDir * 9.5, -24);
+        c.stroke();
+        c.fillStyle = effMode === 2 ? '#1E293B' : effMode === 4 ? '#581C87' : '#991B1B';
+        c.beginPath();
+        c.roundRect(-faceDir * 10.5 - 2.5, -24.5, 5, 8, 1.5);
+        c.fill();
+        c.strokeStyle = '#FCD34D';
+        c.lineWidth = 0.8;
+        c.stroke();
+        c.fillStyle = '#92400E';
+        c.beginPath();
+        c.roundRect(-9.5, -12, 19, 3.2, 1.2);
+        c.fill();
+        c.fillStyle = effMode === 2 ? '#D97706' : effMode === 4 ? '#A855F7' : '#B91C1C';
+        c.beginPath();
+        c.roundRect(-8.5, -13.6, 17, 2.4, 1);
+        c.fill();
+        c.restore();
+        seatOffsetY = -11.5 * seatT;
+      } else if (s.seat === 'ground' && seatT > 0.2) {
+        seatOffsetY = 2.0 * seatT;
+      }
+
+      // Legs & cozy boots (walking stride OR seated dangle/outstretched)
+      const standHipY = -10.5;
+      const bodyOffsetY = seatOffsetY + standHipY * (1 - seatT) - walkBob - cheerBob * 0.45;
+      c.save();
+      c.translate(0, bodyOffsetY);
+      c.strokeStyle = '#1E293B';
+      c.lineWidth = 3.8;
+      c.lineCap = 'round';
+      if (isWalking) {
+        const stride = Math.sin(s.walkPhase) * 5.2;
+        c.beginPath();
+        c.moveTo(-1.5, -1);
+        c.lineTo(-stride, 9.2);
+        c.moveTo(1.5, -1);
+        c.lineTo(stride, 9.2);
+        c.stroke();
+        c.fillStyle = '#451A03';
+        c.beginPath();
+        c.ellipse(-stride + faceDir * 1.4, 10.0, 3.2, 2.0, 0, 0, Math.PI * 2);
+        c.ellipse(stride + faceDir * 1.4, 10.0, 3.2, 2.0, 0, 0, Math.PI * 2);
+        c.fill();
+      } else if (s.seat === 'chair') {
+        const kick = Math.sin(this.t * (cheering ? 8 : 3) + s.phase) * (cheering ? 2.2 : 0.7);
+        c.beginPath();
+        c.moveTo(-3.2, 0);
+        c.lineTo(faceDir * 5 + kick * 0.4, 8.2);
+        c.moveTo(3.2, -0.5);
+        c.lineTo(faceDir * 7 - kick * 0.4, 8.5);
+        c.stroke();
+        c.fillStyle = '#451A03';
+        c.beginPath();
+        c.ellipse(faceDir * 5.8 + kick * 0.4, 8.8, 3.2, 2.1, 0, 0, Math.PI * 2);
+        c.ellipse(faceDir * 7.8 - kick * 0.4, 9.1, 3.2, 2.1, 0, 0, Math.PI * 2);
+        c.fill();
+      } else {
+        c.beginPath();
+        c.moveTo(-3, -2.5);
+        c.lineTo(faceDir * 8.5, -1.6);
+        c.moveTo(3, -2.5);
+        c.lineTo(faceDir * 10.5, -0.8);
+        c.stroke();
+        c.fillStyle = '#451A03';
+        c.beginPath();
+        c.ellipse(faceDir * 9.2, -2.2, 2.8, 3.4, faceDir * 0.3, 0, Math.PI * 2);
+        c.ellipse(faceDir * 11.4, -1.3, 2.8, 3.4, faceDir * 0.3, 0, Math.PI * 2);
+        c.fill();
+      }
+
+      // Themed torso + belt + scarf + optional golden bow tie
+      c.fillStyle = outfit.tunic;
+      c.beginPath();
+      c.roundRect(-6.8, -14.5, 13.6, 13.5, 4.5);
+      c.fill();
+      c.fillStyle = outfit.belt;
+      c.fillRect(-6.6, -6.5, 13.2, 2.2);
+      c.fillStyle = outfit.scarf;
+      c.beginPath();
+      c.roundRect(-5.8, -15.8, 11.6, 3.2, 1.5);
+      c.fill();
+      if (outfit.bowtie) {
+        c.fillStyle = '#FCD34D';
+        c.beginPath();
+        c.moveTo(0, -12.6);
+        c.lineTo(-2.8, -14.0);
+        c.lineTo(-2.8, -11.2);
+        c.closePath();
+        c.moveTo(0, -12.6);
+        c.lineTo(2.8, -14.0);
+        c.lineTo(2.8, -11.2);
+        c.closePath();
+        c.fill();
+      }
+
+      // Arms (swinging while walking, OR festive prop while seated!)
+      if (isWalking) {
+        const armSw = Math.sin(s.walkPhase) * 4.5;
+        c.strokeStyle = outfit.tunic;
+        c.lineWidth = 2.8;
+        c.beginPath();
+        c.moveTo(-4.8, -12.2);
+        c.lineTo(-4.8 + armSw, -5.2);
+        c.moveTo(4.8, -12.2);
+        c.lineTo(4.8 - armSw, -5.2);
+        c.stroke();
+        c.fillStyle = outfit.belt;
+        c.beginPath();
+        c.arc(-4.8 + armSw, -4.8, 1.7, 0, Math.PI * 2);
+        c.arc(4.8 - armSw, -4.8, 1.7, 0, Math.PI * 2);
+        c.fill();
+      } else {
+        const armWave = Math.sin(this.t * (cheering ? 12 : 4) + s.phase) * 0.28;
+        if (s.prop === 'sparkler') {
+          const hx = faceDir * 9.8;
+          const hy = -22.5 + Math.sin(this.t * 6 + s.phase) * 2.2;
+          c.strokeStyle = outfit.tunic;
+          c.lineWidth = 3.0;
+          c.beginPath();
+          c.moveTo(faceDir * 5.2, -13);
+          c.lineTo(hx, hy + 5.5);
+          c.stroke();
+          c.strokeStyle = '#94A3B8';
+          c.lineWidth = 1.0;
+          c.beginPath();
+          c.moveTo(hx, hy + 5.5);
+          c.lineTo(hx + faceDir * 2.5, hy - 3.5);
+          c.stroke();
+          const sx = hx + faceDir * 2.5;
+          const sy = hy - 3.5;
+          const sr = 2.6 + Math.sin(this.t * 28 + s.phase) * 1.1;
+          c.fillStyle = '#FEF08A';
+          c.beginPath();
+          c.arc(sx, sy, sr, 0, Math.PI * 2);
+          c.fill();
+          c.strokeStyle = '#FFFFFF';
+          c.lineWidth = 0.9;
+          for (let r = 0; r < 6; r++) {
+            const ang = this.t * 6 + (r * Math.PI) / 3;
+            c.beginPath();
+            c.moveTo(sx, sy);
+            c.lineTo(sx + Math.cos(ang) * (sr + 2.8), sy + Math.sin(ang) * (sr + 2.8));
+            c.stroke();
+          }
+        } else if (s.prop === 'cocoa') {
+          c.strokeStyle = outfit.tunic;
+          c.lineWidth = 2.8;
+          c.beginPath();
+          c.moveTo(-4.8, -12.5);
+          c.lineTo(faceDir * 1.2, -10.2);
+          c.moveTo(4.8, -12.5);
+          c.lineTo(faceDir * 3.8, -10.2);
+          c.stroke();
+          c.fillStyle = effMode === 2 ? '#D97706' : effMode === 4 ? '#9333EA' : '#DC2626';
+          c.beginPath();
+          c.roundRect(faceDir * 2.2 - 2.3, -13.2, 4.6, 4.8, 0.9);
+          c.fill();
+          c.fillStyle = '#FFFFFF';
+          c.fillRect(faceDir * 2.2 - 1.9, -13.6, 3.8, 1.1);
+        } else {
+          c.strokeStyle = outfit.tunic;
+          c.lineWidth = 2.8;
+          c.beginPath();
+          c.moveTo(-5.2, -13.2);
+          c.lineTo(-8.5, -21 - (cheering ? 2.5 : 0) + armWave * 6);
+          c.moveTo(5.2, -13.2);
+          c.lineTo(8.5, -21 - (cheering ? 2.5 : 0) - armWave * 6);
+          c.stroke();
+          c.fillStyle = outfit.belt;
+          c.beginPath();
+          c.arc(-8.5, -21.5 - (cheering ? 2.5 : 0) + armWave * 6, 1.9, 0, Math.PI * 2);
+          c.arc(8.5, -21.5 - (cheering ? 2.5 : 0) - armWave * 6, 1.9, 0, Math.PI * 2);
+          c.fill();
+        }
+      }
+
+      // Head tilted upward when seated watching fireworks, level when walking in
+      c.save();
+      c.translate(0, -19.8);
+      c.rotate(isWalking ? faceDir * 0.04 : -faceDir * 0.22);
+      c.fillStyle = ELF_SPECS[s.style % ELF_SPECS.length].skin;
+      c.beginPath();
+      c.arc(0, 0, 5.4, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = 'rgba(244, 114, 134, 0.5)';
+      c.beginPath();
+      c.arc(-2.6, 1.2, 1.1, 0, Math.PI * 2);
+      c.arc(2.6, 1.2, 1.1, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = '#0F172A';
+      c.beginPath();
+      c.arc(isWalking ? faceDir * 1.4 - 1.2 : -1.8, isWalking ? -0.4 : -1.5, 0.9, 0, Math.PI * 2);
+      c.arc(isWalking ? faceDir * 1.4 + 1.2 : 1.8, isWalking ? -0.4 : -1.5, 0.9, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = '#7C2D12';
+      c.beginPath();
+      c.arc(0, 1.6, !isWalking && cheering ? 1.4 : 1.0, 0, Math.PI * 2);
+      c.fill();
+
+      // Themed hat (party cone hat OR classic elf hat)
+      if (s.partyHat) {
+        c.fillStyle = outfit.partyHatColor;
+        c.beginPath();
+        c.moveTo(-5.2, -3.5);
+        c.lineTo(5.2, -3.5);
+        c.lineTo(0, -15.5);
+        c.closePath();
+        c.fill();
+        c.strokeStyle = outfit.partyStripe;
+        c.lineWidth = 1.0;
+        c.beginPath();
+        c.moveTo(-3.4, -7.2);
+        c.lineTo(3.4, -7.2);
+        c.moveTo(-1.8, -11.2);
+        c.lineTo(1.8, -11.2);
+        c.stroke();
+        c.fillStyle = '#FFFFFF';
+        c.beginPath();
+        c.arc(0, -16, 1.9, 0, Math.PI * 2);
+        c.fill();
+      } else {
+        c.fillStyle = outfit.hat;
+        c.beginPath();
+        c.moveTo(-5.6, -3.5);
+        c.lineTo(5.6, -3.5);
+        c.quadraticCurveTo(1.5, -10.5, -faceDir * 3.8, -13.2);
+        c.quadraticCurveTo(-3.5, -9.5, -5.6, -3.5);
+        c.closePath();
+        c.fill();
+        c.fillStyle = outfit.trim;
+        c.beginPath();
+        c.roundRect(-6, -4.6, 12, 2.3, 1.1);
+        c.fill();
+        c.beginPath();
+        c.arc(-faceDir * 3.8, -13.4, 1.7, 0, Math.PI * 2);
+        c.fill();
+      }
+      c.restore();
+
+      c.restore();
+      c.restore();
+    }
+    c.restore();
+  }
+
+  private drawNyeOverlay(c: CanvasRenderingContext2D) {
+    const d = this.d;
+
+    // Falling golden confetti
+    if (this.nyeConfetti.length > 0) {
+      c.save();
+      for (const cf of this.nyeConfetti) {
+        const a = Math.max(0, 1 - cf.life / cf.maxLife);
+        c.save();
+        c.globalAlpha = a * 0.92;
+        c.translate(cf.x, cf.y);
+        c.rotate(cf.rot);
+        c.fillStyle = cf.color;
+        c.fillRect(-cf.size * 0.5, -cf.size * 0.25, cf.size, cf.size * 0.5);
+        c.restore();
+      }
+      c.restore();
+    }
+
+    // Countdown number (10 .. 1)
+    if (this.nyePhase === 'countdown') {
+      const sec = Math.max(1, Math.ceil(this.nyeTimer));
+      const frac = this.nyeTimer - Math.floor(this.nyeTimer);
+      const pop = 1 + Math.pow(frac, 2.2) * 0.28;
+      const cx = this.w * 0.5;
+      const cy = this.h * 0.30;
+
+      c.save();
+      c.translate(cx, cy);
+      c.scale(pop, pop);
+
+      const g = c.createRadialGradient(0, 0, 8 * d, 0, 0, 66 * d);
+      g.addColorStop(0, 'rgba(255, 224, 120, 0.38)');
+      g.addColorStop(1, 'rgba(255, 224, 120, 0)');
+      c.fillStyle = g;
+      c.beginPath();
+      c.arc(0, 0, 66 * d, 0, Math.PI * 2);
+      c.fill();
+
+      c.strokeStyle = 'rgba(255, 217, 125, 0.72)';
+      c.lineWidth = 3 * d;
+      c.beginPath();
+      c.arc(0, 0, 44 * d, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * frac);
+      c.stroke();
+
+      c.font = `800 ${Math.round(52 * d)}px system-ui, -apple-system, sans-serif`;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillStyle = '#FFF8DC';
+      c.shadowColor = 'rgba(245, 158, 11, 0.85)';
+      c.shadowBlur = 18 * d;
+      c.fillText(String(sec), 0, 2 * d);
+      c.restore();
+    } else if (this.nyeBannerTimer > 0) {
+      const fade = Math.min(1, this.nyeBannerTimer / 1.2);
+      const cx = this.w * 0.5;
+      const cy = this.h * 0.28;
+      const year = new Date().getFullYear();
+
+      c.save();
+      c.globalAlpha = fade;
+      c.translate(cx, cy);
+      const pulse = 1 + Math.sin(this.t * 5) * 0.04;
+      c.scale(pulse, pulse);
+      c.font = `800 ${Math.round(Math.min(44 * d, this.w * 0.095))}px system-ui, -apple-system, sans-serif`;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.shadowColor = 'rgba(245, 158, 11, 0.9)';
+      c.shadowBlur = 22 * d;
+      c.fillStyle = '#FFE39A';
+      c.fillText('Bonne Année !', 0, -10 * d);
+      c.font = `700 ${Math.round(Math.min(26 * d, this.w * 0.06))}px system-ui, -apple-system, sans-serif`;
+      c.fillStyle = '#FFFFFF';
+      c.fillText(`${year}`, 0, 22 * d);
+      c.restore();
+    }
   }
 }

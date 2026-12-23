@@ -96,10 +96,14 @@ export interface CozySettings {
   elf_speed: number;
   elf_size: number;
 
-  // Télésiège alpin
+  // Télésiège alpin & télécabines
   chairlift_on: boolean;
   chairlift_freq: number;
   chairlift_dir: number;
+  chairlift_vehicle: number; // 0 = mélange, 1 = télésièges seuls, 2 = télécabines seules
+  chairlift_height: number; // 10..65 (% depuis le haut)
+  chairlift_size: number; // 60..160 (% taille)
+  chairlift_snowboard_pct: number; // 0..100 (% snowboarders)
 
   // Père Noël
   santa_on: boolean;
@@ -135,6 +139,14 @@ export interface CozySettings {
   tilt_ledge: boolean;
   tilt_sens: number;
   sim_tilt: number;
+
+  // Événements & modes de fête
+  event_mode: number; // 0 = auto calendrier, 1 = normal, 2 = Réveillon/Nouvel An, 3 = Fête de Noël, 4 = Nuit de gala
+  event_auto_nye: boolean;
+
+  // Mode économie de batterie
+  battery_saver_mode: number; // 0 = auto, 1 = toujours actif, 2 = désactivé
+  battery_saver_threshold: number; // 10..50 (%)
 }
 
 export interface CozyTriggers {
@@ -142,6 +154,7 @@ export interface CozyTriggers {
   call_santa: number;
   call_elves: number;
   call_shake: number;
+  call_nye_show: number;
 }
 
 export interface StarColorOption {
@@ -381,6 +394,10 @@ export const DEFAULT_SETTINGS: CozySettings = {
   chairlift_on: true,
   chairlift_freq: 2,
   chairlift_dir: 2,
+  chairlift_vehicle: 0,
+  chairlift_height: 15,
+  chairlift_size: 100,
+  chairlift_snowboard_pct: 42,
 
   santa_on: true,
   bell_on: true,
@@ -412,6 +429,12 @@ export const DEFAULT_SETTINGS: CozySettings = {
   tilt_ledge: false,
   tilt_sens: 30,
   sim_tilt: 0,
+
+  event_mode: 0,
+  event_auto_nye: true,
+
+  battery_saver_mode: 0,
+  battery_saver_threshold: 20,
 };
 
 export const PLOW_PALETTE = [

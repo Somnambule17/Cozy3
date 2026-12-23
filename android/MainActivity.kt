@@ -6,6 +6,7 @@ import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -28,7 +29,9 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.ExifInterface
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Bundle
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.provider.Settings
@@ -398,6 +401,40 @@ class MainActivity : Activity() {
         uiRefreshers.add {
             val v = sp.getInt(key, def).coerceIn(0, maxV)
             if (seek.progress != v) seek.progress = v
+            label.text = title + " : " + fmt(v)
+        }
+        card.addView(label, lp(10, 0))
+        card.addView(seek, lp(2, 2))
+    }
+
+    private fun sliderRange(
+        card: LinearLayout, title: String, key: String, def: Int, minV: Int, maxV: Int,
+        fmt: (Int) -> String
+    ) {
+        val sp = getSharedPreferences("cozy", MODE_PRIVATE)
+        val label = TextView(this)
+        label.textSize = 14f
+        label.setTextColor(cText)
+        val seek = SeekBar(this)
+        seek.max = maxV - minV
+        val initVal = sp.getInt(key, def).coerceIn(minV, maxV)
+        seek.progress = initVal - minV
+        seek.progressTintList = ColorStateList.valueOf(cGold)
+        seek.thumbTintList = ColorStateList.valueOf(cGold)
+        seek.progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#44FFFFFF"))
+        label.text = title + " : " + fmt(initVal)
+        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar?, p: Int, fromUser: Boolean) {
+                val realV = minV + p
+                label.text = title + " : " + fmt(realV)
+                if (fromUser) sp.edit().putInt(key, realV).apply()
+            }
+            override fun onStartTrackingTouch(bar: SeekBar?) {}
+            override fun onStopTrackingTouch(bar: SeekBar?) {}
+        })
+        uiRefreshers.add {
+            val v = sp.getInt(key, def).coerceIn(minV, maxV)
+            if (seek.progress != v - minV) seek.progress = v - minV
             label.text = title + " : " + fmt(v)
         }
         card.addView(label, lp(10, 0))
@@ -1947,17 +1984,26 @@ class MainActivity : Activity() {
         }
         note(cElves, "Ils lancent des boules de neige, sculptent un bonhomme, poussent le bonhomme, pêchent sur glace, font un feu de camp ou patinent sur glace avec pirouettes, dérapages et glissades du bonhomme !")
 
-        // Télésiège alpin en haut de l'écran
-        val cChairlift = card(col, "chairlift", "persos", "🚠 Télésiège alpin", "telesiege ski lunettes lutins haut cable chocolat chaud", false, "chairlift_on", true)
+        // Télésiège alpin & télécabines en haut de l'écran
+        val cChairlift = card(col, "chairlift", "persos", "🚠 Télésiège & télécabines", "telesiege telecabine cabine ski snowboard lunettes lutins haut cable hauteur taille chocolat chaud", false, "chairlift_on", true)
+        val chairVehLbl = TextView(this)
+        chairVehLbl.text = "Type de véhicules"
+        chairVehLbl.textSize = 15f
+        chairVehLbl.setTextColor(cText)
+        cChairlift.addView(chairVehLbl, lp(8, 4))
+        choiceGrid(cChairlift, "chairlift_vehicle", arrayOf("Mélange", "Télésièges seuls", "Télécabines seules"), 0, 3)
         val chairFreqLabels = arrayOf("Très rare", "Rare", "Normale", "Fréquente", "En continu")
         slider(cChairlift, "Fréquence de passage", "chairlift_freq", 2, 4) { chairFreqLabels.getOrElse(it) { "Normale" } }
+        sliderRange(cChairlift, "Hauteur du câble", "chairlift_height", 15, 10, 65) { "$it %" }
+        sliderRange(cChairlift, "Taille des cabines / sièges", "chairlift_size", 100, 60, 160) { "$it %" }
+        slider(cChairlift, "Mélange skieurs / snowboarders", "chairlift_snowboard_pct", 42, 100) { "${100 - it} % ski · $it % surf" }
         val chairDirLbl = TextView(this)
         chairDirLbl.text = "Sens de circulation"
         chairDirLbl.textSize = 15f
         chairDirLbl.setTextColor(cText)
         cChairlift.addView(chairDirLbl, lp(8, 4))
         choiceGrid(cChairlift, "chairlift_dir", arrayOf("Gauche → Droite", "Droite → Gauche", "Les deux"), 2, 2)
-        note(cChairlift, "Les lutins skieurs traversent le haut de l'écran sur un télésiège légèrement balancé au vent, avec skis suspendus, lunettes colorées, buée froide et chocolat chaud. Touche un siège pour le balancer !")
+        note(cChairlift, "Les lutins skieurs (avec bâtons animés) et snowboarders traversent en télésiège ou en télécabines éclairées. Touche une cabine ou un siège pour les décrocher !")
 
         // Pere Noel & 15 Cloches / Grelots / Boules
         val cSanta = card(col, "santa", "persos", "🎅 Le Père Noël & cloche", "pere noel traineau rennes cadeaux cloche boule son audio carillon grelots", false, "santa_on", true)
@@ -2177,6 +2223,78 @@ class MainActivity : Activity() {
             cTilt,
             "Penche ton téléphone vers la droite ou vers la gauche : la neige glisse et s'entasse dans le coin le plus bas, et le bonhomme de neige roule. Quand il s'arrête, il garde sa nouvelle position même si tu redresses le téléphone."
         )
+
+        // Événements automatiques & Modes de fête
+        val cEvents = card(col, "events", "ambiance", "🎆 Événements & modes de fête", "evenements fete reveillon nouvel an minuit feu artifice compte rebours noel gala lutins chaises", false)
+        toggle(cEvents, "Déclenchement auto du Réveillon (31 déc. → 1er janv.)", "event_auto_nye", true)
+        val evModeLbl = TextView(this)
+        evModeLbl.text = "Mode de fête (en 1 clic)"
+        evModeLbl.textSize = 15f
+        evModeLbl.setTextColor(cText)
+        cEvents.addView(evModeLbl, lp(8, 4))
+        choiceGrid(
+            cEvents,
+            "event_mode",
+            arrayOf("Auto (calendrier)", "Normal", "Réveillon / Nouvel An", "Fête de Noël", "Nuit de gala"),
+            0,
+            2
+        )
+        button(cEvents, "🎆 Lancer le compte à rebours (10 s)", Color.parseColor("#D97706")) {
+            sp.edit().putLong("call_nye_show", System.currentTimeMillis()).apply()
+            Toast.makeText(this, "Retourne sur l'écran d'accueil pour voir les lutins et le feu d'artifice !", Toast.LENGTH_SHORT).show()
+        }
+        note(cEvents, "Pour le Réveillon (ou via le bouton ci-dessus), les lutins s'installent sur des chaises pliantes ou sur la neige avec cierges magiques et regardent le compte à rebours puis le grand feu d'artifice de minuit.")
+
+        // Mode économie de batterie (détection auto du système + seuil)
+        val cBattery = card(col, "battery", "effets", "🔋 Économie de batterie", "batterie economie energie performance fps seuil faible automatique systeme", false)
+        val batStatusTv = TextView(this)
+        batStatusTv.textSize = 13.5f
+        batStatusTv.setPadding(dp(12), dp(8), dp(12), dp(8))
+        val batBg = GradientDrawable().apply {
+            cornerRadius = dp(12).toFloat()
+            setColor(Color.argb(38, 16, 185, 129))
+            setStroke(dp(1), Color.argb(90, 52, 211, 153))
+        }
+        batStatusTv.background = batBg
+        val refreshBatTv = {
+            var sysSave = false
+            try {
+                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                sysSave = pm?.isPowerSaveMode == true
+            } catch (_: Throwable) {}
+            var lvlPct = -1
+            var charging = false
+            try {
+                val bi = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                if (bi != null) {
+                    val lvl = bi.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                    val sc = bi.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+                    if (lvl >= 0 && sc > 0) lvlPct = ((lvl * 100f) / sc).toInt().coerceIn(0, 100)
+                    val st = bi.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                    charging = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL
+                }
+            } catch (_: Throwable) {}
+            val mode = sp.getInt("battery_saver_mode", 0)
+            val thr = sp.getInt("battery_saver_threshold", 20)
+            val active = mode == 1 || (mode == 0 && (sysSave || (!charging && lvlPct in 0..thr)))
+            batStatusTv.setTextColor(Color.parseColor(if (active) "#FDE68A" else "#A7F3D0"))
+            batBg.setColor(if (active) Color.argb(42, 245, 158, 11) else Color.argb(34, 16, 185, 129))
+            batBg.setStroke(dp(1), if (active) Color.argb(110, 251, 191, 36) else Color.argb(85, 52, 211, 153))
+            val lvlStr = if (lvlPct >= 0) " · Batterie : $lvlPct %${if (charging) " (en charge)" else ""}" else ""
+            val sysStr = if (sysSave) " · Éco Android active" else ""
+            batStatusTv.text = (if (active) "Mode économie actif (~30 ips)" else "Fluidité normale") + lvlStr + sysStr
+        }
+        refreshBatTv()
+        uiRefreshers.add(refreshBatTv)
+        cBattery.addView(batStatusTv, lp(4, 6))
+        val batModeLbl = TextView(this)
+        batModeLbl.text = "Comportement"
+        batModeLbl.textSize = 15f
+        batModeLbl.setTextColor(cText)
+        cBattery.addView(batModeLbl, lp(6, 4))
+        choiceGrid(cBattery, "battery_saver_mode", arrayOf("Auto (système)", "Toujours actif", "Désactivé"), 0, 3)
+        sliderRange(cBattery, "Seuil de batterie faible", "battery_saver_threshold", 20, 10, 50) { "$it %" }
+        note(cBattery, "Détecte automatiquement le mode économie d'énergie Android et le niveau de batterie. Réduit la cadence (~30 ips) et allège les particules pour préserver l'autonomie.")
 
         refreshVisibility()
 
