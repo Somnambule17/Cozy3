@@ -2436,7 +2436,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               />
               <div className="mt-2.5">
                 <ActionButton
-                  label="🎆 Lancer le compte à rebours (10 s)"
+                  label="🎆 Lancer le compte à rebours (30 s)"
                   color="#D97706"
                   onClick={() => {
                     onTrigger('call_nye_show');

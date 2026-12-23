@@ -2239,7 +2239,7 @@ class MainActivity : Activity() {
             0,
             2
         )
-        button(cEvents, "🎆 Lancer le compte à rebours (10 s)", Color.parseColor("#D97706")) {
+        button(cEvents, "🎆 Lancer le compte à rebours (30 s)", Color.parseColor("#D97706")) {
             sp.edit().putLong("call_nye_show", System.currentTimeMillis()).apply()
             Toast.makeText(this, "Retourne sur l'écran d'accueil pour voir les lutins et le feu d'artifice !", Toast.LENGTH_SHORT).show()
         }

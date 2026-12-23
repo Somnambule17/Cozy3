@@ -1251,6 +1251,8 @@ export class SnowEngine {
   private nyeBannerTimer = 0;
   private nyeAutoFiredYear = -1;
   private nyeCheerTimer = 0;
+  private nyeLeaveTimer = -1;
+  private nyeDismissed = false;
   private nyeSpectators: Array<{
     xRatio: number;
     targetXRatio: number;
@@ -1688,6 +1690,8 @@ export class SnowEngine {
     this.eventAutoNye = Boolean(sp.event_auto_nye ?? true);
     if (prevEventMode !== this.eventMode) {
       if (this.eventMode === 2 || this.eventMode === 3 || this.eventMode === 4) {
+        this.nyeDismissed = false;
+        this.nyeLeaveTimer = -1;
         if (this.nyeSpectators.length === 0) this.spawnNyeSpectators(false);
         else {
           for (const s of this.nyeSpectators) {
@@ -19064,45 +19068,72 @@ export class SnowEngine {
   } {
     const base = ELF_SPECS[styleIdx % ELF_SPECS.length];
     if (effMode === 2) {
-      // Réveillon / Nouvel An : smoking noir/or, champagne, bleu nuit étoilé, bordeaux velours
+      // Réveillon / Nouvel An : 12 tenues de soirée uniques (smoking, champagne, velours, satin, argent)
       const nyeList = [
         { tunic: '#1E293B', belt: '#F59E0B', scarf: '#FEF3C7', hat: '#0F172A', trim: '#FFD166', partyHatColor: '#F59E0B', partyStripe: '#FFFBEB', bowtie: true },
         { tunic: '#B45309', belt: '#FEF3C7', scarf: '#1E293B', hat: '#D97706', trim: '#FFFFFF', partyHatColor: '#1E293B', partyStripe: '#FCD34D', bowtie: true },
         { tunic: '#1E3A8A', belt: '#FDE047', scarf: '#E0F2FE', hat: '#172554', trim: '#FDE047', partyHatColor: '#FBBF24', partyStripe: '#FFFFFF', bowtie: true },
         { tunic: '#7F1D1D', belt: '#FCD34D', scarf: '#FEF3C7', hat: '#991B1B', trim: '#FDE68A', partyHatColor: '#E2E8F0', partyStripe: '#F59E0B', bowtie: true },
         { tunic: '#334155', belt: '#E2E8F0', scarf: '#FCD34D', hat: '#1E293B', trim: '#E2E8F0', partyHatColor: '#D97706', partyStripe: '#FEF3C7', bowtie: true },
+        { tunic: '#065F46', belt: '#FCD34D', scarf: '#FEF3C7', hat: '#064E3B', trim: '#FDE047', partyHatColor: '#10B981', partyStripe: '#FEF08A', bowtie: true },
+        { tunic: '#581C87', belt: '#FDE68A', scarf: '#E2E8F0', hat: '#3B0764', trim: '#FDE047', partyHatColor: '#C084FC', partyStripe: '#FFFFFF', bowtie: true },
+        { tunic: '#E2E8F0', belt: '#0F172A', scarf: '#D97706', hat: '#CBD5E1', trim: '#0F172A', partyHatColor: '#0F172A', partyStripe: '#FFD166', bowtie: true },
+        { tunic: '#9A3412', belt: '#FDE047', scarf: '#FFEDD5', hat: '#7C2D12', trim: '#FCD34D', partyHatColor: '#FB923C', partyStripe: '#FFFBEB', bowtie: true },
+        { tunic: '#0E7490', belt: '#FDE047', scarf: '#CFFAFE', hat: '#155E75', trim: '#FFFFFF', partyHatColor: '#22D3EE', partyStripe: '#0F172A', bowtie: true },
+        { tunic: '#4C1D95', belt: '#F9A8D4', scarf: '#FEF3C7', hat: '#2E1065', trim: '#F9A8D4', partyHatColor: '#F472B6', partyStripe: '#FDE047', bowtie: true },
+        { tunic: '#27272A', belt: '#FDA4AF', scarf: '#E4E4E7', hat: '#18181B', trim: '#FDA4AF', partyHatColor: '#F43F5E', partyStripe: '#FEF3C7', bowtie: true },
       ];
       return nyeList[styleIdx % nyeList.length];
     }
     if (effMode === 3) {
-      // Fête de Noël : rouge Père Noël, vert sapin, crème fourrure, sucre d'orge
+      // Fête de Noël : 12 tenues uniques (rouge, sapin, crème, pain d'épices, houx, givré)
       const xmasList = [
         { tunic: '#DC2626', belt: '#1E293B', scarf: '#16A34A', hat: '#DC2626', trim: '#FFFFFF', partyHatColor: '#DC2626', partyStripe: '#FFFFFF', bowtie: false },
         { tunic: '#15803D', belt: '#F59E0B', scarf: '#DC2626', hat: '#15803D', trim: '#FEF3C7', partyHatColor: '#16A34A', partyStripe: '#FEF08A', bowtie: false },
         { tunic: '#B91C1C', belt: '#FCD34D', scarf: '#FFFFFF', hat: '#B91C1C', trim: '#FFFFFF', partyHatColor: '#B91C1C', partyStripe: '#FFD166', bowtie: false },
         { tunic: '#166534', belt: '#DC2626', scarf: '#FDE047', hat: '#166534', trim: '#FFFFFF', partyHatColor: '#DC2626', partyStripe: '#16A34A', bowtie: false },
         { tunic: '#991B1B', belt: '#16A34A', scarf: '#FEF3C7', hat: '#DC2626', trim: '#FDE68A', partyHatColor: '#15803D', partyStripe: '#FFFFFF', bowtie: false },
+        { tunic: '#047857', belt: '#FFFFFF', scarf: '#EF4444', hat: '#065F46', trim: '#FFFFFF', partyHatColor: '#059669', partyStripe: '#EF4444', bowtie: false },
+        { tunic: '#F8FAFC', belt: '#DC2626', scarf: '#16A34A', hat: '#DC2626', trim: '#F1F5F9', partyHatColor: '#EF4444', partyStripe: '#22C55E', bowtie: false },
+        { tunic: '#BE123C', belt: '#FDE047', scarf: '#DCFCE7', hat: '#9F1239', trim: '#FFFFFF', partyHatColor: '#E11D48', partyStripe: '#FDE047', bowtie: false },
+        { tunic: '#14532D', belt: '#FCD34D', scarf: '#FECACA', hat: '#14532D', trim: '#FDE68A', partyHatColor: '#15803D', partyStripe: '#FCD34D', bowtie: false },
+        { tunic: '#92400E', belt: '#FFFFFF', scarf: '#DC2626', hat: '#78350F', trim: '#FEF3C7', partyHatColor: '#B45309', partyStripe: '#FFFFFF', bowtie: false },
+        { tunic: '#0F766E', belt: '#DC2626', scarf: '#FFFFFF', hat: '#115E59', trim: '#E2E8F0', partyHatColor: '#14B8A6', partyStripe: '#DC2626', bowtie: false },
+        { tunic: '#701A75', belt: '#FCD34D', scarf: '#BBF7D0', hat: '#86198F', trim: '#FFFFFF', partyHatColor: '#DC2626', partyStripe: '#FEF08A', bowtie: false },
       ];
       return xmasList[styleIdx % xmasList.length];
     }
     if (effMode === 4) {
-      // Nuit de gala : violet royal, bleu saphir, rose fuchsia, turquoise velours
+      // Nuit de gala : 12 tenues uniques (violet, fuchsia, saphir, turquoise, indigo, rubis, corail)
       const galaList = [
         { tunic: '#6B21A8', belt: '#FDE047', scarf: '#F9A8D4', hat: '#581C87', trim: '#FDE047', partyHatColor: '#A855F7', partyStripe: '#FDE047', bowtie: true },
         { tunic: '#BE185D', belt: '#FBCFE8', scarf: '#E0F2FE', hat: '#9D174D', trim: '#FFFFFF', partyHatColor: '#EC4899', partyStripe: '#FFFFFF', bowtie: true },
         { tunic: '#0369A1', belt: '#FDE047', scarf: '#BAE6FD', hat: '#0C4A6E', trim: '#E0F2FE', partyHatColor: '#38BDF8', partyStripe: '#F472B6', bowtie: true },
         { tunic: '#0F766E', belt: '#E2E8F0', scarf: '#C4B5FD', hat: '#115E59', trim: '#FDE68A', partyHatColor: '#2DD4BF', partyStripe: '#FFFFFF', bowtie: true },
         { tunic: '#3730A3', belt: '#F472B6', scarf: '#E0E7FF', hat: '#312E81', trim: '#FBCFE8', partyHatColor: '#818CF8', partyStripe: '#FDE047', bowtie: true },
+        { tunic: '#9333EA', belt: '#FFFFFF', scarf: '#DDD6FE', hat: '#7E22CE', trim: '#E9D5FF', partyHatColor: '#C084FC', partyStripe: '#38BDF8', bowtie: true },
+        { tunic: '#E11D48', belt: '#FDE68A', scarf: '#FFE4E6', hat: '#9F1239', trim: '#FECDD3', partyHatColor: '#FB7185', partyStripe: '#FDE047', bowtie: true },
+        { tunic: '#0284C7', belt: '#F472B6', scarf: '#FFFFFF', hat: '#0369A1', trim: '#BAE6FD', partyHatColor: '#0EA5E9', partyStripe: '#FDE68A', bowtie: true },
+        { tunic: '#C026D3', belt: '#FDE047', scarf: '#FAE8FF', hat: '#86198F', trim: '#F5D0FE', partyHatColor: '#E879F9', partyStripe: '#FFFFFF', bowtie: true },
+        { tunic: '#EA580C', belt: '#FEF3C7', scarf: '#F9A8D4', hat: '#C2410C', trim: '#FED7AA', partyHatColor: '#FB923C', partyStripe: '#F472B6', bowtie: true },
+        { tunic: '#0891B2', belt: '#FBCFE8', scarf: '#E0F2FE', hat: '#155E75', trim: '#67E8F9', partyHatColor: '#06B6D4', partyStripe: '#FFFFFF', bowtie: true },
+        { tunic: '#4338CA', belt: '#2DD4BF', scarf: '#FDE047', hat: '#312E81', trim: '#C7D2FE', partyHatColor: '#6366F1', partyStripe: '#2DD4BF', bowtie: true },
       ];
       return galaList[styleIdx % galaList.length];
     }
+    const extraNormal = [
+      { tunic: '#0284C7', belt: '#FEF3C7', scarf: '#F43F5E', hat: '#0369A1', trim: '#FFFFFF', partyHatColor: '#38BDF8', partyStripe: '#FFFFFF', bowtie: false },
+      { tunic: '#9F123C', belt: '#6EE7B7', scarf: '#FEF3C7', hat: '#881337', trim: '#FDE68A', partyHatColor: '#F43F5E', partyStripe: '#FDE047', bowtie: false },
+    ];
+    if (styleIdx >= 10) return extraNormal[(styleIdx - 10) % extraNormal.length];
+    const normalPartyColors = ['#F59E0B', '#EF4444', '#22C55E', '#3B82F6', '#A855F7', '#EC4899', '#14B8A6', '#F97316', '#EAB308', '#6366F1'];
     return {
       tunic: base.tunic,
       belt: base.belt,
       scarf: base.scarf,
       hat: base.hat,
       trim: base.trim,
-      partyHatColor: '#F59E0B',
+      partyHatColor: normalPartyColors[styleIdx % normalPartyColors.length],
       partyStripe: '#FEF3C7',
       bowtie: false,
     };
@@ -19130,7 +19161,6 @@ export class SnowEngine {
       const groupSize = Math.random() < 0.35 ? 1 : Math.random() < 0.65 ? 2 : 3;
       const baseDepth = (Math.random() - 0.35) * 14; // -5 .. +9 px depth offset
       for (let m = 0; m < groupSize && placed < total; m++) {
-        // Tight side-by-side spacing (0.042..0.068) so duos/trios feel cozy and snuggled!
         const offset = groupSize === 1 ? 0 : (m - (groupSize - 1) * 0.5) * (0.046 + Math.random() * 0.022);
         anchors.push({
           x: Math.max(0.06, Math.min(0.94, cx + offset)),
@@ -19148,29 +19178,39 @@ export class SnowEngine {
     // Sort back-to-front by depthY so foreground elves naturally overlap background ones!
     anchors.sort((a, b) => a.depthY - b.depthY);
 
+    // Shuffle 12 unique outfit indices so EVERY elf is dressed differently!
+    const stylePool = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+    for (let i = stylePool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = stylePool[i];
+      stylePool[i] = stylePool[j];
+      stylePool[j] = tmp;
+    }
+
     const effMode = this.getEffectiveEventMode();
     this.nyeSpectators = anchors.map((pt, i) => {
-      // Spawn from left or right edge (mostly closest edge, sometimes crossing for life!)
       const fromLeft = Math.random() < 0.82 ? pt.x < 0.5 : Math.random() < 0.5;
       const startX = fromLeft ? -0.07 - Math.random() * 0.04 : 1.07 + Math.random() * 0.04;
+      const dist = Math.abs(pt.x - startX);
       const seat: 'chair' | 'ground' = Math.random() < 0.5 ? 'chair' : 'ground';
       const propRoll = Math.random();
       const prop: 'sparkler' | 'cocoa' | 'cheer' =
         propRoll < 0.38 ? 'sparkler' : propRoll < 0.68 ? 'cocoa' : 'cheer';
       const partyHat = effMode === 3 ? Math.random() < 0.18 : Math.random() < 0.68;
-      // Scale subtly with depth: closer (positive depthY) is slightly larger
       const depthScale = 0.86 + ((pt.depthY + 7) / 18) * 0.24;
+      // Gentle progressive stagger: farther elves leave slightly sooner so everyone arrives comfortably before 0
+      const maxDelay = tightDelay ? (dist > 0.45 ? 4.5 : 9.5) : 7.0;
       return {
         xRatio: startX,
         targetXRatio: pt.x,
         depthY: pt.depthY,
         seat,
         state: 'waiting',
-        startDelay: tightDelay ? Math.random() * 2.6 : Math.random() * 4.8,
-        walkSpeed: 0.13 + Math.random() * 0.09,
+        startDelay: Math.random() * maxDelay,
+        walkSpeed: 0.055 + Math.random() * 0.032,
         walkPhase: Math.random() * Math.PI * 2,
         seatBlend: 0,
-        style: i,
+        style: stylePool[i % stylePool.length],
         partyHat,
         prop,
         dir: pt.x < 0.5 ? 1 : -1,
@@ -19185,12 +19225,14 @@ export class SnowEngine {
 
   private startNyeShow(isMidnightAuto: boolean) {
     this.nyePhase = 'countdown';
-    this.nyeTimer = 10.0;
-    this.nyeLastSec = 10;
+    this.nyeTimer = 30.0;
+    this.nyeLastSec = 30;
     this.nyeShowDuration = isMidnightAuto ? 75 : 28;
     this.nyeSalvoTimer = 0.2;
     this.nyeBannerTimer = 0;
     this.nyeCheerTimer = 0;
+    this.nyeLeaveTimer = -1;
+    this.nyeDismissed = false;
     this.spawnNyeSpectators(true);
   }
 
@@ -19252,15 +19294,15 @@ export class SnowEngine {
   private updateFestiveEvents(dt: number) {
     if (this.w === 0 || this.h === 0) return;
 
-    // Auto-trigger real New Year's Eve countdown on Dec 31 at 23:59:50
-    if (this.eventAutoNye && this.nyePhase === 'idle') {
+    // Auto-trigger real New Year's Eve countdown on Dec 31 at 23:59:30
+    if (this.eventAutoNye && this.nyePhase === 'idle' && this.nyeLeaveTimer < 0) {
       const now = new Date();
       if (
         now.getMonth() === 11 &&
         now.getDate() === 31 &&
         now.getHours() === 23 &&
         now.getMinutes() === 59 &&
-        now.getSeconds() >= 50 &&
+        now.getSeconds() >= 30 &&
         this.nyeAutoFiredYear !== now.getFullYear()
       ) {
         this.nyeAutoFiredYear = now.getFullYear();
@@ -19271,12 +19313,35 @@ export class SnowEngine {
     if (this.nyeCheerTimer > 0) this.nyeCheerTimer = Math.max(0, this.nyeCheerTimer - dt);
     if (this.nyeBannerTimer > 0) this.nyeBannerTimer = Math.max(0, this.nyeBannerTimer - dt);
 
+    // Post-show 2-second grace delay before all elves stand up and leave together
+    if (this.nyeLeaveTimer > 0) {
+      this.nyeLeaveTimer -= dt;
+      if (this.nyeLeaveTimer <= 0) {
+        this.nyeLeaveTimer = -1;
+        this.nyeDismissed = true;
+        for (const s of this.nyeSpectators) {
+          if (s.state === 'waiting') {
+            s.state = 'leaving';
+            s.seatBlend = 0;
+            s.xRatio = s.xRatio < 0.5 ? -0.15 : 1.15;
+          } else {
+            s.state = 'leaving';
+            s.walkDir = s.xRatio < 0.5 ? -1 : 1;
+          }
+        }
+      }
+    }
+
     // Animate spectators walking in from left/right edges, settling into cozy seats, or walking back out
     const effMode = this.getEffectiveEventMode();
-    const keepSpectators = this.nyePhase !== 'idle' || effMode === 2 || effMode === 3 || effMode === 4;
+    const keepSpectators =
+      this.nyePhase !== 'idle' ||
+      this.nyeLeaveTimer > 0 ||
+      (!this.nyeDismissed && (effMode === 2 || effMode === 3 || effMode === 4));
     if (keepSpectators && this.nyeSpectators.length === 0) {
       this.spawnNyeSpectators(false);
     }
+    const isHurry = this.nyePhase === 'countdown' && this.nyeTimer > 25;
     for (let i = this.nyeSpectators.length - 1; i >= 0; i--) {
       const s = this.nyeSpectators[i];
       if (!keepSpectators && s.state !== 'leaving') {
@@ -19290,14 +19355,15 @@ export class SnowEngine {
         }
       } else if (s.state === 'walking') {
         const diff = s.targetXRatio - s.xRatio;
-        const step = s.walkSpeed * dt;
-        s.walkPhase += dt * (8.5 + s.walkSpeed * 18);
+        const speedMult = isHurry ? 1.65 : 1.0;
+        const step = s.walkSpeed * speedMult * dt;
+        s.walkPhase += dt * (isHurry ? 10.5 + s.walkSpeed * 22 : 6.2 + s.walkSpeed * 12);
         s.walkDir = diff >= 0 ? 1 : -1;
         // Soft snow puffs at walking boots
         if (!this.batterySaverActive) {
           s.stepPuffCd -= dt;
           if (s.stepPuffCd <= 0 && s.xRatio > 0.01 && s.xRatio < 0.99 && this.chairSnowDrops.length < 70) {
-            s.stepPuffCd = 0.24 + Math.random() * 0.14;
+            s.stepPuffCd = isHurry ? 0.16 + Math.random() * 0.1 : 0.28 + Math.random() * 0.16;
             const sx = s.xRatio * this.w;
             const sy = this.h - 4 * this.d - this.pileAt(sx) + s.depthY * this.d;
             this.chairSnowDrops.push({
@@ -19323,8 +19389,8 @@ export class SnowEngine {
         if (s.seatBlend > 0) {
           s.seatBlend = Math.max(0, s.seatBlend - dt * 2.8);
         } else {
-          s.walkPhase += dt * 11;
-          s.xRatio += s.walkDir * (s.walkSpeed * 1.15) * dt;
+          s.walkPhase += dt * 6.8;
+          s.xRatio += s.walkDir * (s.walkSpeed * 1.1) * dt;
           if (s.xRatio < -0.12 || s.xRatio > 1.12) {
             this.nyeSpectators.splice(i, 1);
           }
@@ -19366,6 +19432,7 @@ export class SnowEngine {
       }
       if (this.nyeTimer <= 0) {
         this.nyePhase = 'idle';
+        this.nyeLeaveTimer = 2.0;
       }
     } else if (effMode === 2 || effMode === 4) {
       // Gentle rhythmic fireworks in one-click NYE or Gala mode
@@ -19461,9 +19528,10 @@ export class SnowEngine {
       const groundY = this.h - 4 * d - this.pileAt(px) + s.depthY * d;
       const sc = s.scale * Math.max(0.74, Math.min(1.26, this.elfScale)) * d;
       const isWalking = s.state === 'walking' || (s.state === 'leaving' && s.seatBlend <= 0.05);
+      const isHurry = isWalking && s.state === 'walking' && this.nyePhase === 'countdown' && this.nyeTimer > 25;
       const faceDir = isWalking ? s.walkDir : s.dir;
       const seatT = s.seatBlend; // 0 = standing/walking, 1 = comfortably seated
-      const walkBob = isWalking ? Math.abs(Math.sin(s.walkPhase)) * 2.5 : 0;
+      const walkBob = isWalking ? Math.abs(Math.sin(s.walkPhase)) * (isHurry ? 3.2 : 1.6) : 0;
       const cheerBob = seatT > 0.7 ? Math.abs(Math.sin(this.t * (cheering ? 7.5 : 2.6) + s.phase)) * (cheering ? 2.4 : 0.7) : 0;
 
       c.save();
@@ -19519,11 +19587,12 @@ export class SnowEngine {
       const bodyOffsetY = seatOffsetY + standHipY * (1 - seatT) - walkBob - cheerBob * 0.45;
       c.save();
       c.translate(0, bodyOffsetY);
+      if (isHurry) c.rotate(faceDir * 0.10);
       c.strokeStyle = '#1E293B';
       c.lineWidth = 3.8;
       c.lineCap = 'round';
       if (isWalking) {
-        const stride = Math.sin(s.walkPhase) * 5.2;
+        const stride = Math.sin(s.walkPhase) * (isHurry ? 5.8 : 3.8);
         c.beginPath();
         c.moveTo(-1.5, -1);
         c.lineTo(-stride, 9.2);
@@ -19589,7 +19658,7 @@ export class SnowEngine {
 
       // Arms (swinging while walking, OR festive prop while seated!)
       if (isWalking) {
-        const armSw = Math.sin(s.walkPhase) * 4.5;
+        const armSw = Math.sin(s.walkPhase) * (isHurry ? 5.4 : 3.0);
         c.strokeStyle = outfit.tunic;
         c.lineWidth = 2.8;
         c.beginPath();
@@ -19756,11 +19825,11 @@ export class SnowEngine {
       c.restore();
     }
 
-    // Countdown number (10 .. 1)
+    // Countdown number (30 .. 1)
     if (this.nyePhase === 'countdown') {
       const sec = Math.max(1, Math.ceil(this.nyeTimer));
       const frac = this.nyeTimer - Math.floor(this.nyeTimer);
-      const pop = 1 + Math.pow(frac, 2.2) * 0.28;
+      const pop = 1 + Math.pow(frac, 2.2) * 0.24;
       const cx = this.w * 0.5;
       const cy = this.h * 0.30;
 
@@ -19768,21 +19837,21 @@ export class SnowEngine {
       c.translate(cx, cy);
       c.scale(pop, pop);
 
-      const g = c.createRadialGradient(0, 0, 8 * d, 0, 0, 66 * d);
+      const g = c.createRadialGradient(0, 0, 8 * d, 0, 0, 68 * d);
       g.addColorStop(0, 'rgba(255, 224, 120, 0.38)');
       g.addColorStop(1, 'rgba(255, 224, 120, 0)');
       c.fillStyle = g;
       c.beginPath();
-      c.arc(0, 0, 66 * d, 0, Math.PI * 2);
+      c.arc(0, 0, 68 * d, 0, Math.PI * 2);
       c.fill();
 
       c.strokeStyle = 'rgba(255, 217, 125, 0.72)';
       c.lineWidth = 3 * d;
       c.beginPath();
-      c.arc(0, 0, 44 * d, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * frac);
+      c.arc(0, 0, 46 * d, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * frac);
       c.stroke();
 
-      c.font = `800 ${Math.round(52 * d)}px system-ui, -apple-system, sans-serif`;
+      c.font = `800 ${Math.round((sec >= 10 ? 44 : 52) * d)}px system-ui, -apple-system, sans-serif`;
       c.textAlign = 'center';
       c.textBaseline = 'middle';
       c.fillStyle = '#FFF8DC';

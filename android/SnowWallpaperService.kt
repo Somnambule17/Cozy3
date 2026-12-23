@@ -691,6 +691,39 @@ private class SantaPhotoLeg(
 
 private class SantaPhotoRig(val body: Bitmap, val legs: List<SantaPhotoLeg>, val w: Int, val h: Int)
 
+private class NyeSpectator(
+    var xRatio: Float,
+    val targetXRatio: Float,
+    val depthY: Float,
+    val seat: String, // "chair" | "ground"
+    var state: String, // "waiting" | "walking" | "seated" | "leaving"
+    var startDelay: Float,
+    val walkSpeed: Float,
+    var walkPhase: Float,
+    var seatBlend: Float,
+    val style: Int,
+    val partyHat: Boolean,
+    val prop: String, // "sparkler" | "cocoa" | "cheer"
+    val dir: Float,
+    var walkDir: Float,
+    val phase: Float,
+    val scale: Float,
+    var stepPuffCd: Float
+)
+
+private class NyeConfetti(
+    var x: Float,
+    var y: Float,
+    val vx: Float,
+    val vy: Float,
+    var rot: Float,
+    val vrot: Float,
+    val color: Int,
+    val size: Float,
+    var life: Float,
+    val maxLife: Float
+)
+
 class CozySoundPlayer {
     private val exec = Executors.newSingleThreadExecutor()
     private val activeTracks = ArrayList<Pair<AudioTrack, Long>>()
@@ -1816,6 +1849,8 @@ class SnowWallpaperService : WallpaperService() {
         private var nyeBannerTimer = 0f
         private var nyeAutoFiredYear = -1
         private var nyeCheerTimer = 0f
+        private var nyeLeaveTimer = -1f
+        private var nyeDismissed = false
         private var galaFireworkTimer = 3.2f
         private val nyeSpectators = ArrayList<NyeSpectator>()
         private val nyeConfetti = ArrayList<NyeConfetti>()
@@ -1834,39 +1869,6 @@ class SnowWallpaperService : WallpaperService() {
                 refreshPowerState()
             }
         }
-
-        private class NyeSpectator(
-            var xRatio: Float,
-            val targetXRatio: Float,
-            val depthY: Float,
-            val seat: String, // "chair" | "ground"
-            var state: String, // "waiting" | "walking" | "seated" | "leaving"
-            var startDelay: Float,
-            val walkSpeed: Float,
-            var walkPhase: Float,
-            var seatBlend: Float,
-            val style: Int,
-            val partyHat: Boolean,
-            val prop: String, // "sparkler" | "cocoa" | "cheer"
-            val dir: Float,
-            var walkDir: Float,
-            val phase: Float,
-            val scale: Float,
-            var stepPuffCd: Float
-        )
-
-        private class NyeConfetti(
-            var x: Float,
-            var y: Float,
-            val vx: Float,
-            val vy: Float,
-            var rot: Float,
-            val vrot: Float,
-            val color: Int,
-            val size: Float,
-            var life: Float,
-            val maxLife: Float
-        )
 
         private fun refreshPowerState() {
             try {
@@ -3387,6 +3389,8 @@ class SnowWallpaperService : WallpaperService() {
             eventAutoNye = sp.getBoolean("event_auto_nye", true)
             if (prevEventMode != eventMode) {
                 if (eventMode == 2 || eventMode == 3 || eventMode == 4) {
+                    nyeDismissed = false
+                    nyeLeaveTimer = -1f
                     if (nyeSpectators.isEmpty()) spawnNyeSpectators(false)
                     else {
                         for (s in nyeSpectators) {
@@ -20318,7 +20322,14 @@ class SnowWallpaperService : WallpaperService() {
                         intArrayOf(0xFFB45309.toInt(), 0xFFFEF3C7.toInt(), 0xFF1E293B.toInt(), 0xFFD97706.toInt(), Color.WHITE, 0xFF1E293B.toInt(), 0xFFFCD34D.toInt(), 1),
                         intArrayOf(0xFF1E3A8A.toInt(), 0xFFFDE047.toInt(), 0xFFE0F2FE.toInt(), 0xFF172554.toInt(), 0xFFFDE047.toInt(), 0xFFFBBF24.toInt(), Color.WHITE, 1),
                         intArrayOf(0xFF7F1D1D.toInt(), 0xFFFCD34D.toInt(), 0xFFFEF3C7.toInt(), 0xFF991B1B.toInt(), 0xFFFDE68A.toInt(), 0xFFE2E8F0.toInt(), 0xFFF59E0B.toInt(), 1),
-                        intArrayOf(0xFF334155.toInt(), 0xFFE2E8F0.toInt(), 0xFFFCD34D.toInt(), 0xFF1E293B.toInt(), 0xFFE2E8F0.toInt(), 0xFFD97706.toInt(), 0xFFFEF3C7.toInt(), 1)
+                        intArrayOf(0xFF334155.toInt(), 0xFFE2E8F0.toInt(), 0xFFFCD34D.toInt(), 0xFF1E293B.toInt(), 0xFFE2E8F0.toInt(), 0xFFD97706.toInt(), 0xFFFEF3C7.toInt(), 1),
+                        intArrayOf(0xFF065F46.toInt(), 0xFFFCD34D.toInt(), 0xFFFEF3C7.toInt(), 0xFF064E3B.toInt(), 0xFFFDE047.toInt(), 0xFF10B981.toInt(), 0xFFFEF08A.toInt(), 1),
+                        intArrayOf(0xFF581C87.toInt(), 0xFFFDE68A.toInt(), 0xFFE2E8F0.toInt(), 0xFF3B0764.toInt(), 0xFFFDE047.toInt(), 0xFFC084FC.toInt(), Color.WHITE, 1),
+                        intArrayOf(0xFFE2E8F0.toInt(), 0xFF0F172A.toInt(), 0xFFD97706.toInt(), 0xFFCBD5E1.toInt(), 0xFF0F172A.toInt(), 0xFF0F172A.toInt(), 0xFFFFD166.toInt(), 1),
+                        intArrayOf(0xFF9A3412.toInt(), 0xFFFDE047.toInt(), 0xFFFFEDD5.toInt(), 0xFF7C2D12.toInt(), 0xFFFCD34D.toInt(), 0xFFFB923C.toInt(), 0xFFFFFBEB.toInt(), 1),
+                        intArrayOf(0xFF0E7490.toInt(), 0xFFFDE047.toInt(), 0xFFCFFAFE.toInt(), 0xFF155E75.toInt(), Color.WHITE, 0xFF22D3EE.toInt(), 0xFF0F172A.toInt(), 1),
+                        intArrayOf(0xFF4C1D95.toInt(), 0xFFF9A8D4.toInt(), 0xFFFEF3C7.toInt(), 0xFF2E1065.toInt(), 0xFFF9A8D4.toInt(), 0xFFF472B6.toInt(), 0xFFFDE047.toInt(), 1),
+                        intArrayOf(0xFF27272A.toInt(), 0xFFFDA4AF.toInt(), 0xFFE4E4E7.toInt(), 0xFF18181B.toInt(), 0xFFFDA4AF.toInt(), 0xFFF43F5E.toInt(), 0xFFFEF3C7.toInt(), 1)
                     )
                     list[si % list.size]
                 }
@@ -20328,7 +20339,14 @@ class SnowWallpaperService : WallpaperService() {
                         intArrayOf(0xFF15803D.toInt(), 0xFFF59E0B.toInt(), 0xFFDC2626.toInt(), 0xFF15803D.toInt(), 0xFFFEF3C7.toInt(), 0xFF16A34A.toInt(), 0xFFFEF08A.toInt(), 0),
                         intArrayOf(0xFFB91C1C.toInt(), 0xFFFCD34D.toInt(), Color.WHITE, 0xFFB91C1C.toInt(), Color.WHITE, 0xFFB91C1C.toInt(), 0xFFFFD166.toInt(), 0),
                         intArrayOf(0xFF166534.toInt(), 0xFFDC2626.toInt(), 0xFFFDE047.toInt(), 0xFF166534.toInt(), Color.WHITE, 0xFFDC2626.toInt(), 0xFF16A34A.toInt(), 0),
-                        intArrayOf(0xFF991B1B.toInt(), 0xFF16A34A.toInt(), 0xFFFEF3C7.toInt(), 0xFFDC2626.toInt(), 0xFFFDE68A.toInt(), 0xFF15803D.toInt(), Color.WHITE, 0)
+                        intArrayOf(0xFF991B1B.toInt(), 0xFF16A34A.toInt(), 0xFFFEF3C7.toInt(), 0xFFDC2626.toInt(), 0xFFFDE68A.toInt(), 0xFF15803D.toInt(), Color.WHITE, 0),
+                        intArrayOf(0xFF047857.toInt(), Color.WHITE, 0xFFEF4444.toInt(), 0xFF065F46.toInt(), Color.WHITE, 0xFF059669.toInt(), 0xFFEF4444.toInt(), 0),
+                        intArrayOf(0xFFF8FAFC.toInt(), 0xFFDC2626.toInt(), 0xFF16A34A.toInt(), 0xFFDC2626.toInt(), 0xFFF1F5F9.toInt(), 0xFFEF4444.toInt(), 0xFF22C55E.toInt(), 0),
+                        intArrayOf(0xFFBE123C.toInt(), 0xFFFDE047.toInt(), 0xFFDCFCE7.toInt(), 0xFF9F1239.toInt(), Color.WHITE, 0xFFE11D48.toInt(), 0xFFFDE047.toInt(), 0),
+                        intArrayOf(0xFF14532D.toInt(), 0xFFFCD34D.toInt(), 0xFFFECACA.toInt(), 0xFF14532D.toInt(), 0xFFFDE68A.toInt(), 0xFF15803D.toInt(), 0xFFFCD34D.toInt(), 0),
+                        intArrayOf(0xFF92400E.toInt(), Color.WHITE, 0xFFDC2626.toInt(), 0xFF78350F.toInt(), 0xFFFEF3C7.toInt(), 0xFFB45309.toInt(), Color.WHITE, 0),
+                        intArrayOf(0xFF0F766E.toInt(), 0xFFDC2626.toInt(), Color.WHITE, 0xFF115E59.toInt(), 0xFFE2E8F0.toInt(), 0xFF14B8A6.toInt(), 0xFFDC2626.toInt(), 0),
+                        intArrayOf(0xFF701A75.toInt(), 0xFFFCD34D.toInt(), 0xFFBBF7D0.toInt(), 0xFF86198F.toInt(), Color.WHITE, 0xFFDC2626.toInt(), 0xFFFEF08A.toInt(), 0)
                     )
                     list[si % list.size]
                 }
@@ -20338,13 +20356,28 @@ class SnowWallpaperService : WallpaperService() {
                         intArrayOf(0xFFBE185D.toInt(), 0xFFFBCFE8.toInt(), 0xFFE0F2FE.toInt(), 0xFF9D174D.toInt(), Color.WHITE, 0xFFEC4899.toInt(), Color.WHITE, 1),
                         intArrayOf(0xFF0369A1.toInt(), 0xFFFDE047.toInt(), 0xFFBAE6FD.toInt(), 0xFF0C4A6E.toInt(), 0xFFE0F2FE.toInt(), 0xFF38BDF8.toInt(), 0xFFF472B6.toInt(), 1),
                         intArrayOf(0xFF0F766E.toInt(), 0xFFE2E8F0.toInt(), 0xFFC4B5FD.toInt(), 0xFF115E59.toInt(), 0xFFFDE68A.toInt(), 0xFF2DD4BF.toInt(), Color.WHITE, 1),
-                        intArrayOf(0xFF3730A3.toInt(), 0xFFF472B6.toInt(), 0xFFE0E7FF.toInt(), 0xFF312E81.toInt(), 0xFFFBCFE8.toInt(), 0xFF818CF8.toInt(), 0xFFFDE047.toInt(), 1)
+                        intArrayOf(0xFF3730A3.toInt(), 0xFFF472B6.toInt(), 0xFFE0E7FF.toInt(), 0xFF312E81.toInt(), 0xFFFBCFE8.toInt(), 0xFF818CF8.toInt(), 0xFFFDE047.toInt(), 1),
+                        intArrayOf(0xFF9333EA.toInt(), Color.WHITE, 0xFFDDD6FE.toInt(), 0xFF7E22CE.toInt(), 0xFFE9D5FF.toInt(), 0xFFC084FC.toInt(), 0xFF38BDF8.toInt(), 1),
+                        intArrayOf(0xFFE11D48.toInt(), 0xFFFDE68A.toInt(), 0xFFFFE4E6.toInt(), 0xFF9F1239.toInt(), 0xFFFECDD3.toInt(), 0xFFFB7185.toInt(), 0xFFFDE047.toInt(), 1),
+                        intArrayOf(0xFF0284C7.toInt(), 0xFFF472B6.toInt(), Color.WHITE, 0xFF0369A1.toInt(), 0xFFBAE6FD.toInt(), 0xFF0EA5E9.toInt(), 0xFFFDE68A.toInt(), 1),
+                        intArrayOf(0xFFC026D3.toInt(), 0xFFFDE047.toInt(), 0xFFFAE8FF.toInt(), 0xFF86198F.toInt(), 0xFFF5D0FE.toInt(), 0xFFE879F9.toInt(), Color.WHITE, 1),
+                        intArrayOf(0xFFEA580C.toInt(), 0xFFFEF3C7.toInt(), 0xFFF9A8D4.toInt(), 0xFFC2410C.toInt(), 0xFFFED7AA.toInt(), 0xFFFB923C.toInt(), 0xFFF472B6.toInt(), 1),
+                        intArrayOf(0xFF0891B2.toInt(), 0xFFFBCFE8.toInt(), 0xFFE0F2FE.toInt(), 0xFF155E75.toInt(), 0xFF67E8F9.toInt(), 0xFF06B6D4.toInt(), Color.WHITE, 1),
+                        intArrayOf(0xFF4338CA.toInt(), 0xFF2DD4BF.toInt(), 0xFFFDE047.toInt(), 0xFF312E81.toInt(), 0xFFC7D2FE.toInt(), 0xFF6366F1.toInt(), 0xFF2DD4BF.toInt(), 1)
                     )
                     list[si % list.size]
                 }
                 else -> {
-                    val bi = si % 10
-                    intArrayOf(chairTunics[bi], chairBelts[bi], chairScarves[bi], chairHats[bi], chairTrims[bi], 0xFFF59E0B.toInt(), 0xFFFEF3C7.toInt(), 0)
+                    if (si == 10) intArrayOf(0xFF0284C7.toInt(), 0xFFFEF3C7.toInt(), 0xFFF43F5E.toInt(), 0xFF0369A1.toInt(), Color.WHITE, 0xFF38BDF8.toInt(), Color.WHITE, 0)
+                    else if (si >= 11) intArrayOf(0xFF9F123C.toInt(), 0xFF6EE7B7.toInt(), 0xFFFEF3C7.toInt(), 0xFF881337.toInt(), 0xFFFDE68A.toInt(), 0xFFF43F5E.toInt(), 0xFFFDE047.toInt(), 0)
+                    else {
+                        val normalPartyColors = intArrayOf(
+                            0xFFF59E0B.toInt(), 0xFFEF4444.toInt(), 0xFF22C55E.toInt(), 0xFF3B82F6.toInt(), 0xFFA855F7.toInt(),
+                            0xFFEC4899.toInt(), 0xFF14B8A6.toInt(), 0xFFF97316.toInt(), 0xFFEAB308.toInt(), 0xFF6366F1.toInt()
+                        )
+                        val bi = si % 10
+                        intArrayOf(chairTunics[bi], chairBelts[bi], chairScarves[bi], chairHats[bi], chairTrims[bi], normalPartyColors[bi], 0xFFFEF3C7.toInt(), 0)
+                    }
                 }
             }
         }
@@ -20381,6 +20414,15 @@ class SnowWallpaperService : WallpaperService() {
             }
             anchors.sortBy { it[1] }
 
+            // Shuffle 12 unique outfit indices so every elf is dressed differently
+            val stylePool = (0..11).toMutableList()
+            for (i in stylePool.lastIndex downTo 1) {
+                val j = Random.nextInt(i + 1)
+                val tmp = stylePool[i]
+                stylePool[i] = stylePool[j]
+                stylePool[j] = tmp
+            }
+
             val effMode = getEffectiveEventMode()
             nyeSpectators.clear()
             for (i in anchors.indices) {
@@ -20388,11 +20430,13 @@ class SnowWallpaperService : WallpaperService() {
                 val dy = anchors[i][1]
                 val fromLeft = if (Random.nextFloat() < 0.82f) tx < 0.5f else Random.nextBoolean()
                 val startX = if (fromLeft) -0.07f - Random.nextFloat() * 0.04f else 1.07f + Random.nextFloat() * 0.04f
+                val dist = abs(tx - startX)
                 val seat = if (Random.nextBoolean()) "chair" else "ground"
                 val pr = Random.nextFloat()
                 val prop = if (pr < 0.38f) "sparkler" else if (pr < 0.68f) "cocoa" else "cheer"
                 val partyHat = if (effMode == 3) Random.nextFloat() < 0.18f else Random.nextFloat() < 0.68f
                 val depthScale = 0.86f + ((dy + 7f) / 18f) * 0.24f
+                val maxDelay = if (tightDelay) (if (dist > 0.45f) 4.5f else 9.5f) else 7.0f
                 nyeSpectators.add(
                     NyeSpectator(
                         xRatio = startX,
@@ -20400,11 +20444,11 @@ class SnowWallpaperService : WallpaperService() {
                         depthY = dy,
                         seat = seat,
                         state = "waiting",
-                        startDelay = Random.nextFloat() * (if (tightDelay) 2.6f else 4.8f),
-                        walkSpeed = 0.13f + Random.nextFloat() * 0.09f,
+                        startDelay = Random.nextFloat() * maxDelay,
+                        walkSpeed = 0.055f + Random.nextFloat() * 0.032f,
                         walkPhase = Random.nextFloat() * PI.toFloat() * 2f,
                         seatBlend = 0f,
-                        style = i,
+                        style = stylePool[i % stylePool.size],
                         partyHat = partyHat,
                         prop = prop,
                         dir = if (tx < 0.5f) 1f else -1f,
@@ -20419,12 +20463,14 @@ class SnowWallpaperService : WallpaperService() {
 
         private fun startNyeShow(isMidnightAuto: Boolean) {
             nyePhase = "countdown"
-            nyeTimer = 10.0f
-            nyeLastSec = 10
+            nyeTimer = 30.0f
+            nyeLastSec = 30
             nyeShowDuration = if (isMidnightAuto) 75f else 28f
             nyeSalvoTimer = 0.2f
             nyeBannerTimer = 0f
             nyeCheerTimer = 0f
+            nyeLeaveTimer = -1f
+            nyeDismissed = false
             spawnNyeSpectators(true)
         }
 
@@ -20474,7 +20520,7 @@ class SnowWallpaperService : WallpaperService() {
         private fun updateFestiveEvents(dt: Float) {
             if (w == 0 || h == 0) return
 
-            if (eventAutoNye && nyePhase == "idle") {
+            if (eventAutoNye && nyePhase == "idle" && nyeLeaveTimer < 0f) {
                 val cal = Calendar.getInstance()
                 val year = cal.get(Calendar.YEAR)
                 if (
@@ -20482,7 +20528,7 @@ class SnowWallpaperService : WallpaperService() {
                     cal.get(Calendar.DAY_OF_MONTH) == 31 &&
                     cal.get(Calendar.HOUR_OF_DAY) == 23 &&
                     cal.get(Calendar.MINUTE) == 59 &&
-                    cal.get(Calendar.SECOND) >= 50 &&
+                    cal.get(Calendar.SECOND) >= 30 &&
                     nyeAutoFiredYear != year
                 ) {
                     nyeAutoFiredYear = year
@@ -20493,9 +20539,29 @@ class SnowWallpaperService : WallpaperService() {
             if (nyeCheerTimer > 0f) nyeCheerTimer = max(0f, nyeCheerTimer - dt)
             if (nyeBannerTimer > 0f) nyeBannerTimer = max(0f, nyeBannerTimer - dt)
 
+            // Wait 2 seconds after the show ends, then all spectators leave together
+            if (nyeLeaveTimer > 0f) {
+                nyeLeaveTimer -= dt
+                if (nyeLeaveTimer <= 0f) {
+                    nyeLeaveTimer = -1f
+                    nyeDismissed = true
+                    for (s in nyeSpectators) {
+                        if (s.state == "waiting") {
+                            s.state = "leaving"
+                            s.seatBlend = 0f
+                            s.xRatio = if (s.xRatio < 0.5f) -0.15f else 1.15f
+                        } else {
+                            s.state = "leaving"
+                            s.walkDir = if (s.xRatio < 0.5f) -1f else 1f
+                        }
+                    }
+                }
+            }
+
             val effMode = getEffectiveEventMode()
-            val keepSpectators = nyePhase != "idle" || effMode == 2 || effMode == 3 || effMode == 4
+            val keepSpectators = nyePhase != "idle" || nyeLeaveTimer > 0f || (!nyeDismissed && (effMode == 2 || effMode == 3 || effMode == 4))
             if (keepSpectators && nyeSpectators.isEmpty()) spawnNyeSpectators(false)
+            val isHurry = nyePhase == "countdown" && nyeTimer > 25f
             for (i in nyeSpectators.indices.reversed()) {
                 val s = nyeSpectators[i]
                 if (!keepSpectators && s.state != "leaving") {
@@ -20509,13 +20575,14 @@ class SnowWallpaperService : WallpaperService() {
                     }
                     "walking" -> {
                         val diff = s.targetXRatio - s.xRatio
-                        val step = s.walkSpeed * dt
-                        s.walkPhase += dt * (8.5f + s.walkSpeed * 18f)
+                        val speedMult = if (isHurry) 1.65f else 1.0f
+                        val step = s.walkSpeed * speedMult * dt
+                        s.walkPhase += dt * (if (isHurry) 10.5f + s.walkSpeed * 22f else 6.2f + s.walkSpeed * 12f)
                         s.walkDir = if (diff >= 0f) 1f else -1f
                         if (!effectiveBatterySaver) {
                             s.stepPuffCd -= dt
                             if (s.stepPuffCd <= 0f && s.xRatio in 0.01f..0.99f && chairSnowDrops.size < 70) {
-                                s.stepPuffCd = 0.24f + Random.nextFloat() * 0.14f
+                                s.stepPuffCd = if (isHurry) 0.16f + Random.nextFloat() * 0.1f else 0.28f + Random.nextFloat() * 0.16f
                                 val sx = s.xRatio * w
                                 val sy = h - 4f * d - pileAt(sx) + s.depthY * d
                                 chairSnowDrops.add(
@@ -20541,8 +20608,8 @@ class SnowWallpaperService : WallpaperService() {
                         if (s.seatBlend > 0f) {
                             s.seatBlend = max(0f, s.seatBlend - dt * 2.8f)
                         } else {
-                            s.walkPhase += dt * 11f
-                            s.xRatio += s.walkDir * (s.walkSpeed * 1.15f) * dt
+                            s.walkPhase += dt * 6.8f
+                            s.xRatio += s.walkDir * (s.walkSpeed * 1.1f) * dt
                             if (s.xRatio < -0.12f || s.xRatio > 1.12f) nyeSpectators.removeAt(i)
                         }
                     }
@@ -20579,7 +20646,10 @@ class SnowWallpaperService : WallpaperService() {
                         if (Random.nextFloat() < 0.35f) spawnNyeConfettiBurst(20)
                         nyeSalvoTimer = if (effectiveBatterySaver) 1.55f else if (nyeTimer < 6f) 0.58f else 0.78f + Random.nextFloat() * 0.65f
                     }
-                    if (nyeTimer <= 0f) nyePhase = "idle"
+                    if (nyeTimer <= 0f) {
+                        nyePhase = "idle"
+                        nyeLeaveTimer = 2.0f
+                    }
                 }
                 else -> if (effMode == 2 || effMode == 4) {
                     galaFireworkTimer -= dt
@@ -20674,9 +20744,10 @@ class SnowWallpaperService : WallpaperService() {
                 val groundY = h - 4f * d - pileAt(px) + s.depthY * d
                 val sc = s.scale * elfScale.coerceIn(0.74f, 1.26f) * d
                 val isWalking = s.state == "walking" || (s.state == "leaving" && s.seatBlend <= 0.05f)
+                val isHurry = isWalking && s.state == "walking" && nyePhase == "countdown" && nyeTimer > 25f
                 val faceDir = if (isWalking) s.walkDir else s.dir
                 val seatT = s.seatBlend
-                val walkBob = if (isWalking) abs(sin(s.walkPhase)) * 2.5f else 0f
+                val walkBob = if (isWalking) abs(sin(s.walkPhase)) * (if (isHurry) 3.2f else 1.6f) else 0f
                 val cheerBob = if (seatT > 0.7f) abs(sin(t * (if (cheering) 7.5f else 2.6f) + s.phase)) * (if (cheering) 2.4f else 0.7f) else 0f
 
                 c.save()
@@ -20736,13 +20807,14 @@ class SnowWallpaperService : WallpaperService() {
                 val bodyOffsetY = seatOffsetY + standHipY * (1f - seatT) - walkBob - cheerBob * 0.45f
                 c.save()
                 c.translate(0f, bodyOffsetY)
+                if (isHurry) c.rotate(faceDir * 5.7f)
 
                 paint.style = Paint.Style.STROKE
                 paint.color = 0xFF1E293B.toInt()
                 paint.strokeWidth = 3.8f
                 paint.strokeCap = Paint.Cap.ROUND
                 if (isWalking) {
-                    val stride = sin(s.walkPhase) * 5.2f
+                    val stride = sin(s.walkPhase) * (if (isHurry) 5.8f else 3.8f)
                     c.drawLine(-1.5f, -1f, -stride, 9.2f, paint)
                     c.drawLine(1.5f, -1f, stride, 9.2f, paint)
                     paint.style = Paint.Style.FILL
@@ -20797,7 +20869,7 @@ class SnowWallpaperService : WallpaperService() {
                 }
 
                 if (isWalking) {
-                    val armSw = sin(s.walkPhase) * 4.5f
+                    val armSw = sin(s.walkPhase) * (if (isHurry) 5.4f else 3.0f)
                     paint.style = Paint.Style.STROKE
                     paint.color = tunicCol
                     paint.strokeWidth = 2.8f
@@ -20939,27 +21011,27 @@ class SnowWallpaperService : WallpaperService() {
             if (nyePhase == "countdown") {
                 val sec = max(1, ceil(nyeTimer).toInt())
                 val frac = nyeTimer - kotlin.math.floor(nyeTimer)
-                val pop = 1f + frac.pow(2.2f) * 0.28f
+                val pop = 1f + frac.pow(2.2f) * 0.24f
                 c.save()
                 c.translate(w * 0.5f, h * 0.30f)
                 c.scale(pop, pop)
 
                 paint.style = Paint.Style.FILL
                 paint.color = Color.argb(92, 255, 224, 120)
-                c.drawCircle(0f, 0f, 52f * d, paint)
+                c.drawCircle(0f, 0f, 54f * d, paint)
 
                 paint.style = Paint.Style.STROKE
                 paint.color = Color.argb(190, 255, 217, 125)
                 paint.strokeWidth = 3f * d
-                rect.set(-44f * d, -44f * d, 44f * d, 44f * d)
+                rect.set(-46f * d, -46f * d, 46f * d, 46f * d)
                 c.drawArc(rect, -90f, 360f * frac, false, paint)
 
                 paint.style = Paint.Style.FILL
                 paint.textAlign = Paint.Align.CENTER
                 paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                paint.textSize = 52f * d
+                paint.textSize = (if (sec >= 10) 44f else 52f) * d
                 paint.color = Color.parseColor("#FFF8DC")
-                c.drawText(sec.toString(), 0f, 18f * d, paint)
+                c.drawText(sec.toString(), 0f, (if (sec >= 10) 15f else 18f) * d, paint)
                 c.restore()
             } else if (nyeBannerTimer > 0f) {
                 val fade = min(1f, nyeBannerTimer / 1.2f)
