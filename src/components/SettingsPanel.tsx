@@ -41,6 +41,151 @@ interface SettingsPanelProps {
   showToast: (msg: string) => void;
 }
 
+type SeasonId = 'printemps' | 'ete' | 'automne' | 'hiver';
+
+interface SeasonDef {
+  id: SeasonId;
+  label: string;
+  emoji: string;
+  accentFrom: string;
+  accentTo: string;
+  activeText: string;
+  glow: string;
+  border: string;
+  tagline: string;
+  subtabs: Record<'ambiance' | 'personnages' | 'effets', { title: string; items: { emoji: string; name: string; desc: string }[] }>;
+}
+
+const SEASONS: SeasonDef[] = [
+  {
+    id: 'printemps',
+    label: 'Printemps',
+    emoji: '🌸',
+    accentFrom: '#FBCFE8',
+    accentTo: '#F472B6',
+    activeText: '#3B0D24',
+    glow: 'rgba(244, 114, 182, 0.34)',
+    border: 'rgba(249, 168, 212, 0.35)',
+    tagline: 'Fleurs de cerisier, brise douce et retour des beaux jours.',
+    subtabs: {
+      ambiance: {
+        title: 'Ambiance de printemps',
+        items: [
+          { emoji: '🌸', name: 'Décor & ciel printanier', desc: 'Prairie fleurie, cerisiers en fleurs et ciel pastel au fil de la journée.' },
+          { emoji: '🌤️', name: 'Météo & arc-en-ciel', desc: 'Averses légères, éclaircies dorées et arc-en-ciel après la pluie.' },
+          { emoji: '🌬️', name: 'Brise & pollen', desc: 'Doux courants d’air qui font danser l’herbe et les branches fleuries.' },
+        ],
+      },
+      personnages: {
+        title: 'Personnages & faune',
+        items: [
+          { emoji: '🦋', name: 'Papillons colorés', desc: 'Vol léger autour du doigt et sur les fleurs de la scène.' },
+          { emoji: '🐦', name: 'Oiseaux chanteurs', desc: 'Petits oiseaux qui traversent le ciel ou se posent sur les branches.' },
+          { emoji: '🐝', name: 'Abeilles butineuses', desc: 'Butinage discret avec léger bourdonnement doux.' },
+        ],
+      },
+      effets: {
+        title: 'Effets & écran',
+        items: [
+          { emoji: '🌺', name: 'Pluie de pétales', desc: 'Pétales de cerisier qui tourbillonnent et se posent sur les icônes.' },
+          { emoji: '💧', name: 'Gouttes de rosée', desc: 'Perles d’eau matinales et petites ondulations au toucher.' },
+          { emoji: '🌿', name: 'Bourgeons & lianes', desc: 'Décor discret en haut de l’écran qui réagit à l’inclinaison.' },
+        ],
+      },
+    },
+  },
+  {
+    id: 'ete',
+    label: 'Été',
+    emoji: '☀️',
+    accentFrom: '#FEF08A',
+    accentTo: '#F59E0B',
+    activeText: '#2E1A04',
+    glow: 'rgba(245, 158, 11, 0.36)',
+    border: 'rgba(253, 224, 71, 0.35)',
+    tagline: 'Soleil doré, nuits étoilées et douces soirées d’été.',
+    subtabs: {
+      ambiance: {
+        title: 'Ambiance d’été',
+        items: [
+          { emoji: '🏖️', name: 'Décor & ciel d’été', desc: 'Ciel bleu éclatant, coucher de soleil chaud et horizon lumineux.' },
+          { emoji: '✨', name: 'Lucioles nocturnes', desc: 'Petites lueurs dorées qui scintillent dans l’air chaud le soir.' },
+          { emoji: '🌠', name: 'Étoiles d’août', desc: 'Pluie de Perséides et nuits claires d’été.' },
+        ],
+      },
+      personnages: {
+        title: 'Personnages & faune',
+        items: [
+          { emoji: '🦜', name: 'Hirondelles & mouettes', desc: 'Vols planés au-dessus de l’horizon et du décor.' },
+          { emoji: '🐉', name: 'Libellules', desc: 'Reflets irisés qui filent rapidement d’un bord à l’autre.' },
+          { emoji: '🦗', name: 'Ambiance cigales & grillons', desc: 'Sons estivaux apaisants adaptés au moment de la journée.' },
+        ],
+      },
+      effets: {
+        title: 'Effets & écran',
+        items: [
+          { emoji: '🌞', name: 'Rayons de soleil', desc: 'Faisceaux lumineux doux et reflets de lentille réalistes.' },
+          { emoji: '🌊', name: 'Reflets & ondulations', desc: 'Vagues scintillantes et éclaboussures interactives au toucher.' },
+          { emoji: '🎆', name: 'Feux d’été', desc: 'Fêtes estivales et fusées lumineuses sur commande.' },
+        ],
+      },
+    },
+  },
+  {
+    id: 'automne',
+    label: 'Automne',
+    emoji: '🍂',
+    accentFrom: '#FED7AA',
+    accentTo: '#EA580C',
+    activeText: '#2F1104',
+    glow: 'rgba(234, 88, 12, 0.36)',
+    border: 'rgba(253, 186, 116, 0.35)',
+    tagline: 'Feuilles mordorées, brume matinale et atmosphère chaleureuse.',
+    subtabs: {
+      ambiance: {
+        title: 'Ambiance d’automne',
+        items: [
+          { emoji: '🍁', name: 'Forêt & ciel d’automne', desc: 'Érables rouges, lumière ambrée et couchers de soleil cuivrés.' },
+          { emoji: '🌫️', name: 'Brume & brouillard doux', desc: 'Nappes de brume légères qui glissent au pied des arbres.' },
+          { emoji: '🌧️', name: 'Pluie fine d’automne', desc: 'Averses douces et sons apaisants sur le carreau.' },
+        ],
+      },
+      personnages: {
+        title: 'Personnages & faune',
+        items: [
+          { emoji: '🐿️', name: 'Écureuils', desc: 'Petits visiteurs agiles qui traversent le décor et ramassent des glands.' },
+          { emoji: '🦔', name: 'Hérissons', desc: 'Promenades tranquilles dans les feuilles au bas de l’écran.' },
+          { emoji: '🪿', name: 'Oiseaux migrateurs', desc: 'Vols en V dans le ciel doré de fin de journée.' },
+        ],
+      },
+      effets: {
+        title: 'Effets & écran',
+        items: [
+          { emoji: '🍂', name: 'Tourbillon de feuilles', desc: 'Feuilles d’érable et de chêne qui virevoltent et réagissent au doigt.' },
+          { emoji: '💦', name: 'Gouttes sur la vitre', desc: 'Gouttelettes de pluie réalistes qui coulent doucement sur l’écran.' },
+          { emoji: '🎃', name: 'Thème Halloween', desc: 'Lanternes chaudes et ambiance festive d’octobre.' },
+        ],
+      },
+    },
+  },
+  {
+    id: 'hiver',
+    label: 'Hiver',
+    emoji: '❄️',
+    accentFrom: '#FFE39A',
+    accentTo: '#F0B43E',
+    activeText: '#0B211A',
+    glow: 'rgba(240, 180, 62, 0.34)',
+    border: 'rgba(255, 217, 125, 0.35)',
+    tagline: 'Neige, aurores boréales, lutins et féerie d’hiver.',
+    subtabs: {
+      ambiance: { title: 'Ambiance', items: [] },
+      personnages: { title: 'Persos', items: [] },
+      effets: { title: 'Effets & Écran', items: [] },
+    },
+  },
+];
+
 type TabId = 'ambiance' | 'personnages' | 'effets' | 'export';
 
 interface TabDef {
@@ -54,6 +199,12 @@ const TABS: TabDef[] = [
   { id: 'personnages', label: 'Persos', emoji: '🎅' },
   { id: 'effets', label: 'Effets & Écran', emoji: '❄️' },
   { id: 'export', label: 'App & Export', emoji: '📦' },
+];
+
+const SEASON_SUBTABS: { id: 'ambiance' | 'personnages' | 'effets'; label: string; emoji: string }[] = [
+  { id: 'ambiance', label: 'Ambiance', emoji: '🌤️' },
+  { id: 'personnages', label: 'Persos', emoji: '🦋' },
+  { id: 'effets', label: 'Effets & Écran', emoji: '✨' },
 ];
 
 interface SectionMeta {
@@ -940,6 +1091,18 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   showToast,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [selectedSeason, setSelectedSeason] = useState<SeasonId>(() => {
+    try {
+      const saved = localStorage.getItem('cozy_selected_season');
+      if (saved === 'printemps' || saved === 'ete' || saved === 'automne' || saved === 'hiver') {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'hiver';
+  });
+  const [seasonSubTab, setSeasonSubTab] = useState<'ambiance' | 'personnages' | 'effets'>('ambiance');
   const [activeTab, setActiveTab] = useState<TabId>('ambiance');
   const [openSection, setOpenSection] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -997,6 +1160,20 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     if (isSearching) setSearchQuery('');
     setOpenSection(null);
   };
+
+  const handleSeasonChange = (season: SeasonId) => {
+    setSelectedSeason(season);
+    if (isSearching) setSearchQuery('');
+    setOpenSection(null);
+    try {
+      localStorage.setItem('cozy_selected_season', season);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const currentSeasonDef = SEASONS.find((s) => s.id === selectedSeason) ?? SEASONS[3];
+  const isWinterView = isSearching || selectedSeason === 'hiver';
 
   const handleUpdate = <K extends keyof CozySettings>(key: K, value: CozySettings[K]) => {
     onUpdate(key, value);
@@ -1187,59 +1364,118 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             )}
           </div>
 
-          {/* 4 category tabs with live active counters */}
-          <div className="grid grid-cols-4 gap-1.5 rounded-[14px] bg-black/25 p-1">
-            {TABS.map((tab) => {
-              const selected = !isSearching && activeTab === tab.id;
-              const counts = tabCounts[tab.id];
+          {/* 4 season tabs in chronological order of the year */}
+          <div className="mb-2 grid grid-cols-4 gap-1 rounded-[14px] border border-white/10 bg-black/35 p-1">
+            {SEASONS.map((season) => {
+              const selected = !isSearching && selectedSeason === season.id;
               return (
                 <button
-                  key={tab.id}
+                  key={season.id}
                   type="button"
-                  onClick={() => handleTabChange(tab.id)}
-                  className="relative flex cursor-pointer flex-col items-center justify-center rounded-[11px] px-1 py-1.5 text-center transition-all duration-200 hover:brightness-110 active:scale-[0.94] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFD97D]/70"
+                  onClick={() => handleSeasonChange(season.id)}
+                  className="flex cursor-pointer flex-col items-center justify-center rounded-[10px] px-1 py-1.5 text-center transition-all duration-200 hover:brightness-110 active:scale-[0.94] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
                   style={{
                     background: selected
-                      ? 'linear-gradient(135deg, #FFE39A 0%, #F0B43E 100%)'
+                      ? `linear-gradient(135deg, ${season.accentFrom} 0%, ${season.accentTo} 100%)`
                       : 'transparent',
-                    color: selected ? '#0B211A' : '#DCEAE4',
+                    color: selected ? season.activeText : '#DCEAE4',
                     boxShadow: selected
-                      ? '0 4px 14px rgba(240, 180, 62, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.55)'
+                      ? `0 4px 12px ${season.glow}, inset 0 1px 0 rgba(255, 255, 255, 0.5)`
                       : 'none',
                   }}
                 >
-                  {counts && (
-                    <span
-                      className="absolute top-1 right-1 rounded-full px-1 text-[8.5px] font-bold leading-tight tabular-nums"
-                      style={{
-                        backgroundColor: selected
-                          ? 'rgba(11, 33, 26, 0.16)'
-                          : counts.on > 0
-                            ? 'rgba(16, 185, 129, 0.25)'
-                            : 'rgba(255, 255, 255, 0.08)',
-                        color: selected
-                          ? '#0B211A'
-                          : counts.on > 0
-                            ? '#6EE7B7'
-                            : '#8FA39B',
-                      }}
-                    >
-                      {counts.on}
-                    </span>
-                  )}
-                  <span className="text-[14px] leading-none">{tab.emoji}</span>
+                  <span className="text-[14px] leading-none">{season.emoji}</span>
                   <span className="mt-1 line-clamp-1 text-[10px] font-bold leading-tight">
-                    {tab.label}
+                    {season.label}
                   </span>
                 </button>
               );
             })}
           </div>
+
+          {/* Sub-tabs: full winter tabs under Hiver, 3 seasonal preview tabs under Printemps/Été/Automne */}
+          {isWinterView ? (
+            <div className="grid grid-cols-4 gap-1.5 rounded-[14px] bg-black/25 p-1">
+              {TABS.map((tab) => {
+                const selected = !isSearching && activeTab === tab.id;
+                const counts = tabCounts[tab.id];
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => handleTabChange(tab.id)}
+                    className="relative flex cursor-pointer flex-col items-center justify-center rounded-[11px] px-1 py-1.5 text-center transition-all duration-200 hover:brightness-110 active:scale-[0.94] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFD97D]/70"
+                    style={{
+                      background: selected
+                        ? 'linear-gradient(135deg, #FFE39A 0%, #F0B43E 100%)'
+                        : 'transparent',
+                      color: selected ? '#0B211A' : '#DCEAE4',
+                      boxShadow: selected
+                        ? '0 4px 14px rgba(240, 180, 62, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.55)'
+                        : 'none',
+                    }}
+                  >
+                    {counts && (
+                      <span
+                        className="absolute top-1 right-1 rounded-full px-1 text-[8.5px] font-bold leading-tight tabular-nums"
+                        style={{
+                          backgroundColor: selected
+                            ? 'rgba(11, 33, 26, 0.16)'
+                            : counts.on > 0
+                              ? 'rgba(16, 185, 129, 0.25)'
+                              : 'rgba(255, 255, 255, 0.08)',
+                          color: selected
+                            ? '#0B211A'
+                            : counts.on > 0
+                              ? '#6EE7B7'
+                              : '#8FA39B',
+                        }}
+                      >
+                        {counts.on}
+                      </span>
+                    )}
+                    <span className="text-[14px] leading-none">{tab.emoji}</span>
+                    <span className="mt-1 line-clamp-1 text-[10px] font-bold leading-tight">
+                      {tab.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 gap-1.5 rounded-[14px] bg-black/25 p-1">
+              {SEASON_SUBTABS.map((sub) => {
+                const selected = seasonSubTab === sub.id;
+                return (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() => setSeasonSubTab(sub.id)}
+                    className="flex cursor-pointer flex-col items-center justify-center rounded-[11px] px-1 py-1.5 text-center transition-all duration-200 hover:brightness-110 active:scale-[0.94]"
+                    style={{
+                      background: selected
+                        ? `linear-gradient(135deg, ${currentSeasonDef.accentFrom} 0%, ${currentSeasonDef.accentTo} 100%)`
+                        : 'transparent',
+                      color: selected ? currentSeasonDef.activeText : '#DCEAE4',
+                      boxShadow: selected
+                        ? `0 4px 12px ${currentSeasonDef.glow}, inset 0 1px 0 rgba(255, 255, 255, 0.45)`
+                        : 'none',
+                    }}
+                  >
+                    <span className="text-[13px] leading-none">{sub.emoji}</span>
+                    <span className="mt-1 line-clamp-1 text-[10px] font-bold leading-tight">
+                      {sub.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Scrollable content area */}
         <div
-          key={isSearching ? 'search' : activeTab}
+          key={isSearching ? 'search' : `${selectedSeason}-${selectedSeason === 'hiver' ? activeTab : seasonSubTab}`}
           className="cozy-scroll cozy-tab-content flex-1 overflow-y-auto scroll-smooth px-4 pt-3.5 pb-12"
         >
           {isSearching && (
@@ -1249,6 +1485,58 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 : `${visibleSectionIds.size} section${visibleSectionIds.size > 1 ? 's' : ''} trouvée${visibleSectionIds.size > 1 ? 's' : ''} pour « ${searchQuery} »`}
             </p>
           )}
+
+          {!isWinterView && (
+            <div className="space-y-3">
+              <div
+                className="rounded-[20px] p-4 shadow-lg"
+                style={{
+                  background: `linear-gradient(135deg, ${currentSeasonDef.glow} 0%, rgba(10, 26, 26, 0.72) 100%)`,
+                  border: `1px solid ${currentSeasonDef.border}`,
+                }}
+              >
+                <div className="flex items-center gap-2.5">
+                  <span className="text-[28px] leading-none">{currentSeasonDef.emoji}</span>
+                  <div>
+                    <h2 className="text-[17px] font-bold leading-tight text-white">
+                      {currentSeasonDef.label}
+                    </h2>
+                    <p className="mt-0.5 text-[12px] leading-snug text-[#D4E7E0]">
+                      {currentSeasonDef.tagline}
+                    </p>
+                  </div>
+                </div>
+                <p className="mt-3 rounded-[12px] bg-black/25 px-3 py-2 text-[11.5px] leading-relaxed text-[#E2EFE9]">
+                  Cet espace est prêt pour accueillir les effets de <strong>{currentSeasonDef.label.toLowerCase()}</strong>. Choisis un onglet ci-dessus puis dis-moi quel effet tu veux créer en premier !
+                </p>
+              </div>
+
+              <div className="rounded-[20px] border border-white/10 bg-black/25 p-3.5">
+                <h3 className="mb-2.5 text-[13.5px] font-bold text-[#F3F8F6]">
+                  {currentSeasonDef.subtabs[seasonSubTab].title}
+                </h3>
+                <div className="space-y-2">
+                  {currentSeasonDef.subtabs[seasonSubTab].items.map((item) => (
+                    <div
+                      key={item.name}
+                      className="flex items-start gap-2.5 rounded-[14px] border border-white/8 bg-white/[0.04] px-3 py-2.5"
+                    >
+                      <span className="mt-0.5 text-[18px] leading-none">{item.emoji}</span>
+                      <div>
+                        <p className="text-[13px] font-semibold text-white">{item.name}</p>
+                        <p className="mt-0.5 text-[11.5px] leading-snug text-[#9FBAB0]">
+                          {item.desc}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {isWinterView && (
+          <>
 
           {/* ================= AMBIANCE ================= */}
 
@@ -2564,6 +2852,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 public/assets/*.png prêts pour compiler l&apos;APK sur GitHub Actions.
               </Note>
             </Card>
+          )}
+          </>
           )}
         </div>
 

@@ -123,6 +123,8 @@ class MainActivity : Activity() {
     private val uiRefreshers = ArrayList<() -> Unit>()
     private val cardEntries = ArrayList<CardEntry>()
     private val bellPreviewPlayer = CozySoundPlayer()
+    private var selectedSeason = "hiver"
+    private var seasonSubTab = "ambiance"
     private var activeTab = "ambiance"
     private var searchQuery = ""
     private var refreshVisibilityFn: (() -> Unit)? = null
@@ -145,6 +147,16 @@ class MainActivity : Activity() {
             null
         }
     }
+
+    private data class SeasonMeta(
+        val id: String,
+        val label: String,
+        val emoji: String,
+        val activeBg: Int,
+        val activeText: Int,
+        val tagline: String,
+        val items: Map<String, List<Triple<String, String, String>>>
+    )
 
     private data class CardEntry(
         val id: String,
@@ -1242,7 +1254,94 @@ class MainActivity : Activity() {
         searchBox.setPadding(dp(12), dp(9), dp(12), dp(9))
         col.addView(searchBox, lp(0, 10))
 
-        // Onglets (4 catégories)
+        // Restaurer la saison choisie (Hiver par défaut)
+        selectedSeason = prefs.getString("selected_season", "hiver") ?: "hiver"
+        if (selectedSeason !in listOf("printemps", "ete", "automne", "hiver")) {
+            selectedSeason = "hiver"
+        }
+
+        // Barre des 4 saisons dans l'ordre de l'année
+        val seasons = listOf(
+            SeasonMeta(
+                "printemps", "Printemps", "🌸",
+                Color.parseColor("#F472B6"), Color.parseColor("#3B0D24"),
+                "Fleurs de cerisier, brise douce et retour des beaux jours.",
+                mapOf(
+                    "ambiance" to listOf(
+                        Triple("🌸", "Décor & ciel printanier", "Prairie fleurie, cerisiers en fleurs et ciel pastel."),
+                        Triple("🌤️", "Météo & arc-en-ciel", "Averses légères, éclaircies dorées et arc-en-ciel."),
+                        Triple("🌬️", "Brise & pollen", "Doux courants d'air qui animent les branches fleuries.")
+                    ),
+                    "persos" to listOf(
+                        Triple("🦋", "Papillons colorés", "Vol léger autour du doigt et sur les fleurs."),
+                        Triple("🐦", "Oiseaux chanteurs", "Petits oiseaux qui traversent le ciel ou se posent."),
+                        Triple("🐝", "Abeilles butineuses", "Butinage discret et bourdonnement apaisant.")
+                    ),
+                    "effets" to listOf(
+                        Triple("🌺", "Pluie de pétales", "Pétales de cerisier qui tourbillonnent sur les icônes."),
+                        Triple("💧", "Gouttes de rosée", "Perles matinales et petites ondulations au toucher."),
+                        Triple("🌿", "Bourgeons & lianes", "Décor discret en haut de l'écran.")
+                    )
+                )
+            ),
+            SeasonMeta(
+                "ete", "Été", "☀️",
+                Color.parseColor("#F59E0B"), Color.parseColor("#2E1A04"),
+                "Soleil doré, nuits étoilées et douces soirées d'été.",
+                mapOf(
+                    "ambiance" to listOf(
+                        Triple("🏖️", "Décor & ciel d'été", "Ciel bleu éclatant, coucher de soleil chaud et horizon lumineux."),
+                        Triple("✨", "Lucioles nocturnes", "Petites lueurs dorées qui scintillent le soir."),
+                        Triple("🌠", "Étoiles d'août", "Pluie de Perséides et nuits claires d'été.")
+                    ),
+                    "persos" to listOf(
+                        Triple("🦜", "Hirondelles & mouettes", "Vols planés au-dessus de l'horizon."),
+                        Triple("🐉", "Libellules", "Reflets irisés qui filent d'un bord à l'autre."),
+                        Triple("🦗", "Cigales & grillons", "Sons estivaux apaisants selon l'heure.")
+                    ),
+                    "effets" to listOf(
+                        Triple("🌞", "Rayons de soleil", "Faisceaux lumineux doux et reflets réalistes."),
+                        Triple("🌊", "Reflets & ondulations", "Vagues scintillantes et éclaboussures au toucher."),
+                        Triple("🎆", "Feux d'été", "Fêtes estivales et fusées lumineuses.")
+                    )
+                )
+            ),
+            SeasonMeta(
+                "automne", "Automne", "🍂",
+                Color.parseColor("#EA580C"), Color.parseColor("#2F1104"),
+                "Feuilles mordorées, brume matinale et atmosphère chaleureuse.",
+                mapOf(
+                    "ambiance" to listOf(
+                        Triple("🍁", "Forêt & ciel d'automne", "Érables rouges, lumière ambrée et couchers cuivrés."),
+                        Triple("🌫️", "Brume matinale", "Nappes de brume légères au pied des arbres."),
+                        Triple("🌧️", "Pluie fine d'automne", "Averses douces et sons apaisants sur le carreau.")
+                    ),
+                    "persos" to listOf(
+                        Triple("🐿️", "Écureuils", "Petits visiteurs agiles qui traversent le décor."),
+                        Triple("🦔", "Hérissons", "Promenades tranquilles dans les feuilles en bas."),
+                        Triple("🪿", "Oiseaux migrateurs", "Vols en V dans le ciel doré de fin de journée.")
+                    ),
+                    "effets" to listOf(
+                        Triple("🍂", "Tourbillon de feuilles", "Feuilles qui virevoltent et réagissent au doigt."),
+                        Triple("💦", "Gouttes sur la vitre", "Gouttelettes de pluie réalistes qui coulent à l'écran."),
+                        Triple("🎃", "Thème Halloween", "Lanternes chaudes et ambiance festive d'octobre.")
+                    )
+                )
+            ),
+            SeasonMeta(
+                "hiver", "Hiver", "❄️",
+                cGold, Color.parseColor("#0B1E1B"),
+                "Neige, aurores boréales, lutins et féerie d'hiver.",
+                emptyMap()
+            )
+        )
+
+        val seasonBar = LinearLayout(this)
+        seasonBar.orientation = LinearLayout.HORIZONTAL
+        val seasonButtons = LinkedHashMap<String, Button>()
+        col.addView(seasonBar, lp(0, 8))
+
+        // Onglets (Ambiance, Persos, Effets)
         val tabBar = LinearLayout(this)
         tabBar.orientation = LinearLayout.HORIZONTAL
         val tabButtons = LinkedHashMap<String, Button>()
@@ -1251,33 +1350,139 @@ class MainActivity : Activity() {
             "persos" to "Persos",
             "effets" to "Effets"
         )
+
+        // Panneau d'aperçu pour les saisons Printemps / Été / Automne
+        val seasonPlaceholder = LinearLayout(this)
+        seasonPlaceholder.orientation = LinearLayout.VERTICAL
+        seasonPlaceholder.setPadding(dp(14), dp(14), dp(14), dp(14))
+        seasonPlaceholder.background = shape(Color.parseColor("#24FFFFFF"), 18, Color.parseColor("#44FFFFFF"), 1)
+        val seasonHeaderTv = TextView(this)
+        seasonHeaderTv.textSize = 18f
+        seasonHeaderTv.setTypeface(null, Typeface.BOLD)
+        seasonHeaderTv.setTextColor(cText)
+        seasonPlaceholder.addView(seasonHeaderTv, lp(0, 4))
+        val seasonTaglineTv = TextView(this)
+        seasonTaglineTv.textSize = 13f
+        seasonTaglineTv.setTextColor(Color.parseColor("#D4E7E0"))
+        seasonPlaceholder.addView(seasonTaglineTv, lp(0, 10))
+        val seasonHintTv = TextView(this)
+        seasonHintTv.textSize = 12f
+        seasonHintTv.setTextColor(Color.parseColor("#E2EFE9"))
+        seasonHintTv.setPadding(dp(10), dp(8), dp(10), dp(8))
+        seasonHintTv.background = shape(Color.parseColor("#33000000"), 12, Color.parseColor("#22FFFFFF"), 1)
+        seasonPlaceholder.addView(seasonHintTv, lp(0, 12))
+        val seasonItemsBox = LinearLayout(this)
+        seasonItemsBox.orientation = LinearLayout.VERTICAL
+        seasonPlaceholder.addView(seasonItemsBox)
+
         fun updateTabChrome() {
+            val qActive = searchQuery.isNotEmpty()
+            val curSeason = seasons.firstOrNull { it.id == selectedSeason } ?: seasons.last()
+            seasons.forEach { s ->
+                val btn = seasonButtons[s.id] ?: return@forEach
+                val sel = !qActive && selectedSeason == s.id
+                btn.text = "${s.emoji}\n${s.label}"
+                btn.setTextColor(if (sel) s.activeText else cText)
+                btn.background = shape(
+                    if (sel) s.activeBg else Color.parseColor("#1DFFFFFF"),
+                    12,
+                    if (sel) s.activeBg else Color.parseColor("#33FFFFFF"),
+                    1
+                )
+            }
             tabs.forEach { (tid, label) ->
                 val btn = tabButtons[tid] ?: return@forEach
-                val sel = activeTab == tid && searchQuery.isEmpty()
+                val sel = if (selectedSeason == "hiver" || qActive) {
+                    activeTab == tid && !qActive
+                } else {
+                    seasonSubTab == tid
+                }
                 btn.text = label
-                btn.setTextColor(if (sel) Color.parseColor("#0B1E1B") else cText)
+                btn.setTextColor(if (sel) curSeason.activeText else cText)
                 btn.background = shape(
-                    if (sel) cGold else Color.parseColor("#22FFFFFF"),
+                    if (sel) curSeason.activeBg else Color.parseColor("#22FFFFFF"),
                     14,
-                    if (sel) cGold else Color.parseColor("#33FFFFFF"),
+                    if (sel) curSeason.activeBg else Color.parseColor("#33FFFFFF"),
                     1
                 )
             }
         }
+        fun renderSeasonPlaceholder() {
+            val cur = seasons.firstOrNull { it.id == selectedSeason } ?: return
+            seasonHeaderTv.text = "${cur.emoji} ${cur.label}"
+            seasonTaglineTv.text = cur.tagline
+            seasonHintTv.text = "Cet espace est prêt pour accueillir les effets de ${cur.label.lowercase()}. Choisis un onglet ci-dessus puis dis-moi quel effet tu veux créer en premier !"
+            seasonItemsBox.removeAllViews()
+            val list = cur.items[seasonSubTab] ?: emptyList()
+            for ((em, nm, desc) in list) {
+                val row = LinearLayout(this)
+                row.orientation = LinearLayout.HORIZONTAL
+                row.setPadding(dp(10), dp(9), dp(10), dp(9))
+                row.background = shape(Color.parseColor("#1AFFFFFF"), 12, Color.parseColor("#22FFFFFF"), 1)
+                val emTv = TextView(this)
+                emTv.text = em
+                emTv.textSize = 18f
+                emTv.setPadding(0, 0, dp(10), 0)
+                row.addView(emTv)
+                val textCol = LinearLayout(this)
+                textCol.orientation = LinearLayout.VERTICAL
+                val nmTv = TextView(this)
+                nmTv.text = nm
+                nmTv.textSize = 14f
+                nmTv.setTypeface(null, Typeface.BOLD)
+                nmTv.setTextColor(cText)
+                textCol.addView(nmTv)
+                val dsTv = TextView(this)
+                dsTv.text = desc
+                dsTv.textSize = 12f
+                dsTv.setTextColor(Color.parseColor("#B9CFC3"))
+                textCol.addView(dsTv)
+                row.addView(textCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                seasonItemsBox.addView(row, lp(0, 6))
+            }
+        }
         fun refreshVisibility() {
             val q = normalizeQuery(searchQuery)
+            val showWinter = q.isNotEmpty() || selectedSeason == "hiver"
             cardEntries.forEach { entry ->
-                val visible = if (q.isNotEmpty()) {
+                val visible = if (!showWinter) {
+                    false
+                } else if (q.isNotEmpty()) {
                     entry.keywords.contains(q)
                 } else {
                     entry.tab == activeTab
                 }
                 entry.root.visibility = if (visible) View.VISIBLE else View.GONE
             }
+            seasonPlaceholder.visibility = if (showWinter) View.GONE else View.VISIBLE
+            if (!showWinter) renderSeasonPlaceholder()
             updateTabChrome()
         }
         refreshVisibilityFn = { refreshVisibility() }
+
+        seasons.forEachIndexed { idx, s ->
+            val b = Button(this)
+            b.text = "${s.emoji}\n${s.label}"
+            b.isAllCaps = false
+            b.textSize = 11f
+            b.setTypeface(null, Typeface.BOLD)
+            b.stateListAnimator = null
+            b.setPadding(dp(2), dp(6), dp(2), dp(6))
+            b.setOnClickListener {
+                selectedSeason = s.id
+                prefs.edit().putString("selected_season", s.id).apply()
+                for (entry in cardEntries) entry.setOpen(false)
+                if (searchQuery.isNotEmpty()) {
+                    searchQuery = ""
+                    searchBox.setText("")
+                }
+                refreshVisibility()
+            }
+            seasonButtons[s.id] = b
+            val slp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            slp.setMargins(if (idx == 0) 0 else dp(2), 0, if (idx == seasons.lastIndex) 0 else dp(2), 0)
+            seasonBar.addView(b, slp)
+        }
 
         tabs.forEachIndexed { idx, (tid, label) ->
             val b = Button(this)
@@ -1288,7 +1493,11 @@ class MainActivity : Activity() {
             b.stateListAnimator = null
             b.setPadding(dp(4), dp(8), dp(4), dp(8))
             b.setOnClickListener {
-                activeTab = tid
+                if (selectedSeason == "hiver" || searchQuery.isNotEmpty()) {
+                    activeTab = tid
+                } else {
+                    seasonSubTab = tid
+                }
                 for (entry in cardEntries) entry.setOpen(false)
                 if (searchQuery.isNotEmpty()) {
                     searchQuery = ""
@@ -1302,6 +1511,7 @@ class MainActivity : Activity() {
             tabBar.addView(b, tlp)
         }
         col.addView(tabBar, lp(0, 12))
+        col.addView(seasonPlaceholder, lp(0, 12))
 
         searchBox.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
