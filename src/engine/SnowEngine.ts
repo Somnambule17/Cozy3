@@ -463,11 +463,19 @@ interface ParachuteElf {
   vx: number;
   vy: number;
   scale: number;
-  state: 'fall' | 'parachute' | 'landed' | 'walk';
+  state: 'fall' | 'parachute' | 'punctured' | 'crashed' | 'landed' | 'walk';
   stateTimer: number;
   swayAng: number;
   swayVel: number;
   chuteOpen: number;
+  chuteVel: number;
+  chuteDeflate: number;
+  deflateSide: number;
+  punctured: boolean;
+  tearU: number;
+  tearSide: number;
+  tearProgress: number;
+  airJetTimer: number;
   starTimer: number;
   walkDir: number;
   glidePhase: number;
@@ -499,6 +507,7 @@ interface ChairliftChair {
   kind: 'chair' | 'gondola';
   cabinColor: string;
   cabinStripe: string;
+  partyMode?: boolean;
   frosted: boolean;
   leftWheelHit: boolean;
   rightWheelHit: boolean;
@@ -1142,6 +1151,7 @@ export class SnowEngine {
   private lastAuroraNightF = -1;
   private avgFrameMs = 16.6;
   private smoothDt = 1 / 60;
+  private targetFrameDt = 1 / 60;
   private static readonly PARACHUTE_STAR_COLORS = ['#FDE68A', '#FFFFFF', '#FCA5A5', '#BAE6FD', '#FBBF24'];
   private flakeLayer0: Flake[] = [];
   private flakeLayer1: Flake[] = [];
@@ -1217,6 +1227,9 @@ export class SnowEngine {
   private snowSplatSize = 1;
   private draggingElf: ElfActor | null = null;
   private draggingElfSnowman: ElfSnowman | null = null;
+  private skipSnowmanGaze = false;
+  private useCachedCarriedGaze = false;
+  private cachedCarriedGaze: { x: number; y: number } | null = null;
   private elfSmDragOffsetX = 0;
   private elfSmDragOffsetY = 0;
   private elfSmDragLastX = 0;
@@ -1689,7 +1702,7 @@ export class SnowEngine {
     this.eventMode = Math.max(0, Math.min(4, Math.floor(sp.event_mode ?? 0)));
     this.eventAutoNye = Boolean(sp.event_auto_nye ?? true);
     if (prevEventMode !== this.eventMode) {
-      if (this.eventMode === 2 || this.eventMode === 3 || this.eventMode === 4) {
+      if (this.eventMode === 2 || this.eventMode === 4) {
         this.nyeDismissed = false;
         this.nyeLeaveTimer = -1;
         if (this.nyeSpectators.length === 0) this.spawnNyeSpectators(false);
@@ -1699,7 +1712,8 @@ export class SnowEngine {
           }
         }
         this.galaFireworkTimer = 1.1;
-      } else if (this.eventMode === 1 && this.nyePhase === 'idle') {
+      } else if ((this.eventMode === 1 || this.eventMode === 3) && this.nyePhase === 'idle' && this.nyeLeaveTimer <= 0) {
+        if (this.eventMode === 3) this.nyeDismissed = false;
         for (const s of this.nyeSpectators) {
           s.state = 'leaving';
           s.walkDir = s.xRatio < 0.5 ? -1 : 1;
@@ -1946,6 +1960,52 @@ export class SnowEngine {
       this.rollAngle = 0;
       this.burst(x, y);
       return;
+    }
+
+    // Interactive tap on an elf's descending parachute -> realistic puncture, deflation & snow crash!
+    if (this.parachuteElves.length > 0) {
+      for (let i = this.parachuteElves.length - 1; i >= 0; i--) {
+        const pe = this.parachuteElves[i];
+        if (pe.state !== 'parachute' || pe.punctured || pe.chuteOpen <= 0.12) continue;
+        const inflate = Math.min(1, pe.chuteOpen);
+        const localCanopyY = (-55 + (1 - inflate) * 20 - 8) * pe.scale;
+        const cx = pe.x - Math.sin(pe.swayAng) * localCanopyY;
+        const cy = pe.y + Math.cos(pe.swayAng) * localCanopyY;
+        const dx = x - cx;
+        const dy = y - cy;
+        if (Math.abs(dx) <= Math.max(36 * this.d, 38 * pe.scale) && Math.abs(dy) <= Math.max(28 * this.d, 32 * pe.scale)) {
+          pe.punctured = true;
+          pe.state = 'punctured';
+          pe.stateTimer = 0;
+          pe.tearProgress = 0.08;
+          pe.tearU = Math.max(-0.78, Math.min(0.78, dx / Math.max(12, 30.5 * pe.scale)));
+          pe.tearSide = pe.tearU >= 0 ? 1 : -1;
+          pe.deflateSide = pe.tearSide;
+          pe.airJetTimer = 0;
+          // Brief air-jet recoil before plummeting
+          pe.vy = Math.min(pe.vy, 12 * this.d);
+          pe.vx += -pe.tearSide * 28 * this.d;
+          pe.swayVel += pe.tearSide * 5.6;
+          // Burst of escaping pressurized air puffs right where the finger pierced the fabric
+          for (let k = 0; k < 8 && this.puffs.length < 340; k++) {
+            const ang = -Math.PI * 0.5 + (Math.random() - 0.5) * 1.3;
+            const spd = (26 + Math.random() * 42) * this.d;
+            this.puffs.push({
+              x: x + (Math.random() - 0.5) * 8 * this.d,
+              y: y + (Math.random() - 0.5) * 6 * this.d,
+              vx: Math.cos(ang) * spd + pe.tearSide * 14 * this.d,
+              vy: Math.sin(ang) * spd - 12 * this.d,
+              r: (2.2 + Math.random() * 2.8) * this.d,
+              big: k < 3,
+              life: 0,
+              maxLife: 0.45 + Math.random() * 0.3,
+            });
+          }
+          this.audio.playParachuteTear();
+          this.vibratePattern([22, 22, 14]);
+          return;
+        }
+      }
     }
 
     // Interactive tap or grab on an overhead alpine chairlift seat
@@ -2443,10 +2503,18 @@ export class SnowEngine {
             vy: -Math.min(340 * this.d, (215 + pull * 1.45) * this.d),
             scale: chScale,
             state: 'fall',
-            stateTimer: -0.22, // gives a clean upward comic arc before umbrella pops open!
+            stateTimer: -0.22, // gives a clean upward comic arc before parachute pops open!
             swayAng: 0,
             swayVel: launchDir * 2.2,
             chuteOpen: 0,
+            chuteVel: 0,
+            chuteDeflate: 0,
+            deflateSide: launchDir >= 0 ? 1 : -1,
+            punctured: false,
+            tearU: 0,
+            tearSide: 1,
+            tearProgress: 0,
+            airJetTimer: 0,
             starTimer: 0,
             walkDir: anchorPos.x < this.w * 0.5 ? -1 : 1,
             glidePhase: Math.random() * Math.PI * 2,
@@ -2526,13 +2594,14 @@ export class SnowEngine {
           this.snowmanJumpY = 0;
           this.snowmanJumpVy = 0;
           const giftTop = this.giftSurfaceYAt(this.snowmanX);
-          if (giftTop !== null) {
+          if (this.tryMergeMainSnowmanWithElf()) {
+            // Merged with elf-built snowman and grew!
+          } else if (giftTop !== null) {
             this.snowmanY = giftTop;
             this.snowmanIceSlideVx = 0;
             this.snowmanIceSpin = 0;
             this.emitSnowmanPowder(5, 0);
           } else if (
-            !this.tryMergeMainSnowmanWithElf() &&
             !this.trySplashSnowmanInHole(180 * this.d) &&
             !this.tryMeltSnowmanOnFire()
           ) {
@@ -2934,10 +3003,11 @@ export class SnowEngine {
     if (!this.snowmanOn || this.collapsed || this.standingUp || this.snowmanSinking || this.snowmanMelted || this.snowmanScale < 0.35) {
       return false;
     }
-    const hitW = 46 * this.d * this.snowmanSize * Math.max(1, this.snowmanGiantScale * 0.85);
+    const baseHitW = 46 * this.d * this.snowmanSize;
     for (let i = this.elfSnowmen.length - 1; i >= 0; i--) {
       const m = this.elfSnowmen[i];
       if (m.endMode !== 0 || m.collapsed || m.standingUp) continue;
+      const hitW = baseHitW * Math.max(1, Math.max(this.snowmanGiantScale, m.giantScale ?? 1) * 0.85);
       if (Math.abs(m.x - this.snowmanX) <= hitW) {
         const addedLevels = 1 + (m.giantLevel ?? 0);
         this.elfSnowmen.splice(i, 1);
@@ -2961,10 +3031,11 @@ export class SnowEngine {
 
   private tryMergeElfSnowmanWithOthers(m: ElfSnowman): boolean {
     if (!this.snowmanOn || m.endMode !== 0 || m.collapsed || m.standingUp) return false;
-    const hitW = 46 * this.d * this.snowmanSize * Math.max(1, (m.giantScale ?? 1) * 0.85);
+    const baseHitW = 46 * this.d * this.snowmanSize;
     // 1. Check dropping onto the main snowman
     if (!this.collapsed && !this.standingUp && !this.snowmanSinking && !this.snowmanMelted && this.snowmanScale >= 0.35) {
-      if (Math.abs(m.x - this.snowmanX) <= hitW) {
+      const mainHitW = baseHitW * Math.max(1, Math.max(m.giantScale ?? 1, this.snowmanGiantScale) * 0.85);
+      if (Math.abs(m.x - this.snowmanX) <= mainHitW) {
         const idx = this.elfSnowmen.indexOf(m);
         if (idx >= 0) this.elfSnowmen.splice(idx, 1);
         const addedLevels = 1 + (m.giantLevel ?? 0);
@@ -2984,7 +3055,8 @@ export class SnowEngine {
     for (let i = this.elfSnowmen.length - 1; i >= 0; i--) {
       const target = this.elfSnowmen[i];
       if (target === m || target.endMode !== 0 || target.collapsed || target.standingUp) continue;
-      if (Math.abs(m.x - target.x) <= hitW) {
+      const targetHitW = baseHitW * Math.max(1, Math.max(m.giantScale ?? 1, target.giantScale ?? 1) * 0.85);
+      if (Math.abs(m.x - target.x) <= targetHitW) {
         const idx = this.elfSnowmen.indexOf(m);
         if (idx >= 0) this.elfSnowmen.splice(idx, 1);
         const addedLevels = 1 + (m.giantLevel ?? 0);
@@ -7899,12 +7971,23 @@ export class SnowEngine {
 
   public step(dtRaw: number) {
     if (this.w === 0 || this.h === 0) return;
-    if (dtRaw >= 0.25) {
-      this.smoothDt = 1 / 60;
-    } else if (dtRaw > 0) {
+    if (dtRaw <= 0 || dtRaw >= 0.25) {
+      this.smoothDt = this.targetFrameDt;
+    } else {
       const clamped = Math.min(0.05, Math.max(0.001, dtRaw));
-      this.smoothDt = this.smoothDt * 0.72 + clamped * 0.28;
-      this.avgFrameMs = this.avgFrameMs * 0.9 + Math.min(66, dtRaw * 1000) * 0.1;
+      this.avgFrameMs = this.avgFrameMs * 0.85 + Math.min(66, dtRaw * 1000) * 0.15;
+      // Track steady VSync cadence across 60/90/120/144Hz screens without locking to 60Hz
+      if (clamped >= 0.004 && clamped <= 0.036) {
+        this.targetFrameDt = this.targetFrameDt * 0.88 + clamped * 0.12;
+      }
+      const ratio = clamped / Math.max(0.001, this.smoothDt);
+      if (ratio > 1.35 || ratio < 0.72) {
+        // Fast adapt on refresh-rate transitions (e.g. LTPO / ProMotion 60Hz <-> 120Hz)
+        this.smoothDt = this.smoothDt * 0.25 + clamped * 0.75;
+      } else {
+        // Light filter during steady VSync lock for jitter-free motion
+        this.smoothDt = this.smoothDt * 0.42 + clamped * 0.58;
+      }
     }
     const dt = this.smoothDt;
     this.t += dt;
@@ -8233,7 +8316,7 @@ export class SnowEngine {
         if (this.snowmanJumpY <= 0) {
           const impactVy = Math.abs(this.snowmanJumpVy);
           this.snowmanJumpY = 0;
-          if (!this.trySplashSnowmanInHole(impactVy) && !this.tryMeltSnowmanOnFire()) {
+          if (!this.tryMergeMainSnowmanWithElf() && !this.trySplashSnowmanInHole(impactVy) && !this.tryMeltSnowmanOnFire()) {
             const landedOnGift = this.giftSurfaceYAt(this.snowmanX) !== null;
             if (landedOnGift) {
               this.breakOnLand = false;
@@ -9551,7 +9634,14 @@ export class SnowEngine {
         this.auroraH = ah;
         sizeChanged = true;
       }
-      const auroraInterval = slowDev ? 0.048 : 0.032;
+      // Adapt aurora redraw rate cleanly to display refresh rate (~60fps on 120Hz, ~45fps on 90Hz, ~31fps on 60Hz)
+      const auroraInterval = slowDev
+        ? 0.048
+        : !this.batterySaverActive && this.avgFrameMs < 11.8
+          ? 0.016
+          : !this.batterySaverActive && this.avgFrameMs < 14.5
+            ? 0.022
+            : 0.032;
       const nf = Math.min(1, this.nightF);
       const needsAuroraRedraw =
         sizeChanged ||
@@ -10701,41 +10791,67 @@ export class SnowEngine {
     }
   }
 
+  private getCarriedGazeTarget(): { x: number; y: number } | null {
+    if (this.useCachedCarriedGaze) return this.cachedCarriedGaze;
+    if (this.draggingElf) {
+      const e = this.draggingElf;
+      const gY = this.h - 4 * this.d - this.pileAt(e.x);
+      return { x: e.x, y: gY - (e.jumpY ?? 0) - 38 * this.d * e.size };
+    }
+    if (this.draggingSnowman) {
+      const sc = this.snowmanScale * this.snowmanSize * Math.max(1, this.snowmanGiantScale);
+      return { x: this.snowmanX, y: this.snowmanY - this.snowmanJumpY - 52 * this.d * sc };
+    }
+    if (this.draggingElfSnowman) {
+      const m = this.draggingElfSnowman;
+      const gY = m.y ?? (this.h - 4 * this.d - this.pileAt(m.x));
+      const sc = this.snowmanSize * Math.max(1, m.giantScale ?? 1);
+      return { x: m.x, y: gY - (m.jumpY ?? 0) - 52 * this.d * sc };
+    }
+    return null;
+  }
+
   private drawMainSnowman(c: CanvasRenderingContext2D) {
     if (this.snowmanMelted) {
       this.drawMeltedSnowmanAccessories(c);
       return;
     }
-    if (!this.snowmanSinking) {
-      if (Math.abs(this.snowmanIceSlideVx) > 8 * this.d) {
-        const spinScale = Math.cos(this.snowmanIceSpin);
-        c.save();
-        c.translate(this.snowmanX, this.snowmanY);
-        c.rotate(Math.max(-0.14, Math.min(0.14, this.snowmanIceSlideVx / (450 * this.d))));
-        c.scale(Math.abs(spinScale) < 0.22 ? (spinScale < 0 ? -0.22 : 0.22) : spinScale, 1);
-        c.translate(-this.snowmanX, -this.snowmanY);
+    const prevSkipGaze = this.skipSnowmanGaze;
+    if (this.draggingSnowman) this.skipSnowmanGaze = true;
+    try {
+      if (!this.snowmanSinking) {
+        if (Math.abs(this.snowmanIceSlideVx) > 8 * this.d) {
+          const spinScale = Math.cos(this.snowmanIceSpin);
+          c.save();
+          c.translate(this.snowmanX, this.snowmanY);
+          c.rotate(Math.max(-0.14, Math.min(0.14, this.snowmanIceSlideVx / (450 * this.d))));
+          c.scale(Math.abs(spinScale) < 0.22 ? (spinScale < 0 ? -0.22 : 0.22) : spinScale, 1);
+          c.translate(-this.snowmanX, -this.snowmanY);
+          this.drawSnowman(c);
+          c.restore();
+          return;
+        }
         this.drawSnowman(c);
-        c.restore();
         return;
       }
+      const p = Math.min(1, this.snowmanSinkP);
+      const waterY = this.snowmanY + 4.5 * this.d;
+      const sinkY = p * p * 98 * this.d * Math.max(0.6, this.snowmanSize);
+      const narrow = 1 - p * 0.28;
+      const wobble = Math.sin(p * 18) * 0.16 * (1 - p);
+      c.save();
+      c.beginPath();
+      c.rect(0, 0, this.w, waterY);
+      c.clip();
+      c.translate(this.snowmanX, this.snowmanY + sinkY);
+      c.rotate(wobble);
+      c.scale(narrow, 1);
+      c.translate(-this.snowmanX, -this.snowmanY);
       this.drawSnowman(c);
-      return;
+      c.restore();
+    } finally {
+      this.skipSnowmanGaze = prevSkipGaze;
     }
-    const p = Math.min(1, this.snowmanSinkP);
-    const waterY = this.snowmanY + 4.5 * this.d;
-    const sinkY = p * p * 98 * this.d * Math.max(0.6, this.snowmanSize);
-    const narrow = 1 - p * 0.28;
-    const wobble = Math.sin(p * 18) * 0.16 * (1 - p);
-    c.save();
-    c.beginPath();
-    c.rect(0, 0, this.w, waterY);
-    c.clip();
-    c.translate(this.snowmanX, this.snowmanY + sinkY);
-    c.rotate(wobble);
-    c.scale(narrow, 1);
-    c.translate(-this.snowmanX, -this.snowmanY);
-    this.drawSnowman(c);
-    c.restore();
   }
 
   private drawMeltedSnowmanAccessories(c: CanvasRenderingContext2D) {
@@ -11465,10 +11581,33 @@ export class SnowEngine {
     // Face features (on head when standing/rebuilding, scattered cleanly on snow heap when shattered)
     const faceAlpha = hReform;
     if (faceAlpha > 0.04) {
+      let gazeX = 0;
+      let gazeY = 0;
+      let trackingGaze = false;
+      if (!this.skipSnowmanGaze && !this.collapsed && !this.standingUp && q < 0.15 && hReform > 0.25) {
+        const target = this.getCarriedGazeTarget();
+        if (target) {
+          const headWorldX = x + (hcx - x) * sc;
+          const headWorldY = gy + (hcy - gy) * sc;
+          const gdx = target.x - headWorldX;
+          const gdy = target.y - headWorldY;
+          const gNorm = Math.max(1, Math.hypot(gdx, gdy, 48 * this.d));
+          gazeX = gdx / gNorm;
+          gazeY = gdy / gNorm;
+          trackingGaze = true;
+        }
+      }
+      const eyeOx = trackingGaze ? gazeX * 1.35 * this.d : 0;
+      const eyeOy = trackingGaze ? gazeY * 1.45 * this.d : 0;
+
       c.save();
       c.globalAlpha *= faceAlpha;
       c.translate(hcx, hcy);
       c.rotate((65 * q * Math.PI) / 180);
+      if (trackingGaze) {
+        c.translate(gazeX * 1.15 * this.d, gazeY * 0.85 * this.d);
+        c.rotate(gazeX * 0.1);
+      }
       if (style === 3 || style === 1) {
         c.fillStyle = 'rgba(244, 114, 134, 0.45)';
         c.beginPath();
@@ -11478,9 +11617,18 @@ export class SnowEngine {
       }
       c.fillStyle = rgbCss(multiplyRgb(C_DARK, this.lightMul));
       c.beginPath();
-      c.arc(-3.2 * this.d, -2 * this.d, 1.2 * this.d, 0, Math.PI * 2);
-      c.arc(3.2 * this.d, -2 * this.d, 1.2 * this.d, 0, Math.PI * 2);
+      c.arc(-3.2 * this.d + eyeOx, -2 * this.d + eyeOy, 1.2 * this.d, 0, Math.PI * 2);
+      c.arc(3.2 * this.d + eyeOx, -2 * this.d + eyeOy, 1.2 * this.d, 0, Math.PI * 2);
       c.fill();
+      if (!showSunglasses) {
+        const glintOx = trackingGaze ? gazeX * 0.42 * this.d : 0.34 * this.d;
+        const glintOy = trackingGaze ? gazeY * 0.42 * this.d : -0.38 * this.d;
+        c.fillStyle = 'rgba(255, 255, 255, 0.92)';
+        c.beginPath();
+        c.arc(-3.2 * this.d + eyeOx + glintOx, -2 * this.d + eyeOy + glintOy, 0.42 * this.d, 0, Math.PI * 2);
+        c.arc(3.2 * this.d + eyeOx + glintOx, -2 * this.d + eyeOy + glintOy, 0.42 * this.d, 0, Math.PI * 2);
+        c.fill();
+      }
 
       if (style === 2) {
         c.strokeStyle = '#FFD166';
@@ -11526,12 +11674,19 @@ export class SnowEngine {
           c.roundRect(lx - 2.6 * this.d, -3.9 * this.d, 5.2 * this.d, 3.4 * this.d, 1.3 * this.d);
           c.fill();
           c.stroke();
-          c.strokeStyle = 'rgba(255, 255, 255, 0.78)';
-          c.lineWidth = 0.75 * this.d;
-          c.beginPath();
-          c.moveTo(lx - 1.5 * this.d, -3.2 * this.d);
-          c.lineTo(lx - 0.1 * this.d, -1.4 * this.d);
-          c.stroke();
+          if (trackingGaze) {
+            c.fillStyle = 'rgba(255, 255, 255, 0.86)';
+            c.beginPath();
+            c.arc(lx + gazeX * 1.1 * this.d, -2.2 * this.d + gazeY * 0.65 * this.d, 0.62 * this.d, 0, Math.PI * 2);
+            c.fill();
+          } else {
+            c.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+            c.lineWidth = 0.75 * this.d;
+            c.beginPath();
+            c.moveTo(lx - 1.5 * this.d, -3.2 * this.d);
+            c.lineTo(lx - 0.1 * this.d, -1.4 * this.d);
+            c.stroke();
+          }
         }
       }
 
@@ -14089,8 +14244,15 @@ export class SnowEngine {
       const savedCollapsed = this.collapsed;
       const savedStyle = this.snowmanStyle;
       const savedScale = this.snowmanScale;
+      const savedSkipGaze = this.skipSnowmanGaze;
+      const savedUseCached = this.useCachedCarriedGaze;
+      const savedCachedGaze = this.cachedCarriedGaze;
+      const realGazeTarget = this.getCarriedGazeTarget();
       const bounce = bp < 0.94 ? Math.sin(((bp - 0.88) / 0.06) * Math.PI) * 0.04 : 0;
       try {
+        this.useCachedCarriedGaze = true;
+        this.cachedCarriedGaze = realGazeTarget;
+        this.skipSnowmanGaze = false;
         this.snowmanX = spotX;
         this.snowmanY = spotGy;
         this.snowmanJumpY = bounce * 35 * this.d;
@@ -14113,6 +14275,9 @@ export class SnowEngine {
         this.collapsed = savedCollapsed;
         this.snowmanStyle = savedStyle;
         this.snowmanScale = savedScale;
+        this.skipSnowmanGaze = savedSkipGaze;
+        this.useCachedCarriedGaze = savedUseCached;
+        this.cachedCarriedGaze = savedCachedGaze;
       }
       return;
     }
@@ -14219,10 +14384,31 @@ export class SnowEngine {
       const cp = Math.min(1, (bp - 0.76) / 0.04);
       c.fillStyle = '#1E2430';
       if (cp > 0.15) {
+        const buildTarget = this.getCarriedGazeTarget();
+        let bgx = 0;
+        let bgy = 0;
+        if (buildTarget) {
+          const headWorldY = spotGy + standHy * sc;
+          const bdx = buildTarget.x - spotX;
+          const bdy = buildTarget.y - headWorldY;
+          const bNorm = Math.max(1, Math.hypot(bdx, bdy, 48 * this.d));
+          bgx = (bdx / bNorm) * workDir;
+          bgy = bdy / bNorm;
+        }
+        const bOx = buildTarget ? bgx * 0.82 : 0;
+        const bOy = buildTarget ? bgy * 0.88 : 0;
         c.beginPath();
-        c.arc(abx - 1.7, aHeadY - 1.0, 0.8, 0, Math.PI * 2);
-        c.arc(abx + 1.7, aHeadY - 1.0, 0.8, 0, Math.PI * 2);
+        c.arc(abx - 1.7 + bOx, aHeadY - 1.0 + bOy, 0.8, 0, Math.PI * 2);
+        c.arc(abx + 1.7 + bOx, aHeadY - 1.0 + bOy, 0.8, 0, Math.PI * 2);
         c.fill();
+        const gOx = buildTarget ? bgx * 0.25 : 0.22 * workDir;
+        const gOy = buildTarget ? bgy * 0.25 : -0.24;
+        c.fillStyle = 'rgba(255, 255, 255, 0.92)';
+        c.beginPath();
+        c.arc(abx - 1.7 + bOx + gOx, aHeadY - 1.0 + bOy + gOy, 0.26, 0, Math.PI * 2);
+        c.arc(abx + 1.7 + bOx + gOx, aHeadY - 1.0 + bOy + gOy, 0.26, 0, Math.PI * 2);
+        c.fill();
+        c.fillStyle = '#1E2430';
       }
       if (cp > 0.45) {
         for (let si = -2; si <= 2; si++) {
@@ -14444,7 +14630,13 @@ export class SnowEngine {
       const savedSize = this.snowmanSize;
       const savedGiantScale = this.snowmanGiantScale;
       const savedStressCrack = this.snowmanStressCrack;
+      const savedSkipGaze = this.skipSnowmanGaze;
+      const savedUseCached = this.useCachedCarriedGaze;
+      const savedCachedGaze = this.cachedCarriedGaze;
+      const realGazeTarget = this.getCarriedGazeTarget();
       try {
+        this.useCachedCarriedGaze = true;
+        this.cachedCarriedGaze = realGazeTarget;
         for (const m of this.elfSnowmen) {
           const gy = this.h - 4 * this.d - this.pileAt(m.x);
           this.snowmanX = m.x;
@@ -14458,6 +14650,7 @@ export class SnowEngine {
           this.snowmanSize = savedSize;
           this.snowmanGiantScale = Math.max(1, m.giantScale ?? 1);
           this.snowmanStressCrack = m.stressCrack ?? 0;
+          this.skipSnowmanGaze = m === this.draggingElfSnowman;
 
           if (m.endMode === 1) {
             // Hyper-realistic sunny melt: organic wet puddle, concentric ripples, dripping drops, soft slumping body & floating slush
@@ -14605,6 +14798,9 @@ export class SnowEngine {
         this.snowmanSize = savedSize;
         this.snowmanGiantScale = savedGiantScale;
         this.snowmanStressCrack = savedStressCrack;
+        this.skipSnowmanGaze = savedSkipGaze;
+        this.useCachedCarriedGaze = savedUseCached;
+        this.cachedCarriedGaze = savedCachedGaze;
       }
     }
 
@@ -15176,6 +15372,7 @@ export class SnowEngine {
       c.restore();
     }
 
+    const carriedGazeTarget = this.getCarriedGazeTarget();
     for (const e of this.elves) {
       const groundY = this.h - 4 * this.d - this.pileAt(e.x);
       const liftY = e.mode === 7 ? (e.sledRole === 'passenger' ? (e.sledJumpY ?? 0) : (e.sledPhase === 'glide' ? (e.sledJumpY ?? 0) : (e.jumpY ?? 0))) : (e.jumpY ?? 0);
@@ -15381,6 +15578,32 @@ export class SnowEngine {
       const isSledSeated = isSled && (e.sledRole === 'passenger' || sledPhase === 'glide');
       const sledCheer = isSledSeated && (e.sledJumpY ?? 0) > 6 * this.d;
       const skiPose = e.skiSubPhase ?? 'stride';
+      const isWatchingCarried =
+        carriedGazeTarget !== null && !e.dragging && e !== this.draggingElf && iceReact !== 'freeze' && iceReact !== 'dizzy';
+      let carriedDx = 0;
+      let carriedDy = 0;
+      let carriedGazeX = 0;
+      let carriedGazeY = 0;
+      let renderDir = e.dir;
+      if (isWatchingCarried && carriedGazeTarget) {
+        carriedDx = carriedGazeTarget.x - e.x;
+        carriedDy = carriedGazeTarget.y - (gy - 43 * this.d * e.size);
+        const cNorm = Math.max(1, Math.hypot(carriedDx, carriedDy, 46 * this.d));
+        carriedGazeX = carriedDx / cNorm;
+        carriedGazeY = carriedDy / cNorm;
+        const canTurn =
+          !isRunning &&
+          !isSkating &&
+          !isSkiing &&
+          !isSled &&
+          !isBattling &&
+          !isPushing &&
+          !isFishing &&
+          !isRolling &&
+          !isThrowing &&
+          Math.abs(carriedDx) > 12 * this.d;
+        if (canTurn) renderDir = carriedDx >= 0 ? 1 : -1;
+      }
       if (isSledSeated) {
         // Rotate & seat elf directly onto the wooden sled deck coordinates
         const pax =
@@ -15404,7 +15627,7 @@ export class SnowEngine {
           const sp = Math.cos(e.skateSpinPhase ?? 0);
           spinSX = Math.abs(sp) < 0.22 ? (sp < 0 ? -0.22 : 0.22) : sp;
         }
-        c.scale(e.size * this.d * e.dir * spinSX, e.size * this.d);
+        c.scale(e.size * this.d * renderDir * spinSX, e.size * this.d);
         if (isSkiing && (e.skiJumpSq ?? 0) > 0.05) {
           const sq = (e.skiJumpSq ?? 0) * 0.16;
           c.scale(1 + sq, 1 - sq);
@@ -15643,6 +15866,21 @@ export class SnowEngine {
         }
       }
 
+      let lookXArg: number | undefined;
+      if (isWatchingCarried) {
+        const effDir = isSledSeated
+          ? (e.sledRole === 'passenger'
+              ? e
+              : (this.elves.find((o) => o.mode === 7 && o.sledRole === 'passenger') ?? e)
+            ).dir
+          : renderDir;
+        lookXArg = carriedGazeX * effDir;
+        lookY = carriedGazeY;
+        if (!isSkiing && !isSkating && !isSled && !isRunning) {
+          lean = Math.max(-0.35, Math.min(0.85, lean + carriedGazeY * 0.26));
+        }
+      }
+
       drawStyledElfVector(c, e.style, {
         running: (isRunning && !isSkating && !isSkiing) || sledPoseArg === 'pull',
         stridePhase: e.stridePhase,
@@ -15667,6 +15905,7 @@ export class SnowEngine {
         crouch,
         lean,
         lookY,
+        lookX: lookXArg,
         holdBall,
         snowHands,
         blink,
@@ -17051,6 +17290,7 @@ export class SnowEngine {
       kind: isGondola ? 'gondola' : 'chair',
       cabinColor,
       cabinStripe,
+      partyMode: isGondola && Math.random() < 0.25,
       frosted,
       leftWheelHit: false,
       rightWheelHit: false,
@@ -17118,6 +17358,14 @@ export class SnowEngine {
       swayAng: 0,
       swayVel: (Math.random() - 0.5) * 1.6,
       chuteOpen: 0,
+      chuteVel: 0,
+      chuteDeflate: 0,
+      deflateSide: dr.vx >= 0 ? 1 : -1,
+      punctured: false,
+      tearU: 0,
+      tearSide: 1,
+      tearProgress: 0,
+      airJetTimer: 0,
       starTimer: 0,
       walkDir: dr.x < this.w * 0.5 ? -1 : 1,
       glidePhase: Math.random() * Math.PI * 2,
@@ -17305,69 +17553,159 @@ export class SnowEngine {
         pe.x += pe.vx * dt;
         pe.y += pe.vy * dt;
         pe.swayAng = Math.sin(this.t * 10 + pe.rider.phase) * 0.25;
-        if ((pe.stateTimer >= 0.42 && pe.vy >= -25 * d) || (pe.vy > 0 && gy - pe.y < 110 * d)) {
+        if ((pe.stateTimer >= 0.42 && pe.vy >= -25 * d) || (pe.vy > 0 && gy - pe.y < 118 * d)) {
           pe.state = 'parachute';
           pe.stateTimer = 0;
-          pe.vy = Math.min(pe.vy, 68 * d);
-          // Festive star pop when the red umbrella springs open!
+          // Crisp deployment shock: canopy begins pinched and snaps outward
+          pe.chuteOpen = 0.08;
+          pe.chuteVel = 4.6;
+          pe.chuteDeflate = 0;
+          pe.deflateSide = pe.vx >= 0 ? 1 : -1;
+          pe.vy = Math.min(pe.vy, 38 * d);
+          // Subtle star burst as the festive canopy deploys!
           for (let k = 0; k < 10 && this.parachuteStars.length < 90; k++) {
             const ang = (k / 10) * Math.PI * 2 + Math.random() * 0.4;
             const spd = (24 + Math.random() * 44) * d;
             this.parachuteStars.push({
               x: pe.x,
-              y: pe.y - 26 * pe.scale,
+              y: pe.y - 48 * pe.scale,
               vx: Math.cos(ang) * spd,
               vy: Math.sin(ang) * spd - 14 * d,
-              size: (2.8 + Math.random() * 2.2) * d,
+              size: (2.6 + Math.random() * 2.0) * d,
               color: starColors[k % starColors.length],
               life: 0,
-              maxLife: 0.9 + Math.random() * 0.5,
+              maxLife: 0.85 + Math.random() * 0.45,
               rot: Math.random() * Math.PI * 2,
             });
           }
           this.audio.playElfGiggle();
         }
       } else if (pe.state === 'parachute') {
-        pe.chuteOpen += (1 - pe.chuteOpen) * Math.min(1, dt * 8.5);
-        const wind = this.snowGust * 0.35 + Math.sin(this.t * 1.4 + pe.rider.phase) * 14 * d;
-        pe.vx += (wind - pe.vx) * Math.min(1, dt * 1.8);
-        const targetVy = (52 + Math.sin(this.t * 2.6 + pe.rider.phase) * 7) * d;
-        pe.vy += (targetVy - pe.vy) * Math.min(1, dt * 3.8);
-        pe.x = Math.max(22 * d, Math.min(this.w - 22 * d, pe.x + pe.vx * dt));
+        // Underdamped spring-damper inflation with realistic billowing overshoot
+        pe.chuteVel += ((1 - pe.chuteOpen) * 52 - pe.chuteVel * 7.4) * dt;
+        pe.chuteOpen = Math.max(0.04, Math.min(1.22, pe.chuteOpen + pe.chuteVel * dt));
+        pe.chuteDeflate = Math.max(0, pe.chuteDeflate - dt * 4);
+        const wind = this.snowGust * 0.38 + Math.sin(this.t * 1.35 + pe.rider.phase) * 16 * d;
+        pe.vx += (wind - pe.vx) * Math.min(1, dt * 1.9);
+        const openFactor = Math.min(1, pe.chuteOpen);
+        const targetVy = (48 + (1 - openFactor) * 95 + Math.sin(this.t * 2.4 + pe.rider.phase) * 6.5) * d;
+        pe.vy += (targetVy - pe.vy) * Math.min(1, dt * (3.6 + openFactor * 1.4));
+        pe.x = Math.max(28 * d, Math.min(this.w - 28 * d, pe.x + pe.vx * dt));
         pe.y += pe.vy * dt;
 
-        // Pendulum sway under umbrella
-        pe.swayVel += (-9.5 * pe.swayAng - 2.0 * pe.swayVel + (pe.vx / (42 * d)) * 0.45 + Math.sin(this.t * 2.2 + pe.rider.phase) * 0.25) * dt;
-        pe.swayAng = Math.max(-0.42, Math.min(0.42, pe.swayAng + pe.swayVel * dt));
+        // Damped pendulum swing driven by horizontal airflow & wind gusts
+        pe.swayVel += (-10.2 * pe.swayAng - 2.15 * pe.swayVel + (pe.vx / (40 * d)) * 0.5 + Math.sin(this.t * 2.0 + pe.rider.phase) * 0.24) * dt;
+        pe.swayAng = Math.max(-0.44, Math.min(0.44, pe.swayAng + pe.swayVel * dt));
 
-        // Sparkling star trail floating behind the parachute!
+        // Delicate sparkle trail drifting off the canopy rim
         pe.starTimer -= dt;
         if (pe.starTimer <= 0 && this.parachuteStars.length < 90) {
-          pe.starTimer = 0.08 + Math.random() * 0.05;
+          pe.starTimer = 0.09 + Math.random() * 0.06;
           this.parachuteStars.push({
-            x: pe.x + (Math.random() - 0.5) * 28 * pe.scale,
-            y: pe.y - (26 + Math.random() * 14) * pe.scale,
-            vx: -pe.vx * 0.2 + (Math.random() - 0.5) * 18 * d,
-            vy: (-12 - Math.random() * 18) * d,
-            size: (2.2 + Math.random() * 2.3) * d,
+            x: pe.x + (Math.random() - 0.5) * 44 * pe.scale,
+            y: pe.y - (52 + Math.random() * 14) * pe.scale,
+            vx: -pe.vx * 0.22 + (Math.random() - 0.5) * 16 * d,
+            vy: (-14 - Math.random() * 18) * d,
+            size: (2.0 + Math.random() * 2.0) * d,
             color: starColors[Math.floor(Math.random() * starColors.length)],
             life: 0,
-            maxLife: 0.95 + Math.random() * 0.55,
+            maxLife: 0.9 + Math.random() * 0.5,
             rot: Math.random() * Math.PI * 2,
           });
         }
+      } else if (pe.state === 'punctured') {
+        // Realistic damaged canopy: gradual rip, controlled "falling-leaf" S-curve pendulum glide
+        pe.tearProgress = Math.min(1, pe.tearProgress + dt * 0.95);
+        pe.chuteOpen = Math.max(0.62, pe.chuteOpen - dt * 0.12);
+        pe.chuteDeflate = Math.min(0.48, pe.chuteDeflate + dt * 0.16);
+
+        const swingFreq = 2.75 + pe.tearProgress * 0.85;
+        const swingWave = Math.sin(pe.stateTimer * swingFreq + pe.rider.phase);
+        const swingSlope = Math.cos(pe.stateTimer * swingFreq + pe.rider.phase);
+
+        // Steady, realistic sink rate that softens slightly at the apex of each side-slip
+        const airCatch = Math.abs(swingSlope);
+        const targetVy = (86 + pe.tearProgress * 44 - airCatch * 28) * d;
+        pe.vy += (targetVy - pe.vy) * Math.min(1, dt * 3.8);
+
+        // Graceful zig-zag S-gliding with a subtle net drift toward the torn side
+        const glideAmp = (74 + pe.tearProgress * 22) * d;
+        const drift = pe.tearSide * (22 + pe.tearProgress * 14) * d + this.snowGust * 0.28;
+        const targetVx = drift + swingWave * glideAmp;
+        pe.vx += (targetVx - pe.vx) * Math.min(1, dt * 3.0);
+        pe.x = Math.max(28 * d, Math.min(this.w - 28 * d, pe.x + pe.vx * dt));
+        pe.y += pe.vy * dt;
+
+        // Elf stays upright with realistic damped pendulum banking (±33° max, never flips upside down)
+        const targetAng = Math.max(-0.58, Math.min(0.58, -(pe.vx / (92 * d)) * 0.42 + pe.tearSide * 0.12));
+        pe.swayVel += ((targetAng - pe.swayAng) * 16 - pe.swayVel * 4.4) * dt;
+        pe.swayAng = Math.max(-0.62, Math.min(0.62, pe.swayAng + pe.swayVel * dt));
+
+        // Subtle mist of escaping air drifting upward from the tear hole
+        pe.airJetTimer -= dt;
+        if (pe.airJetTimer <= 0 && this.puffs.length < 340) {
+          pe.airJetTimer = 0.055;
+          const localHoleX = pe.tearU * (30.5 * (1 - pe.tearProgress * 0.45)) * pe.scale;
+          const localHoleY = (-58 + pe.tearProgress * 6) * pe.scale;
+          const cosA = Math.cos(pe.swayAng);
+          const sinA = Math.sin(pe.swayAng);
+          const holeX = pe.x + cosA * localHoleX - sinA * localHoleY;
+          const holeY = pe.y + sinA * localHoleX + cosA * localHoleY;
+          this.puffs.push({
+            x: holeX,
+            y: holeY,
+            vx: -pe.vx * 0.28 + pe.tearSide * (14 + Math.random() * 14) * d,
+            vy: (-32 - Math.random() * 20) * d,
+            r: (1.7 + Math.random() * 1.9) * d,
+            big: false,
+            life: 0,
+            maxLife: 0.46 + Math.random() * 0.24,
+          });
+        }
+      } else if (pe.state === 'crashed') {
+        // Realistic off-balance landing: short forward snow skid decelerating with powder spray
+        pe.vx *= Math.max(0, 1 - dt * 4.2);
+        pe.x = Math.max(24 * d, Math.min(this.w - 24 * d, pe.x + pe.vx * dt));
+        pe.y = gy;
+        const tNorm = Math.min(1, pe.stateTimer / 1.05);
+        const targetDeflate = tNorm * tNorm * (3 - 2 * tNorm);
+        // Never snap-reinflate when transitioning from punctured descent!
+        pe.chuteDeflate = Math.max(pe.chuteDeflate, targetDeflate);
+        pe.chuteVel = 0;
+
+        if (pe.stateTimer < 0.55 && Math.abs(pe.vx) > 12 * d && Math.random() < dt * 24) {
+          this.emitSnowBurstAt(pe.x - Math.sign(pe.vx || 1) * 5 * pe.scale, gy + 3 * d, 2, 54 * d);
+        }
+        if (pe.stateTimer > 0.88) {
+          pe.chuteOpen = Math.max(0, pe.chuteOpen - dt * 1.85);
+          pe.swayAng *= Math.max(0, 1 - dt * 7.5);
+        }
+        if (pe.stateTimer >= 1.55) {
+          pe.state = 'walk';
+          pe.stateTimer = 0;
+          pe.dir = pe.walkDir;
+          pe.swayAng = 0;
+        }
       } else if (pe.state === 'landed') {
         pe.y = gy;
-        pe.chuteOpen = Math.max(0, pe.chuteOpen - dt * 2.2);
-        pe.swayAng *= Math.max(0, 1 - dt * 8);
-        if (pe.stateTimer >= 0.95) {
+        // Slow, gentle air-drain settling onto the snow (smoothstep eases down softly at the end)
+        const tNorm = Math.min(1, pe.stateTimer / 1.15);
+        const targetDeflate = tNorm * tNorm * (3 - 2 * tNorm);
+        pe.chuteDeflate = Math.max(pe.chuteDeflate, targetDeflate);
+        pe.chuteVel = 0;
+        if (pe.stateTimer > 0.92) {
+          pe.chuteOpen = Math.max(0, pe.chuteOpen - dt * 1.8);
+        }
+        pe.swayAng *= Math.max(0, 1 - dt * 8.5);
+        if (pe.stateTimer >= 1.28) {
           pe.state = 'walk';
           pe.stateTimer = 0;
           pe.dir = pe.walkDir;
         }
       } else {
         // Realistically glide off-screen: skiers push with poles in rhythmic surges, snowboarders carve smoothly!
-        pe.chuteOpen = Math.max(0, pe.chuteOpen - dt * 4);
+        pe.chuteOpen = Math.max(0, pe.chuteOpen - dt * 2.6);
+        pe.chuteDeflate = Math.min(1, pe.chuteDeflate + dt * 1.4);
         const isBoard = pe.rider.gear === 'snowboard';
         pe.glidePhase += dt * (isBoard ? 4.4 : 4.6);
         const pushPulse = Math.max(0, Math.sin(pe.glidePhase));
@@ -17413,14 +17751,30 @@ export class SnowEngine {
         continue;
       }
 
-      if ((pe.state === 'fall' || pe.state === 'parachute') && pe.y >= gy) {
+      if ((pe.state === 'fall' || pe.state === 'parachute' || pe.state === 'punctured') && pe.y >= gy) {
+        const wasPunctured = pe.state === 'punctured' || pe.punctured;
         pe.y = gy;
         pe.vy = 0;
-        pe.state = 'landed';
         pe.stateTimer = 0;
-        this.emitSnowBurstAt(pe.x, gy + 2 * d, 10, 58 * d);
-        this.emitFunPopups(pe.x, gy - 26 * pe.scale, 4, true);
-        this.vibratePattern([16]);
+        pe.deflateSide = pe.punctured
+          ? pe.tearSide
+          : this.snowGust > 6 * d ? 1 : this.snowGust < -6 * d ? -1 : pe.vx >= 0 ? 1 : -1;
+        if (wasPunctured) {
+          pe.state = 'crashed';
+          // Keep glide momentum for a natural forward snow skid & tip-over onto the side
+          const skidDir = Math.abs(pe.vx) > 8 * d ? Math.sign(pe.vx) : pe.tearSide;
+          pe.vx = skidDir * Math.max(58 * d, Math.abs(pe.vx) * 0.95);
+          pe.swayAng = skidDir * 0.85;
+          pe.swayVel = 0;
+          this.emitSnowBurstAt(pe.x, gy + 2 * d, 18, 92 * d);
+          this.audio.playSnowThump(false);
+          this.vibratePattern([22, 18]);
+        } else {
+          pe.state = 'landed';
+          this.emitSnowBurstAt(pe.x, gy + 2 * d, 12, 62 * d);
+          this.emitFunPopups(pe.x, gy - 26 * pe.scale, 4, true);
+          this.vibratePattern([16]);
+        }
       }
     }
 
@@ -17551,9 +17905,21 @@ export class SnowEngine {
         const winTop = 21.0;
         const winBot = 36.2;
 
+        const isParty = Boolean(ch.partyMode);
+        const discoPalette = ['#FF2E93', '#00F0FF', '#A855F7', '#FFE600', '#38BDF8', '#4ADE80'];
+        const colorStep = this.t * 2.8 + ch.seed;
+        const cIdxA = Math.floor(colorStep) % discoPalette.length;
+        const cIdxB = (cIdxA + 2) % discoPalette.length;
+        const cIdxC = (cIdxA + 4) % discoPalette.length;
+        const discoColA = discoPalette[cIdxA];
+        const discoColB = discoPalette[cIdxB];
+        const discoColC = discoPalette[cIdxC];
+        const beat = 0.5 + 0.5 * Math.sin(this.t * 10.5 + ch.seed);
+        const beatBounce = isParty ? -Math.abs(Math.sin(this.t * 9.5 + ch.seed)) * 0.9 : 0;
+
         c.save();
         c.translate(ch.x, cableY);
-        c.rotate(swing);
+        c.rotate(swing + (isParty ? Math.sin(this.t * 7.5 + ch.seed) * 0.025 : 0));
         c.scale(chScale, chScale);
 
         // Dual-roller heavy alpine grip clamp riding the haul cable
@@ -17584,15 +17950,18 @@ export class SnowEngine {
         c.lineTo(0.8, 9.5);
         c.stroke();
 
-        // Warm golden ambient glow softly radiating around the cozy gondola at night
-        if (nightF > 0.35 && this.softGoldGlow) {
+        // Apply subtle rhythmic club bounce to the gondola cabin body
+        if (isParty) c.translate(0, beatBounce);
+
+        // Ambient glow radiating around normal cabins at night (party cabins keep disco light strictly inside the 3 windows!)
+        if (!isParty && nightF > 0.35 && this.softGoldGlow) {
           c.save();
           c.globalAlpha = Math.min(0.68, nightF * 0.56);
           c.drawImage(this.softGoldGlow, -cabW * 0.85, cabTop - 6, cabW * 1.7, cabH + 14);
           c.restore();
         }
 
-        // Roof mount plate & cozy amber roof beacon
+        // Roof mount plate & realistic beacon
         c.fillStyle = '#1E293B';
         c.beginPath();
         c.roundRect(-9, cabTop - 2.6, 18, 3.6, 1.4);
@@ -17624,15 +17993,19 @@ export class SnowEngine {
         c.lineTo(rackX - dir * 3.1, 44);
         c.stroke();
 
-        // Cabin outer silhouette (rounded retro-modern alpine capsule)
+        // Cabin outer silhouette (always realistic painted alpine capsule)
         c.fillStyle = ch.cabinColor;
         c.beginPath();
         c.roundRect(-cabW * 0.5, cabTop, cabW, cabH, [10, 10, 8, 8]);
         c.fill();
 
-        // Cozy illuminated interior window cavity (warm golden inside so little elves pop!)
+        // Interior window cavity (nightclub neon backdrop OR cozy warm golden interior)
         const interiorGrad = c.createLinearGradient(0, winTop, 0, winBot);
-        if (nightF > 0.35) {
+        if (isParty) {
+          interiorGrad.addColorStop(0, '#120526');
+          interiorGrad.addColorStop(0.55, discoColB);
+          interiorGrad.addColorStop(1, discoColA);
+        } else if (nightF > 0.35) {
           interiorGrad.addColorStop(0, '#FFF3C4');
           interiorGrad.addColorStop(1, '#F59E0B');
         } else {
@@ -17644,21 +18017,74 @@ export class SnowEngine {
         c.roundRect(-cabW * 0.44, winTop, cabW * 0.88, winBot - winTop, [6.5, 6.5, 2.5, 2.5]);
         c.fill();
 
-        // Clip elves inside the panoramic cabin glass so they sit naturally inside!
+        // Clip interior effects & elves inside the panoramic cabin glass
         c.save();
         c.beginPath();
         c.roundRect(-cabW * 0.44, winTop, cabW * 0.88, winBot - winTop, [6.5, 6.5, 2.5, 2.5]);
         c.clip();
 
+        // Nightclub dark backdrop wash, 3 flashing multicolor window panes, sweeping spotlight beams & bokeh dots strictly inside glass
+        if (isParty) {
+          c.save();
+          const glassX0 = -cabW * 0.44;
+          const glassW = cabW * 0.88;
+          const paneW = glassW / 3;
+          const paneColors = [discoColA, discoColB, discoColC];
+          for (let pi = 0; pi < 3; pi++) {
+            const flash = 0.5 + 0.5 * Math.sin(this.t * (8.5 + pi * 1.9) + pi * 2.0 + ch.seed);
+            c.globalAlpha = 0.52 + flash * 0.4;
+            c.fillStyle = paneColors[pi];
+            c.fillRect(glassX0 + pi * paneW, winTop, paneW + 0.4, winBot - winTop);
+          }
+          c.globalAlpha = 0.42;
+          c.fillStyle = '#0B0318';
+          c.fillRect(-cabW * 0.46, winTop, cabW * 0.92, winBot - winTop);
+          c.restore();
+
+          const dbY = winTop + 3.8;
+          // 3 sweeping diagonal disco laser cones fanning out from the mirror ball
+          for (let bi = 0; bi < 3; bi++) {
+            const sweep = Math.sin(this.t * (3.4 + bi * 0.9) + bi * 2.1 + ch.seed) * (cabW * 0.46);
+            const beamCol = bi === 0 ? discoColA : bi === 1 ? discoColB : discoColC;
+            c.save();
+            c.globalAlpha = 0.38 + beat * 0.22;
+            c.fillStyle = beamCol;
+            c.beginPath();
+            c.moveTo(0, dbY);
+            c.lineTo(sweep - 5.5, winBot + 1);
+            c.lineTo(sweep + 5.5, winBot + 1);
+            c.closePath();
+            c.fill();
+            c.restore();
+          }
+          // Shimmering floating disco bokeh dots across the club wall
+          for (let di = 0; di < 6; di++) {
+            const bx = Math.sin(this.t * (2.1 + di * 0.45) + di * 1.7 + ch.seed) * (cabW * 0.36);
+            const by = winTop + 2.8 + ((di * 3.1 + this.t * 4.2) % (winBot - winTop - 3.5));
+            c.save();
+            c.globalAlpha = 0.5 + 0.4 * Math.sin(this.t * 9 + di * 2.3);
+            c.fillStyle = discoPalette[(cIdxA + di) % discoPalette.length];
+            c.beginPath();
+            c.arc(bx, by, 1.05, 0, Math.PI * 2);
+            c.fill();
+            c.restore();
+          }
+        }
+
         ch.riders.forEach((rider, idx) => {
           if (this.draggingChairRider && this.draggingChairRider.rider === rider) return;
           const spec = ELF_SPECS[rider.style % ELF_SPECS.length];
           const rx = this.chairRiderSlotX(ch, idx);
-          const laughing = ch.laughTimer > 0 || rider.attitude === 'laugh' || (rider.reliefTimer ?? 0) > 0;
-          const bob = Math.sin(this.t * (laughing ? 12 : 3.2) + rider.phase + idx) * (laughing ? 1.1 : 0.45);
+          const laughing = isParty || ch.laughTimer > 0 || rider.attitude === 'laugh' || (rider.reliefTimer ?? 0) > 0;
+          const danceSway = isParty ? Math.sin(this.t * 6.8 + rider.phase + idx * 1.7) * 0.22 : 0;
+          const bob = isParty
+            ? Math.abs(Math.sin(this.t * 10.2 + rider.phase + idx * 1.25)) * 2.8
+            : Math.abs(Math.sin(this.t * (laughing ? 12 : 3.2) + rider.phase + idx) * (laughing ? 1.1 : 0.45));
+          const danceShiftX = isParty ? Math.sin(this.t * 6.8 + rider.phase + idx * 1.7) * 1.35 : 0;
 
           c.save();
-          c.translate(rx, winBot + 5.8 - Math.abs(bob));
+          c.translate(rx + danceShiftX, winBot + 5.8 - bob);
+          if (isParty) c.rotate(danceSway);
           c.scale(0.76, 0.76);
 
           // Tiny cozy shoulders visible above the cabin sill
@@ -17671,8 +18097,27 @@ export class SnowEngine {
           c.roundRect(-5.0, -11.4, 10.0, 2.8, 1.3);
           c.fill();
 
-          // Cute waving hand or tiny cocoa mug peeking inside the glass
-          if (rider.attitude === 'wave' || ch.laughTimer > 0) {
+          // Dancing raised arms in party mode, OR cute wave/cocoa normally
+          if (isParty) {
+            for (const armSide of [-1, 1]) {
+              const pump = Math.sin(this.t * 10.8 + rider.phase + idx * 1.4 + (armSide < 0 ? 0 : Math.PI)) * 0.55;
+              c.save();
+              c.translate(armSide * 4.8, -9.2);
+              c.rotate(armSide * (2.25 + pump));
+              c.strokeStyle = spec.tunic;
+              c.lineWidth = 2.6;
+              c.lineCap = 'round';
+              c.beginPath();
+              c.moveTo(0, 0);
+              c.lineTo(0, 6.4);
+              c.stroke();
+              c.fillStyle = discoPalette[(cIdxA + idx + (armSide > 0 ? 1 : 0)) % discoPalette.length];
+              c.beginPath();
+              c.arc(0, 6.8, 1.75, 0, Math.PI * 2);
+              c.fill();
+              c.restore();
+            }
+          } else if (rider.attitude === 'wave' || ch.laughTimer > 0) {
             const wAng = Math.sin(this.t * 14 + idx) * 0.45;
             c.save();
             c.translate(dir * 4.8, -9.2);
@@ -17736,7 +18181,7 @@ export class SnowEngine {
           c.stroke();
 
           // Pointed winter hat + fluffy fur brim + pom-pom
-          const pomSw = Math.sin(this.t * 6.0 + rider.phase) * 1.1;
+          const pomSw = Math.sin(this.t * (isParty ? 12.0 : 6.0) + rider.phase) * (isParty ? 2.1 : 1.1);
           c.fillStyle = spec.hat;
           c.beginPath();
           c.moveTo(-5.5, -18.3);
@@ -17757,13 +18202,83 @@ export class SnowEngine {
           const gY = rider.gogglesUp ? -20.0 : -15.7;
           c.strokeStyle = '#0F172A';
           c.lineWidth = 1.05;
-          c.fillStyle = rider.goggleColor;
+          c.fillStyle = isParty ? discoColC : rider.goggleColor;
           c.beginPath();
           c.roundRect(-4.4, gY - 1.9, 8.8, 3.6, 1.5);
           c.fill();
           c.stroke();
           c.restore();
         });
+
+        // Spinning Mirror Disco Ball hanging from the ceiling inside the nightclub gondola!
+        if (isParty) {
+          const dbY = winTop + 3.9;
+          const dbR = 2.95;
+          c.strokeStyle = '#CBD5E1';
+          c.lineWidth = 0.7;
+          c.beginPath();
+          c.moveTo(0, winTop - 0.5);
+          c.lineTo(0, dbY - dbR + 0.2);
+          c.stroke();
+
+          // Faceted rotating sphere clipped to circle
+          c.save();
+          c.beginPath();
+          c.arc(0, dbY, dbR, 0, Math.PI * 2);
+          c.clip();
+          c.fillStyle = '#475569';
+          c.fillRect(-dbR, dbY - dbR, dbR * 2, dbR * 2);
+          const spinShift = (this.t * 3.8 + ch.seed) % 1.4;
+          const tileW = 1.4;
+          const tileH = 1.3;
+          for (let row = -2; row <= 2; row++) {
+            for (let col = -3; col <= 3; col++) {
+              const tx = col * tileW + spinShift - 0.7;
+              const ty = dbY + row * tileH - 0.65;
+              const hash = Math.abs(Math.sin(row * 12.7 + col * 5.3 + Math.floor(this.t * 5.5)));
+              if (hash > 0.72) {
+                c.fillStyle = '#FFFFFF';
+              } else if (hash > 0.42) {
+                c.fillStyle = discoPalette[(cIdxA + row + col + 12) % discoPalette.length];
+              } else {
+                c.fillStyle = '#94A3B8';
+              }
+              c.fillRect(tx, ty, tileW - 0.2, tileH - 0.2);
+            }
+          }
+          c.restore();
+
+          // Crisp rim + twinkling star glints on the mirror ball
+          c.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+          c.lineWidth = 0.45;
+          c.beginPath();
+          c.arc(0, dbY, dbR, 0, Math.PI * 2);
+          c.stroke();
+          if (beat > 0.45) {
+            const gx = Math.cos(this.t * 8 + ch.seed) * 1.4;
+            const gy = dbY - 1.1;
+            const sr = 1.6 + beat * 1.1;
+            c.strokeStyle = '#FFFFFF';
+            c.lineWidth = 0.65;
+            c.beginPath();
+            c.moveTo(gx - sr, gy);
+            c.lineTo(gx + sr, gy);
+            c.moveTo(gx, gy - sr);
+            c.lineTo(gx, gy + sr);
+            c.stroke();
+          }
+
+          // Pulsing neon mini-equalizer bar strip along the bottom edge of the cabin window
+          const eqCount = 9;
+          const eqW = (cabW * 0.76) / eqCount;
+          for (let ei = 0; ei < eqCount; ei++) {
+            const eh = 0.9 + Math.abs(Math.sin(this.t * 11 + ei * 1.1 + ch.seed)) * 2.2;
+            c.fillStyle = discoPalette[(cIdxA + ei) % discoPalette.length];
+            c.globalAlpha = 0.75;
+            c.fillRect(-cabW * 0.38 + ei * eqW + 0.3, winBot - eh, eqW - 0.6, eh);
+          }
+          c.globalAlpha = 1;
+        }
         c.restore();
 
         // Diagonal glossy reflection sheen across panoramic window glass
@@ -17776,26 +18291,34 @@ export class SnowEngine {
         c.closePath();
         c.fill();
 
-        // Thin metallic window mullions & center sliding door seam
-        c.strokeStyle = 'rgba(30, 41, 59, 0.72)';
+        // Realistic dark metallic window frame & mullions (3 clean windows on party gondolas!)
+        c.strokeStyle = 'rgba(30, 41, 59, 0.78)';
         c.lineWidth = 1.25;
         c.beginPath();
         c.roundRect(-cabW * 0.44, winTop, cabW * 0.88, winBot - winTop, [6.5, 6.5, 2.5, 2.5]);
         c.stroke();
-        c.strokeStyle = 'rgba(15, 23, 42, 0.55)';
-        c.lineWidth = 1.0;
+        c.strokeStyle = 'rgba(15, 23, 42, 0.72)';
+        c.lineWidth = 1.1;
         c.beginPath();
-        c.moveTo(0, winTop);
-        c.lineTo(0, cabBot - 1);
-        if (ch.riders.length >= 3) {
-          c.moveTo(-cabW * 0.16, winTop);
-          c.lineTo(-cabW * 0.16, winBot);
-          c.moveTo(cabW * 0.16, winTop);
-          c.lineTo(cabW * 0.16, winBot);
+        if (isParty) {
+          const mulOffset = (cabW * 0.88) / 6;
+          c.moveTo(-mulOffset, winTop);
+          c.lineTo(-mulOffset, winBot);
+          c.moveTo(mulOffset, winTop);
+          c.lineTo(mulOffset, winBot);
+        } else {
+          c.moveTo(0, winTop);
+          c.lineTo(0, cabBot - 1);
+          if (ch.riders.length >= 3) {
+            c.moveTo(-cabW * 0.16, winTop);
+            c.lineTo(-cabW * 0.16, winBot);
+            c.moveTo(cabW * 0.16, winTop);
+            c.lineTo(cabW * 0.16, winBot);
+          }
         }
         c.stroke();
 
-        // Festive cream waist stripe & glossy lower body trim
+        // Realistic waist stripe & glossy upper highlight
         c.fillStyle = ch.cabinStripe;
         c.fillRect(-cabW * 0.5 + 0.5, winBot + 2.2, cabW - 1, 2.6);
         c.strokeStyle = 'rgba(255, 255, 255, 0.28)';
@@ -18264,29 +18787,85 @@ export class SnowEngine {
       c.restore();
     }
 
-    // 7. Elves falling, parachuting, then realistically skiing with poles OR carving on snowboards!
+    // 7. Elves falling, parachuting, crashing (if punctured!), then realistically skiing with poles OR carving on snowboards!
     for (const pe of this.parachuteElves) {
-      const onGround = pe.state === 'landed' || pe.state === 'walk';
+      const isCrashed = pe.state === 'crashed';
+      const onGround = pe.state === 'landed' || pe.state === 'walk' || isCrashed;
+      const gy = this.h - 4 * d - this.pileAt(pe.x) - 6 * pe.scale;
+      const groundDist = Math.max(0, gy - pe.y);
       let slopeTilt = pe.swayAng;
-      if (onGround) {
+      if (isCrashed) {
+        // Stunned buried angle with brief comedic wiggle before popping back upright
+        const recoverT = Math.max(0, Math.min(1, (pe.stateTimer - 1.05) / 0.45));
+        const wiggle = pe.stateTimer > 0.72 && pe.stateTimer < 1.25
+          ? Math.sin(this.t * 28 + pe.rider.phase) * 0.14
+          : 0;
+        slopeTilt = pe.swayAng * (1 - recoverT) + wiggle;
+      } else if (onGround) {
         const yL = this.pileAt(pe.x - 10 * d);
         const yR = this.pileAt(pe.x + 10 * d);
         slopeTilt = Math.max(-0.28, Math.min(0.28, Math.atan2(yL - yR, 20 * d)));
       }
+      // Subtle altitude ground shadow directly on the snow while parachuting, falling or plummeting
+      if (!onGround && groundDist < 300 * d) {
+        const shadowT = Math.max(0, 1 - groundDist / (300 * d));
+        const shadAlpha = (0.05 + shadowT * (pe.punctured ? 0.28 : 0.2)) * (0.4 + Math.min(1, pe.chuteOpen) * 0.6);
+        const shadRx = (10 + Math.min(1, pe.chuteOpen) * (pe.punctured ? 9 : 18)) * pe.scale * (0.55 + shadowT * 0.55);
+        const shadRy = (2.0 + shadowT * 2.4) * pe.scale;
+        c.fillStyle = `rgba(15, 23, 42, ${shadAlpha.toFixed(3)})`;
+        c.beginPath();
+        c.ellipse(pe.x, gy + 6.2 * pe.scale, shadRx, shadRy, 0, 0, Math.PI * 2);
+        c.fill();
+      }
+      // Light landing sink during snow skid (never buried upside down)
+      const buryOffset = isCrashed
+        ? (1 - Math.max(0, Math.min(1, (pe.stateTimer - 0.72) / 0.45))) * 3.0 * pe.scale
+        : 0;
+      const canopyLag = pe.state === 'parachute' || pe.state === 'punctured'
+        ? Math.max(-0.26, Math.min(0.26, -pe.swayVel * 0.065 - (pe.vx / (85 * d)) * 0.12))
+        : 0;
+      const landCrouch = pe.state === 'landed' && pe.stateTimer < 0.34
+        ? Math.sin((pe.stateTimer / 0.34) * Math.PI) * 2.4
+        : 0;
       this.drawDetachedChairElf(
         c,
         pe.rider,
         pe.x,
-        pe.y,
+        pe.y + buryOffset,
         pe.dir,
         pe.scale,
         slopeTilt,
-        pe.state === 'fall',
+        pe.state === 'fall' || pe.state === 'punctured',
         pe.chuteOpen,
         onGround,
         pe.state === 'walk',
-        pe.glidePhase
+        pe.glidePhase,
+        pe.chuteDeflate,
+        pe.deflateSide,
+        canopyLag,
+        landCrouch,
+        groundDist / Math.max(0.1, pe.scale),
+        pe.punctured,
+        pe.tearU,
+        pe.tearProgress
       );
+      // Soft disturbed snow furrow around the sliding elf (no cartoon stars)
+      if (isCrashed) {
+        const moundFade = pe.stateTimer < 0.9 ? 1 : Math.max(0, 1 - (pe.stateTimer - 0.9) / 0.55);
+        if (moundFade > 0.04) {
+          c.save();
+          c.globalAlpha = moundFade * 0.85;
+          c.fillStyle = 'rgba(148, 163, 184, 0.28)';
+          c.beginPath();
+          c.ellipse(pe.x, gy + 5.8 * pe.scale, 15 * pe.scale, 2.8 * pe.scale, 0, 0, Math.PI * 2);
+          c.fill();
+          c.fillStyle = '#F1F5F9';
+          c.beginPath();
+          c.ellipse(pe.x + Math.sign(pe.vx || pe.tearSide) * 6 * pe.scale, gy + 5.2 * pe.scale, 9 * pe.scale, 3.2 * pe.scale, 0, Math.PI, Math.PI * 2);
+          c.fill();
+          c.restore();
+        }
+      }
     }
   }
 
@@ -18302,7 +18881,15 @@ export class SnowEngine {
     chuteOpen: number,
     onGround: boolean,
     isGliding = false,
-    glidePhase = 0
+    glidePhase = 0,
+    chuteDeflate = 0,
+    deflateSide = 1,
+    canopyLag = 0,
+    landCrouch = 0,
+    groundDistLocal = 999,
+    punctured = false,
+    tearU = 0,
+    tearProgress = 0
   ) {
     const spec = ELF_SPECS[rider.style % ELF_SPECS.length];
     const nightF = this.nightF;
@@ -18318,81 +18905,346 @@ export class SnowEngine {
         ? dSign * (0.06 + Math.sin(glidePhase * 0.9) * 0.08)
         : dSign * (isGliding ? 0.12 + pushForce * 0.14 : 0.04)
       : 0;
-    const bodyBob = onGround && isGliding
+    const bodyBob = (onGround && isGliding
       ? isBoard
         ? Math.abs(Math.sin(glidePhase * 0.9)) * 1.4
         : pushForce * 1.8
-      : 0;
+      : 0) + landCrouch;
 
     c.save();
     c.translate(x, y);
     c.rotate(tiltAng);
     c.scale(sc, sc);
 
-    // 1. Mini red Christmas umbrella / parachute (smoothly expands in mid-air!)
-    if (chuteOpen > 0.04) {
-      const open = Math.min(1.08, chuteOpen);
-      const canopyY = -36;
-      const canopyR = 20 * open;
-      const canopyH = 13 * open;
+    const showChute = chuteOpen > 0.04;
+    const deflate = Math.max(0, Math.min(1, chuteDeflate));
+    const ripT = punctured ? Math.max(0, Math.min(1, tearProgress)) : 0;
+    const handDrop = deflate * 5.2;
+    const handLX = -6.8 + deflateSide * deflate * 1.8;
+    const handRX = 6.8 + deflateSide * deflate * 1.8;
+    const handLY = -16.8 + handDrop + bodyBob * 0.6;
+    const handRY = -16.8 + handDrop + bodyBob * 0.6;
 
-      c.strokeStyle = '#78350F';
-      c.lineWidth = 1.6;
-      c.lineCap = 'round';
-      c.beginPath();
-      c.moveTo(0, -10);
-      c.lineTo(0, canopyY - canopyH - 2);
-      c.stroke();
+    // 1. Realistic multi-gore festive parachute canopy, vent, cavity, rigging & airflow wisps
+    if (showChute) {
+      const open = Math.min(1.22, chuteOpen);
+      const inflate = Math.min(1, open);
+      // Calm damping reaches exact 0 on the snow so fabric, ribs & torn shreds come smoothly to rest
+      const calm = (1 - deflate) * (1 - deflate);
+      const isSettling = deflate > 0.01;
+      const breath = 1 + Math.sin(this.t * (punctured ? 20 : 4.8) + rider.phase) * (0.024 + ripT * 0.045) * inflate * calm;
+      const ripNarrow = 1 - ripT * 0.54;
+      const widthScale = isSettling
+        ? Math.pow(Math.max(0.85, inflate), 0.72) * (1 + deflate * 0.05) * ripNarrow
+        : Math.pow(inflate, 0.72) * (open > 1 ? 1 + (open - 1) * 0.85 : 1) * ripNarrow;
+      const elong = 1 + (1 - inflate) * 0.42 * (1 - deflate) + ripT * 0.24 * (1 - deflate);
+      const canopyR = 30.5 * widthScale * breath;
+      const canopyH = Math.max(2.8, 19.2 * (isSettling ? 1 : Math.min(1.14, open)) * elong * (2 - breath) * (1 - deflate * 0.82));
+      // Gentle resting placement just behind the elf — never jumps sideways or dives underground during fade
+      const canopyX = deflateSide * deflate * 11 + canopyLag * 12 * calm;
+      const canopyY = -55 + (1 - inflate) * 20 * (1 - deflate) - ripT * 4.5 * calm + deflate * 58.2;
+      const canopyTilt = canopyLag * calm + deflateSide * deflate * 0.14;
+      const cosT = Math.cos(canopyTilt);
+      const sinT = Math.sin(canopyTilt);
+      const rimAlpha = isSettling
+        ? Math.max(0, Math.min(1, (chuteOpen - 0.04) / 0.58))
+        : Math.min(1, (chuteOpen - 0.04) / 0.18);
 
+      const toElfX = (lx: number, ly: number) => canopyX + lx * cosT - ly * sinT;
+      const toElfY = (lx: number, ly: number) => canopyY + lx * sinT + ly * cosT;
+
+      // 7 curved anchor points along scalloped front skirt (-1 .. +1)
+      const tabU = [-1, -0.667, -0.333, 0, 0.333, 0.667, 1];
+      const frontTabX = new Array<number>(7);
+      const frontTabY = new Array<number>(7);
+      for (let k = 0; k < 7; k++) {
+        const u = tabU[k];
+        const arch = (1 - u * u) * 3.0 * (1 - deflate * 0.85);
+        const ripIndent = punctured ? Math.max(0, 1 - Math.abs(u - tearU) * 2.2) * ripT * -6.5 * (1 - deflate * 0.72) : 0;
+        const flutter = Math.sin(this.t * (punctured ? 26 : 12.5) + rider.phase + k * 1.12) * (0.95 + ripT * 3.2) * inflate * calm;
+        const lx = u * canopyR;
+        const ly = arch + flutter + ripIndent;
+        frontTabX[k] = toElfX(lx, ly);
+        frontTabY[k] = toElfY(lx, ly);
+      }
+
+      // Soft warm moon/lantern rim glow behind canopy at night
       if (nightF > 0.35 && this.softGoldGlow) {
         c.save();
-        c.globalAlpha = nightF * 0.42 * open;
-        c.drawImage(this.softGoldGlow, -26, canopyY - canopyH - 20, 52, 52);
+        c.globalAlpha = nightF * 0.32 * rimAlpha * (1 - deflate * 0.55);
+        c.drawImage(this.softGoldGlow, canopyX - canopyR * 1.35, canopyY - canopyH - 22, canopyR * 2.7, canopyH + 54);
         c.restore();
       }
 
-      c.fillStyle = '#DC2626';
-      c.beginPath();
-      c.moveTo(-canopyR, canopyY);
-      c.quadraticCurveTo(-canopyR * 0.85, canopyY - canopyH * 1.15, 0, canopyY - canopyH);
-      c.quadraticCurveTo(canopyR * 0.85, canopyY - canopyH * 1.15, canopyR, canopyY);
-      for (let s = 3; s >= 0; s--) {
-        const x1 = -canopyR + (s + 0.5) * (canopyR * 0.5);
-        const x0 = -canopyR + s * (canopyR * 0.5);
-        c.quadraticCurveTo(x1, canopyY - 3.6 * open, x0, canopyY);
+      // Delicate upward airflow slipstream wisps curving past canopy edges during descent
+      if (deflate < 0.35 && inflate > 0.35) {
+        const wispAlpha = (1 - deflate / 0.35) * 0.28 * rimAlpha;
+        c.save();
+        c.strokeStyle = `rgba(241, 245, 249, ${wispAlpha.toFixed(3)})`;
+        c.lineWidth = 0.85;
+        c.lineCap = 'round';
+        for (const side of [-1, 1]) {
+          const drift = ((this.t * 2.4 + rider.phase * 0.7 + (side > 0 ? 0.5 : 0)) % 1);
+          const wy0 = canopyY + 12 - drift * 18;
+          const wx0 = canopyX + side * (canopyR + 2.5 + Math.sin(drift * Math.PI) * 3.5);
+          c.beginPath();
+          c.moveTo(wx0, wy0 + 7);
+          c.quadraticCurveTo(wx0 + side * 1.8, wy0 - 1, wx0 - side * 2.2, wy0 - 10);
+          c.stroke();
+        }
+        c.restore();
       }
-      c.closePath();
-      c.fill();
 
-      c.fillStyle = '#F8FAFC';
+      // Rear suspension lines (behind dark inner cavity, connecting back canopy edge to risers)
+      c.save();
+      c.globalAlpha = rimAlpha;
+      const rearLineAlpha = nightF > 0.4 ? 0.42 : 0.48;
+      c.strokeStyle = `rgba(203, 213, 225, ${rearLineAlpha})`;
+      c.lineWidth = 0.65;
       c.beginPath();
-      c.moveTo(-canopyR * 0.48, canopyY - 1.2 * open);
-      c.quadraticCurveTo(-canopyR * 0.36, canopyY - canopyH * 0.9, 0, canopyY - canopyH);
-      c.quadraticCurveTo(canopyR * 0.36, canopyY - canopyH * 0.9, canopyR * 0.48, canopyY - 1.2 * open);
-      c.quadraticCurveTo(0, canopyY - 4.2 * open, -canopyR * 0.48, canopyY - 1.2 * open);
-      c.closePath();
-      c.fill();
-
-      c.strokeStyle = '#FBBF24';
-      c.lineWidth = 1.0;
-      c.beginPath();
-      c.moveTo(-canopyR, canopyY);
-      c.lineTo(canopyR, canopyY);
+      const rearU = [-0.74, -0.34, 0, 0.34, 0.74];
+      for (let k = 0; k < rearU.length; k++) {
+        const u = rearU[k];
+        const rx = toElfX(u * canopyR * 0.94, -2.8 * inflate * (1 - deflate * 0.8));
+        const ry = toElfY(u * canopyR * 0.94, -2.8 * inflate * (1 - deflate * 0.8));
+        const hx = k < 2 ? handLX : k > 2 ? handRX : (u < 0 ? handLX : handRX);
+        const hy = k < 2 ? handLY : k > 2 ? handRY : handLY;
+        const bow = (1 - inflate) * 5.0 * (1 - deflate) * (u < 0 ? -1 : 1) + deflate * 2.6 * deflateSide;
+        const mx = (rx + hx) * 0.5 + bow * 0.6;
+        const my = (ry + hy) * 0.5 + deflate * 3.0;
+        c.moveTo(rx, ry);
+        c.quadraticCurveTo(mx, my, hx, hy);
+      }
       c.stroke();
-      c.fillStyle = '#FDE68A';
+
+      // Canopy local dome geometry
+      c.save();
+      c.translate(canopyX, canopyY);
+      c.rotate(canopyTilt);
+
+      // Dark concave recessed inner cavity (gives unmistakable 3D dome volume!)
+      if (deflate < 0.92) {
+        const cavRy = Math.max(1.4, (4.8 * inflate + 0.6) * (1 - deflate * 0.65));
+        const cavGrad = c.createLinearGradient(0, -cavRy * 1.4, 0, cavRy * 1.2);
+        cavGrad.addColorStop(0, '#450A0A');
+        cavGrad.addColorStop(0.55, '#7F1D1D');
+        cavGrad.addColorStop(1, '#2D0A0F');
+        c.fillStyle = cavGrad;
+        c.beginPath();
+        c.ellipse(0, 0.4 * (1 - deflate), canopyR * 0.985, cavRy, 0, 0, Math.PI * 2);
+        c.fill();
+
+        // Faint interior structural seam ribs visible inside underside
+        c.strokeStyle = 'rgba(255, 240, 220, 0.16)';
+        c.lineWidth = 0.6;
+        for (let k = 1; k < 6; k++) {
+          const u = tabU[k];
+          c.beginPath();
+          c.moveTo(u * canopyR * 0.9, -0.4);
+          c.quadraticCurveTo(u * canopyR * 0.42, -cavRy * 0.88, 0, -cavRy * 0.95);
+          c.stroke();
+        }
+      }
+
+      // 6 volumetric curved gores radiating from apex vent down to scalloped skirt rim
+      // Festive palette with directional top-left sunlit/moonlit shading: Crimson / Ivory / Ruby / Ivory / Crimson / Deep Crimson
+      const goreFills: [string, string][] = [
+        ['#991B1B', '#7F1D1D'], // far left shadow crimson
+        ['#F1F5F9', '#CBD5E1'], // left ivory
+        ['#EF4444', '#DC2626'], // sunlit ruby red
+        ['#DC2626', '#B91C1C'], // mid-right crimson
+        ['#E2E8F0', '#94A3B8'], // shaded right ivory
+        ['#991B1B', '#6B1117'], // far right deep shadow crimson
+      ];
+      const apexW = Math.max(1.8, canopyR * 0.14);
+      const apexY = -canopyH;
+      const skirtLy = new Array<number>(7);
+      for (let k = 0; k < 7; k++) {
+        const u = tabU[k];
+        const ripIndent = punctured ? Math.max(0, 1 - Math.abs(u - tearU) * 2.2) * ripT * -6.5 * (1 - deflate * 0.72) : 0;
+        skirtLy[k] = (1 - u * u) * 3.0 * (1 - deflate * 0.85) +
+          Math.sin(this.t * (punctured ? 26 : 12.5) + rider.phase + k * 1.12) * (0.95 + ripT * 3.2) * inflate * calm +
+          ripIndent;
+      }
+
+      for (let g = 0; g < 6; g++) {
+        const u0 = tabU[g];
+        const u1 = tabU[g + 1];
+        const x0 = u0 * canopyR;
+        const y0 = skirtLy[g];
+        const x1 = u1 * canopyR;
+        const y1 = skirtLy[g + 1];
+        const ax0 = u0 * apexW;
+        const ax1 = u1 * apexW;
+        // Control points bulge outward spherically for true pressurized ripstop nylon curvature
+        const c0x = x0 * 0.92;
+        const c0y = apexY + (y0 - apexY) * 0.16;
+        const c1x = x1 * 0.92;
+        const c1y = apexY + (y1 - apexY) * 0.16;
+        const midX = (x0 + x1) * 0.5;
+        const scallopRise = 3.2 * inflate * (1 - deflate * 0.72);
+        const midY = (y0 + y1) * 0.5 - scallopRise;
+
+        const gGrad = c.createLinearGradient(0, apexY, (x0 + x1) * 0.35, Math.max(y0, y1));
+        gGrad.addColorStop(0, goreFills[g][0]);
+        gGrad.addColorStop(1, goreFills[g][1]);
+        c.fillStyle = gGrad;
+        c.beginPath();
+        c.moveTo(ax0, apexY);
+        c.quadraticCurveTo(c0x, c0y, x0, y0);
+        c.quadraticCurveTo(midX, midY, x1, y1);
+        c.quadraticCurveTo(c1x, c1y, ax1, apexY);
+        c.closePath();
+        c.fill();
+
+        // Subtle pressurized panel puff sheen on upper-left of each gore
+        if (g >= 1 && g <= 3 && deflate < 0.7) {
+          c.fillStyle = `rgba(255, 255, 255, ${(g === 2 ? 0.16 : 0.1) * (1 - deflate)})`;
+          c.beginPath();
+          c.moveTo(ax0, apexY + 0.6);
+          c.quadraticCurveTo(c0x * 0.94, c0y, midX * 0.92, (y0 + y1) * 0.5 - scallopRise * 0.85);
+          c.quadraticCurveTo((ax0 + ax1) * 0.5, apexY + canopyH * 0.34, ax0, apexY + 0.6);
+          c.closePath();
+          c.fill();
+        }
+      }
+
+      // Stitched vertical radial seam ribs + subtle highlight thread between gores
+      c.lineWidth = 0.72;
+      for (let k = 1; k < 6; k++) {
+        const u = tabU[k];
+        const xk = u * canopyR;
+        const yk = skirtLy[k];
+        const axk = u * apexW;
+        const cxk = xk * 0.92;
+        const cyk = apexY + (yk - apexY) * 0.16;
+        c.strokeStyle = 'rgba(69, 10, 10, 0.38)';
+        c.beginPath();
+        c.moveTo(axk, apexY);
+        c.quadraticCurveTo(cxk, cyk, xk, yk);
+        c.stroke();
+        c.strokeStyle = 'rgba(254, 243, 199, 0.42)';
+        c.lineWidth = 0.38;
+        c.beginPath();
+        c.moveTo(axk + 0.4, apexY);
+        c.quadraticCurveTo(cxk + 0.5, cyk, xk + 0.45, yk);
+        c.stroke();
+        c.lineWidth = 0.72;
+      }
+
+      // Soft directional specular highlight crescent on top-left dome
+      if (deflate < 0.85) {
+        c.fillStyle = `rgba(255, 255, 255, ${(nightF > 0.45 ? 0.16 : 0.22) * (1 - deflate * 0.8)})`;
+        c.beginPath();
+        c.ellipse(-canopyR * 0.28, apexY + canopyH * 0.34, canopyR * 0.28, canopyH * 0.14, -0.34, 0, Math.PI * 2);
+        c.fill();
+      }
+
+      // Reinforced scalloped gold-stitched hem tape along lower skirt rim
+      c.strokeStyle = '#F59E0B';
+      c.lineWidth = 1.05;
+      c.lineCap = 'round';
       c.beginPath();
-      c.arc(0, canopyY - canopyH - 2.4, 2.0, 0, Math.PI * 2);
+      c.moveTo(tabU[0] * canopyR, skirtLy[0]);
+      for (let g = 0; g < 6; g++) {
+        const x0 = tabU[g] * canopyR;
+        const y0 = skirtLy[g];
+        const x1 = tabU[g + 1] * canopyR;
+        const y1 = skirtLy[g + 1];
+        const midX = (x0 + x1) * 0.5;
+        const midY = (y0 + y1) * 0.5 - 3.2 * inflate * (1 - deflate * 0.72);
+        c.quadraticCurveTo(midX, midY, x1, y1);
+      }
+      c.stroke();
+
+      // Reinforced apex vent (stabilizer air hole) & tiny stitched bridle ring at crown
+      const ventRx = apexW * 1.05;
+      const ventRy = Math.max(1.0, 2.0 * (1 - deflate * 0.5));
+      c.fillStyle = '#3B0712';
+      c.beginPath();
+      c.ellipse(0, apexY + 0.4, ventRx, ventRy, 0, 0, Math.PI * 2);
+      c.fill();
+      c.strokeStyle = '#FDE68A';
+      c.lineWidth = 0.85;
+      c.stroke();
+      // Tiny top stabilizer loop / cap tab
+      c.fillStyle = '#FBBF24';
+      c.beginPath();
+      c.arc(0, apexY - 1.3 * (1 - deflate * 0.5), 1.3, 0, Math.PI * 2);
       c.fill();
 
-      c.strokeStyle = '#FBBF24';
-      c.lineWidth = 0.85;
-      for (const side of [-1, 1]) {
-        const rw = Math.sin(this.t * 9 + side + rider.phase) * 2.5;
+      // Small black/gold webbing attachment loops at every suspension tab
+      c.fillStyle = '#1E293B';
+      for (let k = 0; k < 7; k++) {
         c.beginPath();
-        c.moveTo(side * canopyR * 0.82, canopyY);
-        c.quadraticCurveTo(side * canopyR * 0.82 + rw, canopyY + 6, side * canopyR * 0.72 - rw, canopyY + 12);
-        c.stroke();
+        c.arc(tabU[k] * canopyR, skirtLy[k] + 0.3, 0.9, 0, Math.PI * 2);
+        c.fill();
       }
+
+      // Jagged visible puncture rip cavity + frayed ripstop teeth + fluttering torn nylon ribbons!
+      if (punctured) {
+        const hx = tearU * canopyR * 0.78;
+        const hy = -canopyH * 0.46;
+        const hW = (3.4 + ripT * 5.2) * (1 - deflate * 0.35);
+        const hH = (2.6 + ripT * 4.4) * (1 - deflate * 0.45);
+        c.fillStyle = '#1F0609';
+        c.strokeStyle = '#FEF3C7';
+        c.lineWidth = 0.75;
+        c.beginPath();
+        c.moveTo(hx - hW, hy + hH * 0.15);
+        c.lineTo(hx - hW * 0.42, hy - hH * 0.85);
+        c.lineTo(hx + hW * 0.08, hy - hH * 0.38);
+        c.lineTo(hx + hW * 0.56, hy - hH);
+        c.lineTo(hx + hW, hy + hH * 0.1);
+        c.lineTo(hx + hW * 0.45, hy + hH * 0.82);
+        c.lineTo(hx - hW * 0.18, hy + hH * 0.46);
+        c.lineTo(hx - hW * 0.62, hy + hH * 0.95);
+        c.closePath();
+        c.fill();
+        c.stroke();
+
+        // 3 frayed fabric shreds settle calmly onto the collapsed canopy
+        c.lineCap = 'round';
+        for (let si = 0; si < 3; si++) {
+          const sx0 = hx + (si - 1) * hW * 0.45;
+          const sy0 = hy - hH * 0.35;
+          const whip = Math.sin(this.t * 30 + si * 2.1 + rider.phase) * (2.6 + ripT * 3.2) * calm;
+          const len = (5.2 + ripT * 6.5) * (1 - deflate * 0.65);
+          c.strokeStyle = si === 1 ? '#F8FAFC' : '#DC2626';
+          c.lineWidth = si === 1 ? 1.15 : 1.45;
+          c.beginPath();
+          c.moveTo(sx0, sy0);
+          c.quadraticCurveTo(sx0 + whip * 0.7, sy0 - len * 0.5, sx0 - whip, sy0 - len);
+          c.stroke();
+        }
+      }
+      c.restore(); // end canopy local transform
+
+      // Front taut suspension lines (left 4 -> left riser ring, right 4 -> right riser ring)
+      // Subtle dark casing first so white lines stay ultra-crisp against bright snowy skies too
+      const drawFrontLines = (color: string, lw: number) => {
+        c.strokeStyle = color;
+        c.lineWidth = lw;
+        c.beginPath();
+        for (let k = 0; k < 7; k++) {
+          const tx = frontTabX[k];
+          const ty = frontTabY[k];
+          const targets = k === 3 ? [0, 1] : k < 3 ? [0] : [1];
+          for (const tgt of targets) {
+            const hx = tgt === 0 ? handLX : handRX;
+            const hy = tgt === 0 ? handLY : handRY;
+            const bowDir = k < 3 ? -1 : k > 3 ? 1 : (tgt === 0 ? -0.4 : 0.4);
+            const bow = (1 - inflate) * 5.8 * (1 - deflate) * bowDir + deflate * (2.2 * deflateSide + 0.9 * bowDir);
+            const sagY = deflate * 3.2;
+            c.moveTo(tx, ty);
+            c.quadraticCurveTo((tx + hx) * 0.5 + bow, (ty + hy) * 0.5 + sagY, hx, hy);
+          }
+        }
+        c.stroke();
+      };
+      drawFrontLines('rgba(15, 23, 42, 0.28)', 1.25);
+      drawFrontLines(nightF > 0.4 ? 'rgba(254, 243, 199, 0.92)' : 'rgba(248, 250, 252, 0.94)', 0.72);
+      c.restore();
     }
 
     // Helper to draw a realistic metallic alpine ski pole (shaft + grip + strap + basket + steel tip)
@@ -18520,8 +19372,10 @@ export class SnowEngine {
       }
     }
 
-    // 3. Boots (wide sideways stance on snowboard, subtle stride on skis)
+    // 3. Boots (wide sideways stance on snowboard, subtle stride on skis, gentle brace before touchdown)
+    const bracing = !onGround && chuteOpen > 0.25 && groundDistLocal < 58;
     const legShift = panicking ? Math.sin(this.t * 17 + rider.phase) * 2.6 : 0;
+    const braceLift = bracing ? -1.4 : 0;
     c.fillStyle = spec.boots;
     if (isBoard && onGround) {
       c.beginPath();
@@ -18534,8 +19388,8 @@ export class SnowEngine {
     } else {
       const sOff = onGround && isGliding ? pushCos * 1.4 : 0;
       c.beginPath();
-      c.roundRect(-4.6 + legShift * 0.5 - sOff * dSign, 1.0, 4.2, 4.8, 1.6);
-      c.roundRect(0.6 - legShift * 0.5 + sOff * dSign, 1.0, 4.2, 4.8, 1.6);
+      c.roundRect(-4.6 + legShift * 0.5 - sOff * dSign, 1.0 + braceLift, 4.2, 4.8, 1.6);
+      c.roundRect(0.6 - legShift * 0.5 + sOff * dSign, 1.0 + braceLift, 4.2, 4.8, 1.6);
       c.fill();
     }
 
@@ -18543,6 +19397,17 @@ export class SnowEngine {
     c.save();
     c.translate(0, bodyBob);
     c.rotate(bodyLean);
+
+    // Compact packed parachute rig peeking behind shoulders during freefall
+    if (panicking && chuteOpen <= 0.06) {
+      c.fillStyle = '#7F1D1D';
+      c.beginPath();
+      c.roundRect(-dSign * 7.2 - 1.8, -10.2, 3.6, 8.2, 1.4);
+      c.fill();
+      c.strokeStyle = '#F59E0B';
+      c.lineWidth = 0.7;
+      c.stroke();
+    }
 
     // Back arm raised gracefully for balance on snowboard
     if (onGround && isBoard && chuteOpen <= 0.06) {
@@ -18574,6 +19439,23 @@ export class SnowEngine {
     c.fillStyle = spec.buckle;
     c.fillRect(-1.5, -3.7, 3.0, 2.6);
 
+    // Parachute shoulder & chest harness with metallic quick-release buckle (during fall & descent)
+    if (chuteOpen > 0.06 || panicking) {
+      c.strokeStyle = '#451A03';
+      c.lineWidth = 1.15;
+      c.lineCap = 'round';
+      c.beginPath();
+      c.moveTo(-4.1, -10.3);
+      c.lineTo(-2.7, -2.5);
+      c.moveTo(4.1, -10.3);
+      c.lineTo(2.7, -2.5);
+      c.moveTo(-3.4, -6.8);
+      c.lineTo(3.4, -6.8);
+      c.stroke();
+      c.fillStyle = '#CBD5E1';
+      c.fillRect(-1.1, -7.8, 2.2, 2.0);
+    }
+
     // 5. Fluttering scarf streaming upward in fall or whipping behind when gliding fast
     const sWave = Math.sin(this.t * (isGliding ? 14 : 12) + rider.phase) * 3.0;
     c.strokeStyle = spec.scarf;
@@ -18589,17 +19471,47 @@ export class SnowEngine {
     }
     c.stroke();
 
-    // 6. Raised arm holding umbrella OR waving frantically OR driving ski pole OR carving arm!
+    // 6. Both arms gripping parachute risers & steering toggles OR waving frantically OR driving ski pole OR carving arm!
     if (chuteOpen > 0.06) {
-      c.strokeStyle = spec.tunic;
-      c.lineWidth = 2.8;
+      const hlxLocal = handLX;
+      const hrxLocal = handRX;
+      const hlyLocal = handLY - bodyBob;
+      const hryLocal = handRY - bodyBob;
+      // Dual dark woven risers linking shoulders to control rings
+      c.strokeStyle = '#57280B';
+      c.lineWidth = 1.25;
+      c.lineCap = 'round';
       c.beginPath();
-      c.moveTo(2.5, -9.2);
-      c.lineTo(0, -13.5);
+      c.moveTo(-4.1, -9.8);
+      c.lineTo(hlxLocal, hlyLocal);
+      c.moveTo(4.1, -9.8);
+      c.lineTo(hrxLocal, hryLocal);
       c.stroke();
+
+      // Both arms raised symmetrically to hold the left & right steering toggles
+      c.strokeStyle = spec.tunic;
+      c.lineWidth = 2.55;
+      c.beginPath();
+      c.moveTo(-4.8, -8.8);
+      c.quadraticCurveTo(-7.2, -12.6, hlxLocal, hlyLocal);
+      c.moveTo(4.8, -8.8);
+      c.quadraticCurveTo(7.2, -12.6, hrxLocal, hryLocal);
+      c.stroke();
+
+      // Tiny metallic D-rings + red/gold steering toggle loops inside gloved hands
+      c.strokeStyle = '#F59E0B';
+      c.lineWidth = 0.9;
+      c.beginPath();
+      c.arc(hlxLocal, hlyLocal - 0.6, 1.35, 0, Math.PI * 2);
+      c.stroke();
+      c.beginPath();
+      c.arc(hrxLocal, hryLocal - 0.6, 1.35, 0, Math.PI * 2);
+      c.stroke();
+
       c.fillStyle = spec.belt;
       c.beginPath();
-      c.arc(0, -13.5, 1.7, 0, Math.PI * 2);
+      c.arc(hlxLocal, hlyLocal, 1.65, 0, Math.PI * 2);
+      c.arc(hrxLocal, hryLocal, 1.65, 0, Math.PI * 2);
       c.fill();
     } else if (panicking) {
       const wAng = Math.sin(this.t * 19 + rider.phase) * 0.55;
@@ -19332,12 +20244,13 @@ export class SnowEngine {
       }
     }
 
-    // Animate spectators walking in from left/right edges, settling into cozy seats, or walking back out
+    // Only keep spectator elves during an active countdown/show, the 2s post-show pause,
+    // or ambient firework modes (NYE=2 / Gala=4) before dismissal — never in Christmas (3) with no fireworks!
     const effMode = this.getEffectiveEventMode();
     const keepSpectators =
       this.nyePhase !== 'idle' ||
       this.nyeLeaveTimer > 0 ||
-      (!this.nyeDismissed && (effMode === 2 || effMode === 3 || effMode === 4));
+      (!this.nyeDismissed && (effMode === 2 || effMode === 4));
     if (keepSpectators && this.nyeSpectators.length === 0) {
       this.spawnNyeSpectators(false);
     }
@@ -19345,6 +20258,10 @@ export class SnowEngine {
     for (let i = this.nyeSpectators.length - 1; i >= 0; i--) {
       const s = this.nyeSpectators[i];
       if (!keepSpectators && s.state !== 'leaving') {
+        if (s.state === 'waiting') {
+          this.nyeSpectators.splice(i, 1);
+          continue;
+        }
         s.state = 'leaving';
         s.walkDir = s.xRatio < 0.5 ? -1 : 1;
       }
@@ -19389,8 +20306,10 @@ export class SnowEngine {
         if (s.seatBlend > 0) {
           s.seatBlend = Math.max(0, s.seatBlend - dt * 2.8);
         } else {
-          s.walkPhase += dt * 6.8;
-          s.xRatio += s.walkDir * (s.walkSpeed * 1.1) * dt;
+          const dir = s.walkDir === 0 ? (s.xRatio < 0.5 ? -1 : 1) : Math.sign(s.walkDir);
+          s.walkDir = dir;
+          s.walkPhase += dt * 7.2;
+          s.xRatio += dir * (Math.max(0.06, s.walkSpeed) * 1.25) * dt;
           if (s.xRatio < -0.12 || s.xRatio > 1.12) {
             this.nyeSpectators.splice(i, 1);
           }
@@ -19463,7 +20382,12 @@ export class SnowEngine {
 
   private drawFestiveGarland(c: CanvasRenderingContext2D) {
     const effMode = this.getEffectiveEventMode();
-    if (effMode !== 2 && effMode !== 3 && effMode !== 4 && this.nyePhase === 'idle') return;
+    const showGarland =
+      this.nyePhase !== 'idle' ||
+      this.nyeLeaveTimer > 0 ||
+      this.nyeSpectators.length > 0 ||
+      (!this.nyeDismissed && (this.eventMode === 2 || this.eventMode === 3 || this.eventMode === 4));
+    if (!showGarland) return;
     const d = this.d;
     const colors =
       effMode === 3

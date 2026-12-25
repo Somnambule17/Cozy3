@@ -14,6 +14,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
@@ -26,7 +27,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONObject
@@ -53,9 +56,13 @@ object WeatherPopupHelper {
         "com.miui.weather2",
         "com.huawei.android.totemweather",
         "net.oneplus.weather",
+        "com.coloros.weather2",
+        "com.oplus.weather2",
+        "com.vivo.weather",
         "com.weather.Weather",
         "com.accuweather.android",
         "com.windyty.android",
+        "co.windyapp.android",
         "de.wetteronline.wetterapp",
         "com.yahoo.mobile.client.android.weather",
         "org.breezyweather",
@@ -63,7 +70,24 @@ object WeatherPopupHelper {
         "widget.dd.com.overdrop.free",
         "mobi.lockdown.weather",
         "com.asus.weathertime",
-        "com.htc.weather"
+        "com.htc.weather",
+        "com.lachainemeteo.androidapp",
+        "com.meteoblue.droid",
+        "com.samruston.weather",
+        "com.aws.android",
+        "com.wunderground.android.weather",
+        "com.apalon.weatherradar.free",
+        "com.acmeaom.android.myradar",
+        "com.meteo.consult",
+        "com.ventusky",
+        "net.precip"
+    )
+
+    data class WeatherAppOption(
+        val id: String, // packageName, "__google_weather__", or "__web_meteofrance__"
+        val label: String,
+        val icon: Drawable?,
+        val launchIntent: Intent
     )
 
     private data class DayItem(
@@ -201,52 +225,180 @@ object WeatherPopupHelper {
         }
     }
 
-    fun openInstalledWeatherApp(context: Context) {
+    fun discoverWeatherApps(context: Context): List<WeatherAppOption> {
         val pm = context.packageManager
-        // 1. Check common installed weather apps directly
+        val seen = LinkedHashSet<String>()
+        val result = ArrayList<WeatherAppOption>()
+
+        // 1. Known popular weather apps
         for (pkg in weatherPackages) {
+            if (seen.contains(pkg)) continue
             try {
                 val launch = pm.getLaunchIntentForPackage(pkg)
                 if (launch != null) {
                     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(launch)
-                    return
+                    val appInfo = pm.getApplicationInfo(pkg, 0)
+                    val label = pm.getApplicationLabel(appInfo).toString()
+                    val icon = try { pm.getApplicationIcon(appInfo) } catch (_: Throwable) { null }
+                    seen.add(pkg)
+                    result.add(WeatherAppOption(pkg, label, icon, launch))
                 }
             } catch (_: Throwable) {
-                // try next
+                // skip
             }
         }
-        // 2. Standard Android weather category intent
+
+        // 2. Any other app declaring android.intent.category.APP_WEATHER
         try {
             val cat = Intent(Intent.ACTION_MAIN)
             cat.addCategory("android.intent.category.APP_WEATHER")
-            cat.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (cat.resolveActivity(pm) != null) {
-                context.startActivity(cat)
-                return
+            val matches = pm.queryIntentActivities(cat, 0)
+            for (ri in matches) {
+                val pkg = ri.activityInfo?.packageName ?: continue
+                if (pkg == context.packageName || seen.contains(pkg)) continue
+                try {
+                    val cls = ri.activityInfo?.name ?: continue
+                    val li = Intent(Intent.ACTION_MAIN).apply {
+                        addCategory("android.intent.category.APP_WEATHER")
+                        setClassName(pkg, cls)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    val label = try {
+                        ri.loadLabel(pm).toString()
+                    } catch (_: Throwable) {
+                        pkg
+                    }
+                    val icon = try { ri.loadIcon(pm) } catch (_: Throwable) { null }
+                    seen.add(pkg)
+                    result.add(WeatherAppOption(pkg, label, icon, li))
+                } catch (_: Throwable) {
+                    // skip
+                }
             }
         } catch (_: Throwable) {
-            // fallback next
+            // ignore
         }
-        // 3. Google Weather shortcut URI
+
+        // 3. Google Weather shortcut URI if available and not already listed
+        if (!seen.contains("com.google.android.apps.weather")) {
+            try {
+                val gw = Intent(Intent.ACTION_VIEW, Uri.parse("dynact://velour/weather/ProxyActivity")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val ri = gw.resolveActivityInfo(pm, 0)
+                if (ri != null) {
+                    val icon = try { ri.loadIcon(pm) } catch (_: Throwable) { null }
+                    seen.add("__google_weather__")
+                    result.add(WeatherAppOption("__google_weather__", "Météo Google", icon, gw))
+                }
+            } catch (_: Throwable) {
+                // ignore
+            }
+        }
+
+        result.sortBy { it.label.lowercase() }
+        return result
+    }
+
+    fun launchWeatherOption(context: Context, opt: WeatherAppOption, saveAlways: Boolean) {
+        if (saveAlways) {
+            val sp = context.getSharedPreferences("cozy", Context.MODE_PRIVATE)
+            sp.edit()
+                .putString("weather_preferred_pkg", opt.id)
+                .putString("weather_preferred_label", opt.label)
+                .apply()
+        }
         try {
-            val gw = Intent(Intent.ACTION_VIEW, Uri.parse("dynact://velour/weather/ProxyActivity"))
-            gw.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (gw.resolveActivity(pm) != null) {
-                context.startActivity(gw)
+            val intent = Intent(opt.launchIntent).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Throwable) {
+            Toast.makeText(context, "Impossible d'ouvrir ${opt.label}.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun openPreferredOrPick(
+        context: Context,
+        forceChooser: Boolean,
+        onShowChooser: (List<WeatherAppOption>) -> Unit,
+        onLaunched: () -> Unit
+    ) {
+        val sp = context.getSharedPreferences("cozy", Context.MODE_PRIVATE)
+        val savedPkg = if (forceChooser) "" else (sp.getString("weather_preferred_pkg", "") ?: "")
+        val apps = discoverWeatherApps(context)
+
+        if (savedPkg.isNotEmpty()) {
+            if (savedPkg == "__web_meteofrance__") {
+                try {
+                    val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://meteofrance.com")).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(web)
+                    onLaunched()
+                    return
+                } catch (_: Throwable) {
+                    // fall through
+                }
+            }
+            val match = apps.firstOrNull { it.id == savedPkg }
+            if (match != null) {
+                launchWeatherOption(context, match, false)
+                onLaunched()
                 return
             }
-        } catch (_: Throwable) {
-            // fallback next
+            // Fallback launch attempt by package name even if not in list
+            if (!savedPkg.startsWith("__")) {
+                try {
+                    val direct = context.packageManager.getLaunchIntentForPackage(savedPkg)
+                    if (direct != null) {
+                        direct.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        context.startActivity(direct)
+                        onLaunched()
+                        return
+                    }
+                } catch (_: Throwable) {
+                    // uninstalled -> clear
+                }
+            }
+            sp.edit()
+                .remove("weather_preferred_pkg")
+                .remove("weather_preferred_label")
+                .apply()
         }
-        // 4. Web fallback to Météo-France
-        try {
-            val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://meteofrance.com"))
-            web.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(web)
-        } catch (_: Throwable) {
-            Toast.makeText(context, "Aucune application météo trouvée.", Toast.LENGTH_SHORT).show()
+
+        when {
+            apps.size > 1 -> onShowChooser(apps)
+            apps.size == 1 && !forceChooser -> {
+                launchWeatherOption(context, apps[0], false)
+                onLaunched()
+            }
+            apps.size == 1 && forceChooser -> onShowChooser(apps)
+            else -> {
+                // Web fallback to Météo-France
+                try {
+                    val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://meteofrance.com")).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(web)
+                    onLaunched()
+                } catch (_: Throwable) {
+                    Toast.makeText(context, "Aucune application météo trouvée.", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
+    }
+
+    fun openInstalledWeatherApp(context: Context) {
+        openPreferredOrPick(
+            context = context,
+            forceChooser = false,
+            onShowChooser = { apps ->
+                // Direct fallback when called outside the popup view
+                if (apps.isNotEmpty()) launchWeatherOption(context, apps[0], false)
+            },
+            onLaunched = {}
+        )
     }
 
     fun fetchWeatherAndSave(context: Context, onDone: (Boolean) -> Unit) {
@@ -354,6 +506,199 @@ object WeatherPopupHelper {
 
         var refreshing = false
 
+        fun showWeatherAppChooser(
+            apps: List<WeatherAppOption>,
+            bgStart: Int,
+            bgEnd: Int,
+            borderCol: Int,
+            borderDp: Float,
+            dashed: Boolean,
+            tempCol: Int,
+            cityCol: Int,
+            subtleCol: Int,
+            dividerCol: Int,
+            accentBg: Int,
+            accentTxt: Int,
+            onBack: () -> Unit
+        ) {
+            cardHolder.removeAllViews()
+            val savedPkg = sp.getString("weather_preferred_pkg", "") ?: ""
+            var selectedIdx = apps.indexOfFirst { it.id == savedPkg }.let { if (it >= 0) it else 0 }
+
+            val card = LinearLayout(context)
+            card.orientation = LinearLayout.VERTICAL
+            card.isClickable = true
+            card.setOnClickListener { /* keep open */ }
+            val bg = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(bgStart, bgEnd))
+            bg.cornerRadius = dp(context, 22).toFloat()
+            val strokePx = max(2, dp(context, borderDp.toInt().coerceAtLeast(1)))
+            if (dashed) {
+                bg.setStroke(strokePx, borderCol, dp(context, 6).toFloat(), dp(context, 4).toFloat())
+            } else {
+                bg.setStroke(strokePx, borderCol)
+            }
+            card.background = bg
+            card.elevation = dp(context, 16).toFloat()
+            card.setPadding(dp(context, 18), dp(context, 16), dp(context, 18), dp(context, 16))
+
+            val titleTv = TextView(context)
+            titleTv.text = "Ouvrir avec une app météo"
+            titleTv.textSize = 16.5f
+            titleTv.setTypeface(null, Typeface.BOLD)
+            titleTv.setTextColor(tempCol)
+            card.addView(titleTv)
+
+            val subTv = TextView(context)
+            subTv.text = "Choisis une application puis appuie sur « Une seule fois » ou « Toujours »."
+            subTv.textSize = 11.5f
+            subTv.setTextColor(cityCol)
+            val sLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            sLp.setMargins(0, dp(context, 4), 0, dp(context, 12))
+            card.addView(subTv, sLp)
+
+            val rowViews = ArrayList<LinearLayout>()
+            val checkViews = ArrayList<TextView>()
+
+            fun refreshSelection() {
+                for (i in rowViews.indices) {
+                    val isSel = i == selectedIdx
+                    val rBg = GradientDrawable()
+                    rBg.cornerRadius = dp(context, 14).toFloat()
+                    rBg.setColor(if (isSel) accentBg else subtleCol)
+                    rBg.setStroke(max(1, dp(context, if (isSel) 2 else 1)), if (isSel) borderCol else dividerCol)
+                    rowViews[i].background = rBg
+                    checkViews[i].text = if (isSel) "●" else "○"
+                    checkViews[i].setTextColor(if (isSel) accentTxt else cityCol)
+                }
+            }
+
+            val scroll = ScrollView(context)
+            val listCol = LinearLayout(context)
+            listCol.orientation = LinearLayout.VERTICAL
+            scroll.addView(listCol)
+
+            for (i in apps.indices) {
+                val app = apps[i]
+                val row = LinearLayout(context)
+                row.orientation = LinearLayout.HORIZONTAL
+                row.gravity = Gravity.CENTER_VERTICAL
+                row.setPadding(dp(context, 12), dp(context, 10), dp(context, 12), dp(context, 10))
+                row.setOnClickListener {
+                    selectedIdx = i
+                    refreshSelection()
+                }
+
+                val iv = ImageView(context)
+                if (app.icon != null) {
+                    iv.setImageDrawable(app.icon)
+                }
+                val ivLp = LinearLayout.LayoutParams(dp(context, 34), dp(context, 34))
+                ivLp.setMargins(0, 0, dp(context, 12), 0)
+                row.addView(iv, ivLp)
+
+                val nameCol = LinearLayout(context)
+                nameCol.orientation = LinearLayout.VERTICAL
+                val nameTv = TextView(context)
+                nameTv.text = app.label
+                nameTv.textSize = 14f
+                nameTv.setTypeface(null, Typeface.BOLD)
+                nameTv.setTextColor(tempCol)
+                nameCol.addView(nameTv)
+                if (app.id == savedPkg) {
+                    val defTv = TextView(context)
+                    defTv.text = "Défaut actuel"
+                    defTv.textSize = 10.5f
+                    defTv.setTextColor(cityCol)
+                    nameCol.addView(defTv)
+                }
+                row.addView(nameCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+                val chk = TextView(context)
+                chk.textSize = 16f
+                chk.gravity = Gravity.CENTER
+                row.addView(chk, LinearLayout.LayoutParams(dp(context, 24), ViewGroup.LayoutParams.WRAP_CONTENT))
+
+                rowViews.add(row)
+                checkViews.add(chk)
+                val rLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                rLp.setMargins(0, dp(context, 3), 0, dp(context, 3))
+                listCol.addView(row, rLp)
+            }
+            refreshSelection()
+
+            val scLp = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                min(dp(context, 250), apps.size * dp(context, 62))
+            )
+            card.addView(scroll, scLp)
+
+            // Action row: "Une seule fois" / "Toujours" (native Android resolver style)
+            val btnRow = LinearLayout(context)
+            btnRow.orientation = LinearLayout.HORIZONTAL
+            val bRowLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            bRowLp.setMargins(0, dp(context, 14), 0, 0)
+
+            val onceBtn = TextView(context)
+            onceBtn.text = "Une seule fois"
+            onceBtn.textSize = 13.5f
+            onceBtn.setTypeface(null, Typeface.BOLD)
+            onceBtn.gravity = Gravity.CENTER
+            onceBtn.setTextColor(tempCol)
+            onceBtn.setPadding(dp(context, 8), dp(context, 11), dp(context, 8), dp(context, 11))
+            val onceBg = GradientDrawable()
+            onceBg.cornerRadius = dp(context, 12).toFloat()
+            onceBg.setColor(subtleCol)
+            onceBg.setStroke(max(1, dp(context, 1)), dividerCol)
+            onceBtn.background = onceBg
+            onceBtn.setOnClickListener {
+                val chosen = apps.getOrNull(selectedIdx) ?: return@setOnClickListener
+                launchWeatherOption(context, chosen, false)
+                onClose()
+            }
+            val onceLp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            onceLp.setMargins(0, 0, dp(context, 6), 0)
+            btnRow.addView(onceBtn, onceLp)
+
+            val alwaysBtn = TextView(context)
+            alwaysBtn.text = "Toujours"
+            alwaysBtn.textSize = 13.5f
+            alwaysBtn.setTypeface(null, Typeface.BOLD)
+            alwaysBtn.gravity = Gravity.CENTER
+            alwaysBtn.setTextColor(Color.WHITE)
+            alwaysBtn.setPadding(dp(context, 8), dp(context, 11), dp(context, 8), dp(context, 11))
+            val alwaysBg = GradientDrawable()
+            alwaysBg.cornerRadius = dp(context, 12).toFloat()
+            alwaysBg.setColor(Color.rgb(2, 132, 199))
+            alwaysBtn.background = alwaysBg
+            alwaysBtn.setOnClickListener {
+                val chosen = apps.getOrNull(selectedIdx) ?: return@setOnClickListener
+                launchWeatherOption(context, chosen, true)
+                Toast.makeText(context, "${chosen.label} définie par défaut", Toast.LENGTH_SHORT).show()
+                onClose()
+            }
+            val alwaysLp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            alwaysLp.setMargins(dp(context, 6), 0, 0, 0)
+            btnRow.addView(alwaysBtn, alwaysLp)
+
+            card.addView(btnRow, bRowLp)
+
+            val cancelTv = TextView(context)
+            cancelTv.text = "← Retour aux prévisions"
+            cancelTv.textSize = 11.5f
+            cancelTv.gravity = Gravity.CENTER
+            cancelTv.setTextColor(cityCol)
+            cancelTv.setPadding(dp(context, 6), dp(context, 10), dp(context, 6), dp(context, 2))
+            cancelTv.setOnClickListener { onBack() }
+            card.addView(cancelTv)
+
+            val cardLp = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
+            cardHolder.addView(card, cardLp)
+        }
+
         fun populate() {
             cardHolder.removeAllViews()
 
@@ -384,6 +729,31 @@ object WeatherPopupHelper {
             val trackCol = if (isLight) Color.argb(38, 15, 23, 42) else Color.argb(46, 255, 255, 255)
             val badgeBg = if (isLight) Color.argb(38, 2, 132, 199) else Color.argb(52, 56, 189, 248)
             val badgeTxt = if (isLight) Color.rgb(3, 105, 161) else Color.rgb(125, 211, 252)
+
+            fun triggerOpenWeather(forceChooser: Boolean) {
+                openPreferredOrPick(
+                    context = context,
+                    forceChooser = forceChooser,
+                    onShowChooser = { apps ->
+                        showWeatherAppChooser(
+                            apps = apps,
+                            bgStart = bgStart,
+                            bgEnd = bgEnd,
+                            borderCol = borderCol,
+                            borderDp = borderDp,
+                            dashed = dashed,
+                            tempCol = tempCol,
+                            cityCol = cityCol,
+                            subtleCol = subtleCol,
+                            dividerCol = dividerCol,
+                            accentBg = badgeBg,
+                            accentTxt = badgeTxt,
+                            onBack = { populate() }
+                        )
+                    },
+                    onLaunched = { onClose() }
+                )
+            }
 
             val city = sp.getString("weather_city", "") ?: ""
             val unit = sp.getInt("weather_unit", 0)
@@ -542,10 +912,12 @@ object WeatherPopupHelper {
                         rBg.setStroke(max(1, dp(context, 1)), dividerCol)
                         row.background = rBg
                     }
-                    // Clicking ANY forecast day opens the installed weather app on the phone!
-                    row.setOnClickListener {
-                        openInstalledWeatherApp(context)
-                        onClose()
+                    // Tap: open preferred weather app (or show chooser with "Une seule fois" / "Toujours")
+                    row.setOnClickListener { triggerOpenWeather(false) }
+                    // Long-press: always re-open the weather app chooser to change default
+                    row.setOnLongClickListener {
+                        triggerOpenWeather(true)
+                        true
                     }
 
                     val nameBox = LinearLayout(context)
@@ -657,13 +1029,21 @@ object WeatherPopupHelper {
                 }
             }
 
+            val savedLabel = sp.getString("weather_preferred_label", "") ?: ""
             val hintTv = TextView(context)
-            hintTv.text = "Touche un jour pour ouvrir ton app météo · Touche le fond pour fermer"
+            hintTv.text = if (savedLabel.isNotEmpty()) {
+                "Touche un jour pour ouvrir $savedLabel · Appui long pour changer d'app"
+            } else {
+                "Touche un jour pour choisir/ouvrir ton app météo · Touche le fond pour fermer"
+            }
             hintTv.textSize = 9.8f
             hintTv.gravity = Gravity.CENTER
             hintTv.setTextColor(cityCol)
-            hintTv.alpha = 0.72f
+            hintTv.alpha = 0.76f
             hintTv.setPadding(dp(context, 4), dp(context, 8), dp(context, 4), dp(context, 2))
+            if (savedLabel.isNotEmpty()) {
+                hintTv.setOnClickListener { triggerOpenWeather(true) }
+            }
             listBox.addView(hintTv)
 
             card.addView(listBox)

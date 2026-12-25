@@ -166,7 +166,8 @@ export function drawStyledElfVector(
     polePhase?: number;
     crouch?: number; // 0..1 hip squat & knee flexion
     lean?: number; // 0..1 forward torso lean
-    lookY?: number; // 0..1 downward gaze
+    lookY?: number; // -1 upward .. 1 downward gaze
+    lookX?: number; // -1 backward .. 1 forward gaze in elf-local space
     holdBall?: number; // 0..1 snowball size in hands
     snowHands?: number; // 0..1 snow clinging to mittens
     blink?: number; // 0 open .. 1 closed
@@ -201,6 +202,7 @@ export function drawStyledElfVector(
     crouch = 0,
     lean = 0,
     lookY = 0,
+    lookX,
     holdBall = 0,
     snowHands = 0,
     blink = 0,
@@ -833,6 +835,17 @@ export function drawStyledElfVector(
   c.fill();
 
   // Expressive eyes with white highlight glint + periodic blink
+  const hasGazeX = lookX !== undefined;
+  const rawGazeX = hasGazeX ? lookX * 0.62 : 0.2 + lookY * 0.2;
+  const rawGazeY = hasGazeX ? lookY * 0.62 : lookY * 0.55;
+  const gazeMag = Math.hypot(rawGazeX, rawGazeY);
+  const clampScale = hasGazeX && gazeMag > 0.6 ? 0.6 / gazeMag : 1;
+  const pOx = rawGazeX * clampScale;
+  const pOy = rawGazeY * clampScale;
+  const glintOx = hasGazeX ? pOx * 0.72 + 0.14 : 0.55;
+  const glintOy = hasGazeX ? pOy * 0.72 - 0.18 : -0.4 + lookY * 0.35;
+  const browShift = hasGazeX ? Math.max(-1.05, Math.min(0.45, lookY * 0.85)) : 0;
+
   for (const ex of [-2.4, 2.8]) {
     if (blink > 0.5) {
       c.strokeStyle = '#252A31';
@@ -847,11 +860,11 @@ export function drawStyledElfVector(
       c.fill();
       c.fillStyle = '#1E242E';
       c.beginPath();
-      c.arc(ex + 0.2 + lookY * 0.2, -43.1 + lookY * 0.55, 1.05, 0, Math.PI * 2);
+      c.arc(ex + pOx, -43.1 + pOy, 1.05, 0, Math.PI * 2);
       c.fill();
       c.fillStyle = '#FFFFFF';
       c.beginPath();
-      c.arc(ex + 0.55, -43.5 + lookY * 0.35, 0.45, 0, Math.PI * 2);
+      c.arc(ex + glintOx, -43.1 + glintOy, 0.45, 0, Math.PI * 2);
       c.fill();
     }
   }
@@ -861,10 +874,10 @@ export function drawStyledElfVector(
   c.lineWidth = 1.05;
   c.lineCap = 'round';
   c.beginPath();
-  c.moveTo(-4.0, -45.2);
-  c.quadraticCurveTo(-2.4, -46.0, -1.1, -45.1);
-  c.moveTo(1.3, -45.1);
-  c.quadraticCurveTo(2.8, -46.1, 4.3, -45.0);
+  c.moveTo(-4.0, -45.2 + browShift);
+  c.quadraticCurveTo(-2.4, -46.0 + browShift, -1.1, -45.1 + browShift);
+  c.moveTo(1.3, -45.1 + browShift);
+  c.quadraticCurveTo(2.8, -46.1 + browShift, 4.3, -45.0 + browShift);
   c.stroke();
 
   // Cute rosy nose

@@ -271,14 +271,12 @@ export default function App() {
     window.addEventListener('resize', handleResize);
 
     let rafId = 0;
-    let lastTime = performance.now();
+    let lastTime = 0;
     let lastRender = 0;
-    let smoothDt = 1 / 60;
     const onVisChange = () => {
       if (!document.hidden) {
-        lastTime = performance.now();
+        lastTime = 0;
         lastRender = 0;
-        smoothDt = 1 / 60;
       }
     };
     document.addEventListener('visibilitychange', onVisChange);
@@ -289,15 +287,9 @@ export default function App() {
         return;
       }
       lastRender = now;
-      const rawDt = (now - lastTime) / 1000;
+      const rawDt = lastTime === 0 ? 0 : (now - lastTime) / 1000;
       lastTime = now;
-      if (rawDt > 0 && rawDt < 0.25) {
-        const clamped = Math.min(0.05, Math.max(0.001, rawDt));
-        smoothDt = smoothDt * 0.72 + clamped * 0.28;
-      } else if (rawDt >= 0.25) {
-        smoothDt = 1 / 60;
-      }
-      engine.step(smoothDt);
+      engine.step(rawDt);
       engine.render(ctx);
     };
     rafId = requestAnimationFrame(loop);

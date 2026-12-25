@@ -41,7 +41,9 @@ import android.os.Vibrator
 import android.provider.Settings
 import android.service.wallpaper.WallpaperService
 import android.view.Choreographer
+import android.view.Display
 import android.view.MotionEvent
+import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.View
 import android.view.WindowManager
@@ -350,16 +352,24 @@ class ParachuteElf(
     var vx: Float,
     var vy: Float,
     val scale: Float,
-    var state: String, // "fall" | "parachute" | "landed" | "walk"
+    var state: String, // "fall" | "parachute" | "punctured" | "crashed" | "landed" | "walk"
     var swayVel: Float,
     val walkDir: Int
 ) {
     var stateTimer = 0f
     var swayAng = 0f
     var chuteOpen = 0f
+    var chuteVel = 0f
+    var chuteDeflate = 0f
+    var deflateSide = 1f
     var starTimer = 0f
     var glidePhase = 0f
     var sprayTimer = 0f
+    var punctured = false
+    var tearU = 0f
+    var tearSide = 1f
+    var tearProgress = 0f
+    var airJetTimer = 0f
 }
 
 class ParachuteStar(
@@ -396,7 +406,8 @@ class ChairliftChair(
     var waveHit: Boolean = false,
     val kind: String = "chair", // "chair" | "gondola"
     val cabinColor: Int = 0xFFB91C1C.toInt(),
-    val cabinStripe: Int = 0xFFFEF3C7.toInt()
+    val cabinStripe: Int = 0xFFFEF3C7.toInt(),
+    val partyMode: Boolean = false
 )
 
 class ChairSnowDrop(
@@ -1147,6 +1158,51 @@ class CozySoundPlayer {
             playMix(sr, mix, (durSec * 1000).toLong())
         }
     }
+
+    /** Realistic ripstop nylon tear + escaping pressurized air hiss when an elf's parachute is punctured. */
+    fun playParachuteTear() {
+        if (!enabled || !visible || released) return
+        exec.execute {
+            if (!enabled || !visible || released) return@execute
+            val sr = 22050
+            val durSec = 0.56f
+            val mix = FloatArray((sr * durSec).toInt())
+            var hpPrev = 0f
+            var bpState = 0f
+            var airLp = 0f
+            for (i in mix.indices) {
+                val tLoc = i.toFloat() / sr
+                val n = Random.nextFloat() * 2f - 1f
+                // 1) Crisp initial ripstop nylon tearing burst (0 .. 0.16s)
+                if (tLoc < 0.17f) {
+                    val hp = n - hpPrev
+                    hpPrev = n
+                    val ripEnv = if (tLoc < 0.014f) tLoc / 0.014f else exp(-19f * (tLoc - 0.014f))
+                    val flutter = 0.72f + 0.28f * sin(tLoc * 240f)
+                    mix[i] += hp * 0.30f * ripEnv * flutter
+                }
+                // 2) Escaping pressurized air hiss (sweeping downward in pitch, 0.02 .. 0.50s)
+                if (tLoc > 0.018f && tLoc < 0.52f) {
+                    val u = (tLoc - 0.018f) / 0.50f
+                    val alpha = (0.38f - u * 0.24f).coerceIn(0.08f, 0.42f)
+                    airLp += alpha * (n - airLp)
+                    bpState += 0.22f * ((n - airLp) - bpState)
+                    val hissEnv = if (u < 0.09f) u / 0.09f else exp(-4.8f * (u - 0.09f))
+                    mix[i] += bpState * 0.26f * hissEnv
+                }
+                // 3) Soft comical descending whistle/whoosh cue (0.04 .. 0.44s)
+                if (tLoc > 0.04f && tLoc < 0.44f) {
+                    val u = (tLoc - 0.04f) / 0.40f
+                    val freq = 340f - 235f * u * u
+                    val triPhase = (freq * tLoc) % 1f
+                    val tri = if (triPhase < 0.5f) triPhase * 4f - 1f else 3f - triPhase * 4f
+                    val env = sin(u * PI.toFloat()) * 0.06f
+                    mix[i] += tri * env
+                }
+            }
+            playMix(sr, mix, (durSec * 1000).toLong())
+        }
+    }
 }
 
 class SnowWallpaperService : WallpaperService() {
@@ -1176,6 +1232,9 @@ class SnowWallpaperService : WallpaperService() {
         private var sky: LinearGradient? = null
         private var moonGlow: RadialGradient? = null
         private var smoothDt = 0.0167f
+        private var maxRefreshRate = 60f
+        private var nativeFrameDt = 1f / 60f
+        private var lastAppliedFrameRate = -1f
         private val screenXfer = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
         private var auroraOn = false
         private var auroraColor = 0
@@ -1900,6 +1959,11 @@ class SnowWallpaperService : WallpaperService() {
             }
             if (nextSaver != effectiveBatterySaver) {
                 effectiveBatterySaver = nextSaver
+                if (!effectiveBatterySaver) {
+                    lastSaverFrameNs = 0L
+                    lastT = 0L
+                }
+                applySurfaceFrameRate()
                 if (w > 0 && h > 0) {
                     val base = ((w.toFloat() * h) / (3500f * d * d)).toInt().coerceIn(60, 220)
                     val saverScale = if (effectiveBatterySaver) 0.45f else 1f
@@ -1908,6 +1972,57 @@ class SnowWallpaperService : WallpaperService() {
                         flakes.removeAt(flakes.size - 1)
                     }
                 }
+            }
+        }
+
+        private fun detectMaxRefreshRate(): Float {
+            return try {
+                val wm = this@SnowWallpaperService.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+                @Suppress("DEPRECATION")
+                val disp: Display? = wm?.defaultDisplay
+                if (disp == null) {
+                    60f
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    val cur = disp.mode
+                    val curW = cur?.physicalWidth ?: 0
+                    val curH = cur?.physicalHeight ?: 0
+                    var best = disp.refreshRate
+                    val modes = disp.supportedModes
+                    if (modes != null) {
+                        for (m in modes) {
+                            val sameRes = curW <= 0 || curH <= 0 || (m.physicalWidth == curW && m.physicalHeight == curH)
+                            if (sameRes && m.refreshRate > best) {
+                                best = m.refreshRate
+                            }
+                        }
+                    }
+                    best.coerceIn(60f, 144f)
+                } else {
+                    disp.refreshRate.coerceIn(60f, 144f)
+                }
+            } catch (_: Throwable) {
+                60f
+            }
+        }
+
+        private fun applySurfaceFrameRate(force: Boolean = false) {
+            try {
+                val surface = surfaceHolder?.surface ?: return
+                if (!surface.isValid) return
+                val targetRate = if (effectiveBatterySaver) 30f else maxRefreshRate
+                if (!force && abs(lastAppliedFrameRate - targetRate) < 0.5f) return
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    surface.setFrameRate(
+                        targetRate,
+                        Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                        Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
+                    )
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    surface.setFrameRate(targetRate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+                }
+                lastAppliedFrameRate = targetRate
+            } catch (_: Throwable) {
+                // Keep default pacing on unsupported OEM surfaces
             }
         }
 
@@ -1990,6 +2105,13 @@ class SnowWallpaperService : WallpaperService() {
         private val chairPair24 = floatArrayOf(-2.4f, 2.4f)
         private val chairPair18 = floatArrayOf(-1.8f, 1.8f)
         private val chairPair26 = floatArrayOf(-2.6f, 2.6f)
+        private val chuteTabU = floatArrayOf(-1f, -0.667f, -0.333f, 0f, 0.333f, 0.667f, 1f)
+        private val chuteRearU = floatArrayOf(-0.74f, -0.34f, 0f, 0.34f, 0.74f)
+        private val chuteFrontTabX = FloatArray(7)
+        private val chuteFrontTabY = FloatArray(7)
+        private val chuteSkirtLy = FloatArray(7)
+        private val chuteGoreTop = intArrayOf(0xFF991B1B.toInt(), 0xFFF1F5F9.toInt(), 0xFFEF4444.toInt(), 0xFFDC2626.toInt(), 0xFFE2E8F0.toInt(), 0xFF991B1B.toInt())
+        private val chuteGoreBot = intArrayOf(0xFF7F1D1D.toInt(), 0xFFCBD5E1.toInt(), 0xFFDC2626.toInt(), 0xFFB91C1C.toInt(), 0xFF94A3B8.toInt(), 0xFF6B1117.toInt())
         private val chairTunics = intArrayOf(0xFF235B38.toInt(), 0xFFBE2D2F.toInt(), 0xFF2B6CB0.toInt(), 0xFF6B21A8.toInt(), 0xFFD62839.toInt(), 0xFFD99B26.toInt(), 0xFF4A6B35.toInt(), 0xFF172554.toInt(), 0xFFDB2777.toInt(), 0xFF0F766E.toInt())
         private val chairBelts = intArrayOf(0xFFBE2D2F.toInt(), 0xFF1E6B3E.toInt(), 0xFFD6E8FA.toInt(), 0xFFFFD166.toInt(), 0xFF2E9E5B.toInt(), 0xFF6B4226.toInt(), 0xFF7B4B2A.toInt(), 0xFF93C5FD.toInt(), 0xFF34D399.toInt(), 0xFF78350F.toInt())
         private val chairBuckles = intArrayOf(0xFFFFD166.toInt(), 0xFFFFD166.toInt(), 0xFF7DD3FC.toInt(), 0xFFFFF4B8.toInt(), 0xFFFFD166.toInt(), 0xFFFFF3B0.toInt(), 0xFFE6A024.toInt(), 0xFFFFD166.toInt(), 0xFFFFFFFF.toInt(), 0xFFFBBF24.toInt())
@@ -2009,6 +2131,11 @@ class SnowWallpaperService : WallpaperService() {
         private var snowSplatSize = 1f
         private var draggingElf: ElfActor? = null
         private var draggingElfSnowman: ElfSnowman? = null
+        private var skipSnowmanGaze = false
+        private var useCachedCarriedGaze = false
+        private var cachedCarriedGazeActive = false
+        private var carriedGazeTargetX = 0f
+        private var carriedGazeTargetY = 0f
         private var elfSmDragOffsetX = 0f
         private var elfSmDragOffsetY = 0f
         private var elfSmDragLastX = 0f
@@ -2117,6 +2244,10 @@ class SnowWallpaperService : WallpaperService() {
             loadBackground()
             ensureScene()
             updateTime()
+            maxRefreshRate = detectMaxRefreshRate()
+            nativeFrameDt = 1f / maxRefreshRate
+            lastAppliedFrameRate = -1f
+            applySurfaceFrameRate(true)
         }
 
         override fun onVisibilityChanged(v: Boolean) {
@@ -2125,7 +2256,11 @@ class SnowWallpaperService : WallpaperService() {
             choreographer.removeFrameCallback(frameCb)
             sm.unregisterListener(sensorListener)
             if (v) {
+                maxRefreshRate = detectMaxRefreshRate()
+                nativeFrameDt = 1f / maxRefreshRate
+                smoothDt = nativeFrameDt
                 lastT = 0L
+                lastSaverFrameNs = 0L
                 loadSettings()
                 loadBackground()
                 ensureScene()
@@ -2147,6 +2282,7 @@ class SnowWallpaperService : WallpaperService() {
                 }
                 registerPowerReceiver()
                 refreshPowerState()
+                applySurfaceFrameRate(true)
                 choreographer.postFrameCallback(frameCb)
             } else {
                 unregisterPowerReceiver()
@@ -2260,6 +2396,53 @@ class SnowWallpaperService : WallpaperService() {
                         rollAngle = 0f
                         burst(event.x, event.y)
                         return
+                    }
+                    // Interactive tap on an elf's descending parachute -> realistic puncture, deflation & snow crash!
+                    if (parachuteElves.isNotEmpty()) {
+                        for (i in parachuteElves.size - 1 downTo 0) {
+                            val pe = parachuteElves[i]
+                            if (pe.state != "parachute" || pe.punctured || pe.chuteOpen <= 0.12f) continue
+                            val inflate = min(1f, pe.chuteOpen)
+                            val localCanopyY = (-55f + (1f - inflate) * 20f - 8f) * pe.scale
+                            val cx = pe.x - sin(pe.swayAng) * localCanopyY
+                            val cy = pe.y + cos(pe.swayAng) * localCanopyY
+                            val dx = event.x - cx
+                            val dy = event.y - cy
+                            if (abs(dx) <= max(36f * d, 38f * pe.scale) && abs(dy) <= max(28f * d, 32f * pe.scale)) {
+                                pe.punctured = true
+                                pe.state = "punctured"
+                                pe.stateTimer = 0f
+                                pe.tearProgress = 0.08f
+                                pe.tearU = (dx / max(12f, 30.5f * pe.scale)).coerceIn(-0.78f, 0.78f)
+                                pe.tearSide = if (pe.tearU >= 0f) 1f else -1f
+                                pe.deflateSide = pe.tearSide
+                                pe.airJetTimer = 0f
+                                // Brief air-jet recoil before plummeting
+                                pe.vy = min(pe.vy, 12f * d)
+                                pe.vx += -pe.tearSide * 28f * d
+                                pe.swayVel += pe.tearSide * 5.6f
+                                var k = 0
+                                while (k < 8 && puffs.size < 340) {
+                                    val ang = -PI.toFloat() * 0.5f + (Random.nextFloat() - 0.5f) * 1.3f
+                                    val spd = (26f + Random.nextFloat() * 42f) * d
+                                    puffs.add(
+                                        Puff(
+                                            event.x + (Random.nextFloat() - 0.5f) * 8f * d,
+                                            event.y + (Random.nextFloat() - 0.5f) * 6f * d,
+                                            cos(ang) * spd + pe.tearSide * 14f * d,
+                                            sin(ang) * spd - 12f * d,
+                                            0.45f + Random.nextFloat() * 0.30f,
+                                            (2.2f + Random.nextFloat() * 2.8f) * d,
+                                            k < 3
+                                        )
+                                    )
+                                    k++
+                                }
+                                soundPlayer.playParachuteTear()
+                                vibratePattern(longArrayOf(0L, 22L, 22L, 14L))
+                                return
+                            }
+                        }
                     }
                     // Interactive tap or grab on overhead alpine chairlift seat
                     if (chairliftOn && chairliftChairs.isNotEmpty()) {
@@ -2725,6 +2908,7 @@ class SnowWallpaperService : WallpaperService() {
                                     walkDir = if (anchorPos[0] < w * 0.5f) -1 else 1
                                 )
                                 pe.stateTimer = -0.22f
+                                pe.deflateSide = if (launchDir >= 0f) 1f else -1f
                                 parachuteElves.add(pe)
                                 soundPlayer.playElfGiggle()
                                 vibratePattern(longArrayOf(0L, 28L, 18L, 22L, 18L))
@@ -2803,13 +2987,14 @@ class SnowWallpaperService : WallpaperService() {
                                 snowmanJumpY = 0f
                                 snowmanJumpVy = 0f
                                 val giftTop = giftSurfaceYAt(snowmanX)
-                                if (giftTop != null) {
+                                if (tryMergeMainSnowmanWithElf()) {
+                                    // Merged with elf-built snowman and grew
+                                } else if (giftTop != null) {
                                     snowmanY = giftTop
                                     snowmanIceSlideVx = 0f
                                     snowmanIceSpin = 0f
                                     emitSnowmanPowder(5, 0f)
                                 } else if (
-                                    !tryMergeMainSnowmanWithElf() &&
                                     !trySplashSnowmanInHole(180f * d) &&
                                     !tryMeltSnowmanOnFire()
                                 ) {
@@ -3388,7 +3573,7 @@ class SnowWallpaperService : WallpaperService() {
             eventMode = sp.getInt("event_mode", 0).coerceIn(0, 4)
             eventAutoNye = sp.getBoolean("event_auto_nye", true)
             if (prevEventMode != eventMode) {
-                if (eventMode == 2 || eventMode == 3 || eventMode == 4) {
+                if (eventMode == 2 || eventMode == 4) {
                     nyeDismissed = false
                     nyeLeaveTimer = -1f
                     if (nyeSpectators.isEmpty()) spawnNyeSpectators(false)
@@ -3398,7 +3583,8 @@ class SnowWallpaperService : WallpaperService() {
                         }
                     }
                     galaFireworkTimer = 1.1f
-                } else if (eventMode == 1 && nyePhase == "idle") {
+                } else if ((eventMode == 1 || eventMode == 3) && nyePhase == "idle" && nyeLeaveTimer <= 0f) {
+                    if (eventMode == 3) nyeDismissed = false
                     for (s in nyeSpectators) {
                         s.state = "leaving"
                         s.walkDir = if (s.xRatio < 0.5f) -1f else 1f
@@ -3561,10 +3747,11 @@ class SnowWallpaperService : WallpaperService() {
             if (!snowmanOn || collapsed || standingUp || snowmanSinking || snowmanMelted || snowmanScale < 0.35f) {
                 return false
             }
-            val hitW = 46f * d * snowmanSize * max(1f, snowmanGiantScale * 0.85f)
+            val baseHitW = 46f * d * snowmanSize
             for (i in elfSnowmen.size - 1 downTo 0) {
                 val m = elfSnowmen[i]
                 if (m.endMode != 0 || m.collapsed || m.standingUp) continue
+                val hitW = baseHitW * max(1f, max(snowmanGiantScale, m.giantScale) * 0.85f)
                 if (abs(m.x - snowmanX) <= hitW) {
                     val addedLevels = 1 + m.giantLevel
                     elfSnowmen.removeAt(i)
@@ -3588,9 +3775,10 @@ class SnowWallpaperService : WallpaperService() {
 
         private fun tryMergeElfSnowmanWithOthers(m: ElfSnowman): Boolean {
             if (!snowmanOn || m.endMode != 0 || m.collapsed || m.standingUp) return false
-            val hitW = 46f * d * snowmanSize * max(1f, m.giantScale * 0.85f)
+            val baseHitW = 46f * d * snowmanSize
             if (!collapsed && !standingUp && !snowmanSinking && !snowmanMelted && snowmanScale >= 0.35f) {
-                if (abs(m.x - snowmanX) <= hitW) {
+                val mainHitW = baseHitW * max(1f, max(m.giantScale, snowmanGiantScale) * 0.85f)
+                if (abs(m.x - snowmanX) <= mainHitW) {
                     elfSnowmen.remove(m)
                     val addedLevels = 1 + m.giantLevel
                     snowmanGiantLevel = min(3, snowmanGiantLevel + addedLevels)
@@ -3608,7 +3796,8 @@ class SnowWallpaperService : WallpaperService() {
             for (i in elfSnowmen.size - 1 downTo 0) {
                 val target = elfSnowmen[i]
                 if (target === m || target.endMode != 0 || target.collapsed || target.standingUp) continue
-                if (abs(m.x - target.x) <= hitW) {
+                val targetHitW = baseHitW * max(1f, max(m.giantScale, target.giantScale) * 0.85f)
+                if (abs(m.x - target.x) <= targetHitW) {
                     elfSnowmen.remove(m)
                     val addedLevels = 1 + m.giantLevel
                     target.giantLevel = min(3, target.giantLevel + addedLevels)
@@ -7050,14 +7239,21 @@ class SnowWallpaperService : WallpaperService() {
 
         private fun step(nowNanos: Long) {
             if (w == 0 || h == 0) return
-            val rawDt = if (lastT == 0L) 0.0167f else (nowNanos - lastT) / 1e9f
+            val rawDt = if (lastT == 0L) nativeFrameDt else (nowNanos - lastT) / 1e9f
             lastT = nowNanos
-            if (rawDt > 0f && rawDt < 0.25f) {
+            if (rawDt <= 0f || rawDt >= 0.25f) {
+                smoothDt = nativeFrameDt
+            } else {
                 val clamped = min(0.05f, max(0.001f, rawDt))
-                smoothDt = smoothDt * 0.72f + clamped * 0.28f
-                avgFrameMs = avgFrameMs * 0.9f + min(66f, rawDt * 1000f) * 0.1f
-            } else if (rawDt >= 0.25f) {
-                smoothDt = 0.0167f
+                avgFrameMs = avgFrameMs * 0.85f + min(66f, rawDt * 1000f) * 0.15f
+                val ratio = clamped / max(0.001f, smoothDt)
+                if (ratio > 1.35f || ratio < 0.72f) {
+                    // Fast adapt when LTPO switches refresh rate (e.g. 60Hz <-> 120Hz)
+                    smoothDt = smoothDt * 0.25f + clamped * 0.75f
+                } else {
+                    // Light filter during steady VSync lock for crisp 60/90/120Hz motion
+                    smoothDt = smoothDt * 0.42f + clamped * 0.58f
+                }
             }
             update(smoothDt)
             draw()
@@ -7342,7 +7538,7 @@ class SnowWallpaperService : WallpaperService() {
                     if (snowmanJumpY <= 0f) {
                         val impactVy = abs(snowmanJumpVy)
                         snowmanJumpY = 0f
-                        if (!trySplashSnowmanInHole(impactVy) && !tryMeltSnowmanOnFire()) {
+                        if (!tryMergeMainSnowmanWithElf() && !trySplashSnowmanInHole(impactVy) && !tryMeltSnowmanOnFire()) {
                             val landedOnGift = giftSurfaceYAt(snowmanX) != null
                             if (landedOnGift) {
                                 breakOnLand = false
@@ -9424,7 +9620,16 @@ class SnowWallpaperService : WallpaperService() {
                     sizeChanged = true
                 }
                 val nf = min(1f, nightF)
-                val auroraInterval = if (slowDev) 0.048f else 0.032f
+                // Adapt aurora redraw cadence to display refresh rate (~60fps on 120Hz, ~45fps on 90Hz, ~31fps on 60Hz)
+                val auroraInterval = if (slowDev) {
+                    0.048f
+                } else if (!effectiveBatterySaver && avgFrameMs < 11.8f) {
+                    0.016f
+                } else if (!effectiveBatterySaver && avgFrameMs < 14.5f) {
+                    0.022f
+                } else {
+                    0.032f
+                }
                 val needsRedraw = sizeChanged || lastAuroraT < 0f || lastAuroraColor != auroraColor ||
                     abs(nf - lastAuroraNightF) > 0.015f || (t - lastAuroraT) >= auroraInterval
                 val ab = auroraBmp
@@ -9776,39 +9981,71 @@ class SnowWallpaperService : WallpaperService() {
             }
         }
 
+        private fun updateCarriedGazeTarget(): Boolean {
+            if (useCachedCarriedGaze) return cachedCarriedGazeActive
+            val heldElf = draggingElf
+            if (heldElf != null) {
+                val gY = h - 4f * d - pileAt(heldElf.x)
+                carriedGazeTargetX = heldElf.x
+                carriedGazeTargetY = gY - heldElf.jumpY - 38f * d * heldElf.size
+                return true
+            }
+            if (draggingSnowman) {
+                val sc = snowmanScale * snowmanSize * max(1f, snowmanGiantScale)
+                carriedGazeTargetX = snowmanX
+                carriedGazeTargetY = snowmanY - snowmanJumpY - 52f * d * sc
+                return true
+            }
+            val heldElfSm = draggingElfSnowman
+            if (heldElfSm != null) {
+                val gY = heldElfSm.y ?: (h - 4f * d - pileAt(heldElfSm.x))
+                val sc = snowmanSize * max(1f, heldElfSm.giantScale)
+                carriedGazeTargetX = heldElfSm.x
+                carriedGazeTargetY = gY - heldElfSm.jumpY - 52f * d * sc
+                return true
+            }
+            return false
+        }
+
         private fun drawMainSnowman(c: Canvas) {
             if (snowmanMelted) {
                 drawMeltedSnowmanAccessories(c)
                 return
             }
-            if (!snowmanSinking) {
-                if (abs(snowmanIceSlideVx) > 8f * d) {
-                    val rawSX = cos(snowmanIceSpin)
-                    val sx = if (abs(rawSX) < 0.22f) (if (rawSX < 0f) -0.22f else 0.22f) else rawSX
-                    c.save()
-                    c.translate(snowmanX, snowmanY)
-                    c.rotate((snowmanIceSlideVx / (450f * d)).coerceIn(-0.14f, 0.14f) * 57.29578f)
-                    c.scale(sx, 1f)
-                    c.translate(-snowmanX, -snowmanY)
+            val prevSkipGaze = skipSnowmanGaze
+            if (draggingSnowman) skipSnowmanGaze = true
+            try {
+                if (!snowmanSinking) {
+                    if (abs(snowmanIceSlideVx) > 8f * d) {
+                        val rawSX = cos(snowmanIceSpin)
+                        val sx = if (abs(rawSX) < 0.22f) (if (rawSX < 0f) -0.22f else 0.22f) else rawSX
+                        c.save()
+                        c.translate(snowmanX, snowmanY)
+                        c.rotate((snowmanIceSlideVx / (450f * d)).coerceIn(-0.14f, 0.14f) * 57.29578f)
+                        c.scale(sx, 1f)
+                        c.translate(-snowmanX, -snowmanY)
+                        drawSnowman(c)
+                        c.restore()
+                        return
+                    }
                     drawSnowman(c)
-                    c.restore()
                     return
                 }
+                val p = snowmanSinkP.coerceIn(0f, 1f)
+                val waterY = snowmanY + 4.5f * d
+                val sinkY = p * p * 98f * d * max(0.6f, snowmanSize)
+                val narrow = 1f - p * 0.28f
+                val wobbleDeg = sin(p * 18f) * 9f * (1f - p)
+                c.save()
+                c.clipRect(0f, 0f, w.toFloat(), waterY)
+                c.translate(0f, sinkY)
+                c.rotate(wobbleDeg, snowmanX, snowmanY)
+                c.scale(narrow, 1f, snowmanX, snowmanY)
                 drawSnowman(c)
-                return
+                c.restore()
+            } finally {
+                skipSnowmanGaze = prevSkipGaze
             }
-            val p = snowmanSinkP.coerceIn(0f, 1f)
-            val waterY = snowmanY + 4.5f * d
-            val sinkY = p * p * 98f * d * max(0.6f, snowmanSize)
-            val narrow = 1f - p * 0.28f
-            val wobbleDeg = sin(p * 18f) * 9f * (1f - p)
-            c.save()
-            c.clipRect(0f, 0f, w.toFloat(), waterY)
-            c.translate(0f, sinkY)
-            c.rotate(wobbleDeg, snowmanX, snowmanY)
-            c.scale(narrow, 1f, snowmanX, snowmanY)
-            drawSnowman(c)
-            c.restore()
         }
 
         private fun drawMeltedSnowmanAccessories(c: Canvas) {
@@ -10472,9 +10709,29 @@ class SnowWallpaperService : WallpaperService() {
 
             // Visage (disparait progressivement si casse, reapparait avec la tete)
             if (hReform > 0.04f) {
+                var gazeX = 0f
+                var gazeY = 0f
+                var trackingGaze = false
+                if (!skipSnowmanGaze && !collapsed && !standingUp && q < 0.15f && hReform > 0.25f && updateCarriedGazeTarget()) {
+                    val headWorldX = x + (hcx - x) * sc
+                    val headWorldY = gy + (hcy - gy) * sc
+                    val gdx = carriedGazeTargetX - headWorldX
+                    val gdy = carriedGazeTargetY - headWorldY
+                    val gNorm = max(1f, sqrt(gdx * gdx + gdy * gdy + (48f * d) * (48f * d)))
+                    gazeX = gdx / gNorm
+                    gazeY = gdy / gNorm
+                    trackingGaze = true
+                }
+                val eyeOx = if (trackingGaze) gazeX * 1.35f * d else 0f
+                val eyeOy = if (trackingGaze) gazeY * 1.45f * d else 0f
+
                 c.save()
                 c.translate(hcx, hcy)
                 c.rotate(65f * q)
+                if (trackingGaze) {
+                    c.translate(gazeX * 1.15f * d, gazeY * 0.85f * d)
+                    c.rotate(gazeX * 0.10f * 57.29578f)
+                }
                 val fAlpha = hReform
                 if (style == 3 || style == 1) {
                     paint.color = Color.argb((0.45f * fAlpha * 255f).toInt().coerceIn(0, 255), 244, 114, 134)
@@ -10482,8 +10739,15 @@ class SnowWallpaperService : WallpaperService() {
                     c.drawCircle(4.6f * d, 1.2f * d, 1.6f * d, paint)
                 }
                 paint.color = withAlpha(cDark, (fAlpha * 255f).toInt().coerceIn(0, 255))
-                c.drawCircle(-3.2f * d, -2f * d, 1.2f * d, paint)
-                c.drawCircle(3.2f * d, -2f * d, 1.2f * d, paint)
+                c.drawCircle(-3.2f * d + eyeOx, -2f * d + eyeOy, 1.2f * d, paint)
+                c.drawCircle(3.2f * d + eyeOx, -2f * d + eyeOy, 1.2f * d, paint)
+                if (!showSunglasses) {
+                    val glintOx = if (trackingGaze) gazeX * 0.42f * d else 0.34f * d
+                    val glintOy = if (trackingGaze) gazeY * 0.42f * d else -0.38f * d
+                    paint.color = Color.argb((0.92f * fAlpha * 255f).toInt().coerceIn(0, 255), 255, 255, 255)
+                    c.drawCircle(-3.2f * d + eyeOx + glintOx, -2f * d + eyeOy + glintOy, 0.42f * d, paint)
+                    c.drawCircle(3.2f * d + eyeOx + glintOx, -2f * d + eyeOy + glintOy, 0.42f * d, paint)
+                }
                 if (style == 2) {
                     paint.style = Paint.Style.STROKE
                     paint.strokeWidth = 0.85f * d
@@ -10524,9 +10788,15 @@ class SnowWallpaperService : WallpaperService() {
                         paint.strokeWidth = 1.05f * d
                         paint.color = withAlpha(frameC, (fAlpha * 255f).toInt().coerceIn(0, 255))
                         c.drawRoundRect(rect, 1.3f * d, 1.3f * d, paint)
-                        paint.strokeWidth = 0.75f * d
-                        paint.color = Color.argb((0.78f * fAlpha * 255f).toInt().coerceIn(0, 255), 255, 255, 255)
-                        c.drawLine(lx - 1.5f * d, -3.2f * d, lx - 0.1f * d, -1.4f * d, paint)
+                        if (trackingGaze) {
+                            paint.style = Paint.Style.FILL
+                            paint.color = Color.argb((0.86f * fAlpha * 255f).toInt().coerceIn(0, 255), 255, 255, 255)
+                            c.drawCircle(lx + gazeX * 1.1f * d, -2.2f * d + gazeY * 0.65f * d, 0.62f * d, paint)
+                        } else {
+                            paint.strokeWidth = 0.75f * d
+                            paint.color = Color.argb((0.78f * fAlpha * 255f).toInt().coerceIn(0, 255), 255, 255, 255)
+                            c.drawLine(lx - 1.5f * d, -3.2f * d, lx - 0.1f * d, -1.4f * d, paint)
+                        }
                     }
                     paint.style = Paint.Style.FILL
                 }
@@ -13994,8 +14264,15 @@ class SnowWallpaperService : WallpaperService() {
                 val savedCollapsed = collapsed
                 val savedStyle = snowmanStyle
                 val savedScale = snowmanScale
+                val savedSkipGaze = skipSnowmanGaze
+                val savedUseCached = useCachedCarriedGaze
+                val savedCachedActive = cachedCarriedGazeActive
+                val realHasGaze = updateCarriedGazeTarget()
                 val bounce = if (bp < 0.94f) sin(((bp - 0.88f) / 0.06f) * PI.toFloat()) * 0.04f else 0f
                 try {
+                    useCachedCarriedGaze = true
+                    cachedCarriedGazeActive = realHasGaze
+                    skipSnowmanGaze = false
                     snowmanX = spotX
                     snowmanY = spotGy
                     snowmanJumpY = bounce * 35f * d
@@ -14018,6 +14295,9 @@ class SnowWallpaperService : WallpaperService() {
                     collapsed = savedCollapsed
                     snowmanStyle = savedStyle
                     snowmanScale = savedScale
+                    skipSnowmanGaze = savedSkipGaze
+                    useCachedCarriedGaze = savedUseCached
+                    cachedCarriedGazeActive = savedCachedActive
                 }
                 return
             }
@@ -14118,8 +14398,27 @@ class SnowWallpaperService : WallpaperService() {
                 val cp = min(1f, (bp - 0.76f) / 0.04f)
                 paint.color = Color.rgb(30, 36, 48)
                 if (cp > 0.15f) {
-                    c.drawCircle(abx - 1.7f, aHeadY - 1.0f, 0.8f, paint)
-                    c.drawCircle(abx + 1.7f, aHeadY - 1.0f, 0.8f, paint)
+                    val hasBuildGaze = updateCarriedGazeTarget()
+                    var bgx = 0f
+                    var bgy = 0f
+                    if (hasBuildGaze) {
+                        val headWorldY = spotGy + standHy * sc
+                        val bdx = carriedGazeTargetX - spotX
+                        val bdy = carriedGazeTargetY - headWorldY
+                        val bNorm = max(1f, sqrt(bdx * bdx + bdy * bdy + (48f * d) * (48f * d)))
+                        bgx = (bdx / bNorm) * workDir
+                        bgy = bdy / bNorm
+                    }
+                    val bOx = if (hasBuildGaze) bgx * 0.82f else 0f
+                    val bOy = if (hasBuildGaze) bgy * 0.88f else 0f
+                    c.drawCircle(abx - 1.7f + bOx, aHeadY - 1.0f + bOy, 0.8f, paint)
+                    c.drawCircle(abx + 1.7f + bOx, aHeadY - 1.0f + bOy, 0.8f, paint)
+                    val gOx = if (hasBuildGaze) bgx * 0.25f else 0.22f * workDir
+                    val gOy = if (hasBuildGaze) bgy * 0.25f else -0.24f
+                    paint.color = Color.argb(235, 255, 255, 255)
+                    c.drawCircle(abx - 1.7f + bOx + gOx, aHeadY - 1.0f + bOy + gOy, 0.26f, paint)
+                    c.drawCircle(abx + 1.7f + bOx + gOx, aHeadY - 1.0f + bOy + gOy, 0.26f, paint)
+                    paint.color = Color.rgb(30, 36, 48)
                 }
                 if (cp > 0.45f) {
                     for (si in -2..2) {
@@ -14308,7 +14607,13 @@ class SnowWallpaperService : WallpaperService() {
                 val savedSize = snowmanSize
                 val savedGiantScale = snowmanGiantScale
                 val savedStressCrack = snowmanStressCrack
+                val savedSkipGaze = skipSnowmanGaze
+                val savedUseCached = useCachedCarriedGaze
+                val savedCachedActive = cachedCarriedGazeActive
+                val realHasGaze = updateCarriedGazeTarget()
                 try {
+                    useCachedCarriedGaze = true
+                    cachedCarriedGazeActive = realHasGaze
                     for (m in elfSnowmen) {
                         val gy = this.h - 4f * d - pileAt(m.x)
                         snowmanX = m.x
@@ -14322,6 +14627,7 @@ class SnowWallpaperService : WallpaperService() {
                         snowmanSize = savedSize
                         snowmanGiantScale = max(1f, m.giantScale)
                         snowmanStressCrack = m.stressCrack
+                        skipSnowmanGaze = m === draggingElfSnowman
 
                         when (m.endMode) {
                             1 -> {
@@ -14482,6 +14788,9 @@ class SnowWallpaperService : WallpaperService() {
                     snowmanSize = savedSize
                     snowmanGiantScale = savedGiantScale
                     snowmanStressCrack = savedStressCrack
+                    skipSnowmanGaze = savedSkipGaze
+                    useCachedCarriedGaze = savedUseCached
+                    cachedCarriedGazeActive = savedCachedActive
                 }
             }
             paint.colorFilter = null
@@ -15001,6 +15310,7 @@ class SnowWallpaperService : WallpaperService() {
                 c.restore()
             }
 
+            val hasCarriedGazeTarget = updateCarriedGazeTarget()
             for (e in elves) {
                 val eIdx = e.style.coerceIn(0, 9)
                 val cTunic = eTunics[eIdx]
@@ -15390,6 +15700,31 @@ class SnowWallpaperService : WallpaperService() {
                 val hipDrop = if (isSledSeated) 10.6f else crouch * 9.5f
                 val kneeForward = if (isSledSeated) 8.2f else crouch * 6.8f
                 val torsoPivotY = -13f + hipDrop
+                val isWatchingCarried = hasCarriedGazeTarget && !e.dragging && e !== draggingElf && iceReact != "freeze" && iceReact != "dizzy"
+                var carriedDx = 0f
+                var carriedDy = 0f
+                var carriedGazeX = 0f
+                var carriedGazeY = 0f
+                var renderDir = e.dir
+                if (isWatchingCarried) {
+                    carriedDx = carriedGazeTargetX - e.x
+                    carriedDy = carriedGazeTargetY - (gy - 43f * d * e.size)
+                    val cNorm = max(1f, sqrt(carriedDx * carriedDx + carriedDy * carriedDy + (46f * d) * (46f * d)))
+                    carriedGazeX = carriedDx / cNorm
+                    carriedGazeY = carriedDy / cNorm
+                    val canTurn = !running && !skating && !isSkiing && !isSled && !isBattling && !pushing && !fishing && !rolling && !throwing && abs(carriedDx) > 12f * d
+                    if (canTurn) renderDir = if (carriedDx >= 0f) 1f else -1f
+                    lookY = carriedGazeY
+                    if (!isSkiing && !skating && !isSled && !running) {
+                        lean = (lean + carriedGazeY * 0.26f).coerceIn(-0.35f, 0.85f)
+                    }
+                }
+                val effLookDir = if (isSledSeated) {
+                    val pax = if (e.sledRole == "passenger") e else (elves.firstOrNull { it.mode == 7 && it.sledRole == "passenger" } ?: e)
+                    pax.dir
+                } else renderDir
+                val localLookX = if (isWatchingCarried) carriedGazeX * effLookDir else 0f
+
                 val bodyPitch = when {
                     isSledSeated -> (if (sledCheer) -0.18f else if (e.sledRole == "puller") 0.14f else -0.06f) + sin(t * 9f + sp) * 0.03f
                     isLeapingSled -> 0.28f
@@ -15432,7 +15767,7 @@ class SnowWallpaperService : WallpaperService() {
                         val cv = cos(e.skateSpinPhase)
                         if (abs(cv) < 0.22f) (if (cv < 0f) -0.22f else 0.22f) else cv
                     } else 1f
-                    c.scale(e.size * d * e.dir * spinSX, e.size * d)
+                    c.scale(e.size * d * renderDir * spinSX, e.size * d)
                     if (isSkiing && e.skiJumpSq > 0.05f) {
                         val sq = e.skiJumpSq * 0.16f
                         c.scale(1f + sq, 1f - sq)
@@ -15845,7 +16180,17 @@ class SnowWallpaperService : WallpaperService() {
                 paint.color = Color.argb(115, 244, 114, 134)
                 c.drawCircle(-4.6f, -40.2f, 1.65f, paint); c.drawCircle(4.6f, -40.2f, 1.65f, paint)
 
-                // Yeux avec regard vers le bas (lookY) + clignement
+                // Yeux avec regard directionnel (lookY + suivi du lutin/bonhomme porte) + clignement
+                val rawGazeX = if (isWatchingCarried) localLookX * 0.62f else 0.2f + lookY * 0.2f
+                val rawGazeY = if (isWatchingCarried) lookY * 0.62f else lookY * 0.55f
+                val gazeMag = sqrt(rawGazeX * rawGazeX + rawGazeY * rawGazeY)
+                val clampScale = if (isWatchingCarried && gazeMag > 0.6f) 0.6f / gazeMag else 1f
+                val pOx = rawGazeX * clampScale
+                val pOy = rawGazeY * clampScale
+                val glintOx = if (isWatchingCarried) pOx * 0.72f + 0.14f else 0.55f
+                val glintOy = if (isWatchingCarried) pOy * 0.72f - 0.18f else -0.4f + lookY * 0.35f
+                val browShift = if (isWatchingCarried) (lookY * 0.85f).coerceIn(-1.05f, 0.45f) else 0f
+
                 for (ex in floatArrayOf(-2.4f, 2.8f)) {
                     if (blink > 0.5f) {
                         paint.style = Paint.Style.STROKE; paint.strokeWidth = 1.1f; paint.color = Color.rgb(37, 42, 49)
@@ -15854,14 +16199,14 @@ class SnowWallpaperService : WallpaperService() {
                         paint.style = Paint.Style.FILL
                     } else {
                         paint.color = Color.WHITE; c.drawCircle(ex, -43.1f, 1.55f, paint)
-                        paint.color = Color.rgb(30, 36, 46); c.drawCircle(ex + 0.2f + lookY * 0.2f, -43.1f + lookY * 0.55f, 1.05f, paint)
-                        paint.color = Color.WHITE; c.drawCircle(ex + 0.55f, -43.5f + lookY * 0.35f, 0.45f, paint)
+                        paint.color = Color.rgb(30, 36, 46); c.drawCircle(ex + pOx, -43.1f + pOy, 1.05f, paint)
+                        paint.color = Color.WHITE; c.drawCircle(ex + glintOx, -43.1f + glintOy, 0.45f, paint)
                     }
                 }
 
                 paint.style = Paint.Style.STROKE; paint.strokeCap = Paint.Cap.ROUND; paint.strokeWidth = 1.05f; paint.color = cHair
-                path.reset(); path.moveTo(-4.0f, -45.2f); path.quadTo(-2.4f, -46.0f, -1.1f, -45.1f)
-                path.moveTo(1.3f, -45.1f); path.quadTo(2.8f, -46.1f, 4.3f, -45.0f)
+                path.reset(); path.moveTo(-4.0f, -45.2f + browShift); path.quadTo(-2.4f, -46.0f + browShift, -1.1f, -45.1f + browShift)
+                path.moveTo(1.3f, -45.1f + browShift); path.quadTo(2.8f, -46.1f + browShift, 4.3f, -45.0f + browShift)
                 c.drawPath(path, paint)
 
                 paint.style = Paint.Style.FILL; paint.color = Color.rgb(240, 113, 126); c.drawCircle(0.4f, -41.1f, 1.15f, paint)
@@ -17621,7 +17966,8 @@ class SnowWallpaperService : WallpaperService() {
                     snowCap = if (frosted) 1f else if (isGondola) 0.72f else 0.45f,
                     kind = if (isGondola) "gondola" else "chair",
                     cabinColor = cabinColors[cabPalIdx],
-                    cabinStripe = cabinStripes[cabPalIdx]
+                    cabinStripe = cabinStripes[cabPalIdx],
+                    partyMode = isGondola && Random.nextFloat() < 0.25f
                 )
             )
         }
@@ -17682,6 +18028,7 @@ class SnowWallpaperService : WallpaperService() {
                 walkDir = if (dr.x < w * 0.5f) -1 else 1
             )
             peNew.glidePhase = Random.nextFloat() * PI.toFloat() * 2f
+            peNew.deflateSide = if (dr.vx >= 0f) 1f else -1f
             parachuteElves.add(peNew)
             soundPlayer.playElfGiggle()
             vibratePattern(longArrayOf(0L, 24L, 22L, 16L))
@@ -17859,10 +18206,15 @@ class SnowWallpaperService : WallpaperService() {
                         pe.x += pe.vx * dt
                         pe.y += pe.vy * dt
                         pe.swayAng = sin(t * 10f + pe.rider.phase) * 0.25f
-                        if ((pe.stateTimer >= 0.42f && pe.vy >= -25f * d) || (pe.vy > 0f && gy - pe.y < 110f * d)) {
+                        if ((pe.stateTimer >= 0.42f && pe.vy >= -25f * d) || (pe.vy > 0f && gy - pe.y < 118f * d)) {
                             pe.state = "parachute"
                             pe.stateTimer = 0f
-                            pe.vy = min(pe.vy, 68f * d)
+                            // Crisp deployment shock: canopy begins pinched and snaps outward
+                            pe.chuteOpen = 0.08f
+                            pe.chuteVel = 4.6f
+                            pe.chuteDeflate = 0f
+                            pe.deflateSide = if (pe.vx >= 0f) 1f else -1f
+                            pe.vy = min(pe.vy, 38f * d)
                             var k = 0
                             while (k < 10 && parachuteStars.size < 90) {
                                 val ang = (k / 10f) * PI.toFloat() * 2f + Random.nextFloat() * 0.4f
@@ -17870,12 +18222,12 @@ class SnowWallpaperService : WallpaperService() {
                                 parachuteStars.add(
                                     ParachuteStar(
                                         pe.x,
-                                        pe.y - 26f * pe.scale,
+                                        pe.y - 48f * pe.scale,
                                         cos(ang) * spd,
                                         sin(ang) * spd - 14f * d,
-                                        (2.8f + Random.nextFloat() * 2.2f) * d,
+                                        (2.6f + Random.nextFloat() * 2.0f) * d,
                                         starColors[k % starColors.size],
-                                        0.9f + Random.nextFloat() * 0.5f,
+                                        0.85f + Random.nextFloat() * 0.45f,
                                         Random.nextFloat() * PI.toFloat() * 2f
                                     )
                                 )
@@ -17885,45 +18237,134 @@ class SnowWallpaperService : WallpaperService() {
                         }
                     }
                     "parachute" -> {
-                        pe.chuteOpen += (1f - pe.chuteOpen) * min(1f, dt * 8.5f)
-                        val wind = snowGust * 0.35f + sin(t * 1.4f + pe.rider.phase) * 14f * d
-                        pe.vx += (wind - pe.vx) * min(1f, dt * 1.8f)
-                        val targetVy = (52f + sin(t * 2.6f + pe.rider.phase) * 7f) * d
-                        pe.vy += (targetVy - pe.vy) * min(1f, dt * 3.8f)
-                        pe.x = (pe.x + pe.vx * dt).coerceIn(22f * d, max(23f * d, w.toFloat() - 22f * d))
+                        // Underdamped spring-damper inflation with realistic billowing overshoot
+                        pe.chuteVel += ((1f - pe.chuteOpen) * 52f - pe.chuteVel * 7.4f) * dt
+                        pe.chuteOpen = (pe.chuteOpen + pe.chuteVel * dt).coerceIn(0.04f, 1.22f)
+                        pe.chuteDeflate = max(0f, pe.chuteDeflate - dt * 4f)
+                        val wind = snowGust * 0.38f + sin(t * 1.35f + pe.rider.phase) * 16f * d
+                        pe.vx += (wind - pe.vx) * min(1f, dt * 1.9f)
+                        val openFactor = min(1f, pe.chuteOpen)
+                        val targetVy = (48f + (1f - openFactor) * 95f + sin(t * 2.4f + pe.rider.phase) * 6.5f) * d
+                        pe.vy += (targetVy - pe.vy) * min(1f, dt * (3.6f + openFactor * 1.4f))
+                        pe.x = (pe.x + pe.vx * dt).coerceIn(28f * d, max(29f * d, w.toFloat() - 28f * d))
                         pe.y += pe.vy * dt
-                        pe.swayVel += (-9.5f * pe.swayAng - 2.0f * pe.swayVel + (pe.vx / (42f * d)) * 0.45f + sin(t * 2.2f + pe.rider.phase) * 0.25f) * dt
-                        pe.swayAng = (pe.swayAng + pe.swayVel * dt).coerceIn(-0.42f, 0.42f)
+                        // Damped pendulum swing driven by horizontal airflow & wind gusts
+                        pe.swayVel += (-10.2f * pe.swayAng - 2.15f * pe.swayVel + (pe.vx / (40f * d)) * 0.5f + sin(t * 2.0f + pe.rider.phase) * 0.24f) * dt
+                        pe.swayAng = (pe.swayAng + pe.swayVel * dt).coerceIn(-0.44f, 0.44f)
 
                         pe.starTimer -= dt
                         if (pe.starTimer <= 0f && parachuteStars.size < 90) {
-                            pe.starTimer = 0.08f + Random.nextFloat() * 0.05f
+                            pe.starTimer = 0.09f + Random.nextFloat() * 0.06f
                             parachuteStars.add(
                                 ParachuteStar(
-                                    pe.x + (Random.nextFloat() - 0.5f) * 28f * pe.scale,
-                                    pe.y - (26f + Random.nextFloat() * 14f) * pe.scale,
-                                    -pe.vx * 0.2f + (Random.nextFloat() - 0.5f) * 18f * d,
-                                    (-12f - Random.nextFloat() * 18f) * d,
-                                    (2.2f + Random.nextFloat() * 2.3f) * d,
+                                    pe.x + (Random.nextFloat() - 0.5f) * 44f * pe.scale,
+                                    pe.y - (52f + Random.nextFloat() * 14f) * pe.scale,
+                                    -pe.vx * 0.22f + (Random.nextFloat() - 0.5f) * 16f * d,
+                                    (-14f - Random.nextFloat() * 18f) * d,
+                                    (2.0f + Random.nextFloat() * 2.0f) * d,
                                     starColors[Random.nextInt(starColors.size)],
-                                    0.95f + Random.nextFloat() * 0.55f,
+                                    0.9f + Random.nextFloat() * 0.5f,
                                     Random.nextFloat() * PI.toFloat() * 2f
                                 )
                             )
                         }
                     }
+                    "punctured" -> {
+                        // Realistic damaged canopy: gradual rip, controlled "falling-leaf" S-curve pendulum glide
+                        pe.tearProgress = min(1f, pe.tearProgress + dt * 0.95f)
+                        pe.chuteOpen = max(0.62f, pe.chuteOpen - dt * 0.12f)
+                        pe.chuteDeflate = min(0.48f, pe.chuteDeflate + dt * 0.16f)
+
+                        val swingFreq = 2.75f + pe.tearProgress * 0.85f
+                        val swingWave = sin(pe.stateTimer * swingFreq + pe.rider.phase)
+                        val swingSlope = cos(pe.stateTimer * swingFreq + pe.rider.phase)
+
+                        // Steady, realistic sink rate that softens slightly at the apex of each side-slip
+                        val airCatch = abs(swingSlope)
+                        val targetVy = (86f + pe.tearProgress * 44f - airCatch * 28f) * d
+                        pe.vy += (targetVy - pe.vy) * min(1f, dt * 3.8f)
+
+                        // Graceful zig-zag S-gliding with a subtle net drift toward the torn side
+                        val glideAmp = (74f + pe.tearProgress * 22f) * d
+                        val drift = pe.tearSide * (22f + pe.tearProgress * 14f) * d + snowGust * 0.28f
+                        val targetVx = drift + swingWave * glideAmp
+                        pe.vx += (targetVx - pe.vx) * min(1f, dt * 3.0f)
+                        pe.x = (pe.x + pe.vx * dt).coerceIn(28f * d, max(29f * d, w.toFloat() - 28f * d))
+                        pe.y += pe.vy * dt
+
+                        // Elf stays upright with realistic damped pendulum banking (±33° max)
+                        val targetAng = (-(pe.vx / (92f * d)) * 0.42f + pe.tearSide * 0.12f).coerceIn(-0.58f, 0.58f)
+                        pe.swayVel += ((targetAng - pe.swayAng) * 16f - pe.swayVel * 4.4f) * dt
+                        pe.swayAng = (pe.swayAng + pe.swayVel * dt).coerceIn(-0.62f, 0.62f)
+
+                        // Subtle mist of escaping air drifting upward from the tear hole
+                        pe.airJetTimer -= dt
+                        if (pe.airJetTimer <= 0f && puffs.size < 340) {
+                            pe.airJetTimer = 0.055f
+                            val localHoleX = pe.tearU * (30.5f * (1f - pe.tearProgress * 0.45f)) * pe.scale
+                            val localHoleY = (-58f + pe.tearProgress * 6f) * pe.scale
+                            val cosA = cos(pe.swayAng)
+                            val sinA = sin(pe.swayAng)
+                            val holeX = pe.x + cosA * localHoleX - sinA * localHoleY
+                            val holeY = pe.y + sinA * localHoleX + cosA * localHoleY
+                            puffs.add(
+                                Puff(
+                                    holeX,
+                                    holeY,
+                                    -pe.vx * 0.28f + pe.tearSide * (14f + Random.nextFloat() * 14f) * d,
+                                    (-32f - Random.nextFloat() * 20f) * d,
+                                    0.46f + Random.nextFloat() * 0.24f,
+                                    (1.7f + Random.nextFloat() * 1.9f) * d,
+                                    false
+                                )
+                            )
+                        }
+                    }
+                    "crashed" -> {
+                        // Realistic off-balance landing: short forward snow skid decelerating with powder spray
+                        pe.vx *= max(0f, 1f - dt * 4.2f)
+                        pe.x = (pe.x + pe.vx * dt).coerceIn(24f * d, max(25f * d, w.toFloat() - 24f * d))
+                        pe.y = gy
+                        val tNorm = min(1f, pe.stateTimer / 1.05f)
+                        val targetDeflate = tNorm * tNorm * (3f - 2f * tNorm)
+                        pe.chuteDeflate = min(1f, max(pe.chuteDeflate, targetDeflate))
+                        pe.chuteVel = 0f
+
+                        if (pe.stateTimer < 0.55f && abs(pe.vx) > 12f * d && Random.nextFloat() < dt * 24f) {
+                            val backDir = if (pe.vx >= 0f) 1f else -1f
+                            emitSnowBurstAt(pe.x - backDir * 5f * pe.scale, gy + 3f * d, 2, 54f * d)
+                        }
+                        if (pe.stateTimer > 0.88f) {
+                            pe.chuteOpen = max(0f, pe.chuteOpen - dt * 1.85f)
+                            pe.swayAng *= max(0f, 1f - dt * 7.5f)
+                        }
+                        if (pe.stateTimer >= 1.55f) {
+                            pe.state = "walk"
+                            pe.stateTimer = 0f
+                            pe.dir = pe.walkDir
+                            pe.swayAng = 0f
+                        }
+                    }
                     "landed" -> {
                         pe.y = gy
-                        pe.chuteOpen = max(0f, pe.chuteOpen - dt * 2.2f)
-                        pe.swayAng *= max(0f, 1f - dt * 8f)
-                        if (pe.stateTimer >= 0.95f) {
+                        // Slow, gentle air-drain settling onto the snow (smoothstep eases down softly at the end)
+                        val tNorm = min(1f, pe.stateTimer / 1.15f)
+                        val targetDeflate = tNorm * tNorm * (3f - 2f * tNorm)
+                        pe.chuteDeflate = min(1f, max(pe.chuteDeflate, targetDeflate))
+                        pe.chuteVel = 0f
+                        if (pe.stateTimer > 0.92f) {
+                            pe.chuteOpen = max(0f, pe.chuteOpen - dt * 1.8f)
+                        }
+                        pe.swayAng *= max(0f, 1f - dt * 8.5f)
+                        if (pe.stateTimer >= 1.28f) {
                             pe.state = "walk"
                             pe.stateTimer = 0f
                             pe.dir = pe.walkDir
                         }
                     }
                     else -> {
-                        pe.chuteOpen = max(0f, pe.chuteOpen - dt * 4f)
+                        pe.chuteOpen = max(0f, pe.chuteOpen - dt * 2.6f)
+                        pe.chuteDeflate = min(1f, pe.chuteDeflate + dt * 1.4f)
                         val isBoard = pe.rider.gear == "snowboard"
                         pe.glidePhase += dt * (if (isBoard) 4.4f else 4.6f)
                         val pushPulse = max(0f, sin(pe.glidePhase))
@@ -17973,14 +18414,29 @@ class SnowWallpaperService : WallpaperService() {
                     }
                 }
 
-                if ((pe.state == "fall" || pe.state == "parachute") && pe.y >= gy) {
+                if ((pe.state == "fall" || pe.state == "parachute" || pe.state == "punctured") && pe.y >= gy) {
+                    val wasPunctured = pe.state == "punctured"
                     pe.y = gy
                     pe.vy = 0f
-                    pe.state = "landed"
                     pe.stateTimer = 0f
-                    emitSnowBurstAt(pe.x, gy + 2f * d, 10, 58f * d)
-                    emitFunPopups(pe.x, gy - 26f * pe.scale, 4, true)
-                    vibratePattern(longArrayOf(0L, 16L))
+                    if (wasPunctured) {
+                        pe.state = "crashed"
+                        // Keep glide momentum for a natural forward snow skid & tip-over onto the side
+                        val skidDir = if (abs(pe.vx) > 8f * d) (if (pe.vx >= 0f) 1f else -1f) else pe.tearSide
+                        pe.vx = skidDir * max(58f * d, abs(pe.vx) * 0.95f)
+                        pe.swayAng = skidDir * 0.85f
+                        pe.swayVel = 0f
+                        pe.deflateSide = pe.tearSide
+                        emitSnowBurstAt(pe.x, gy + 2f * d, 18, 92f * d)
+                        soundPlayer.playSnowThump(false)
+                        vibratePattern(longArrayOf(0L, 22L, 18L))
+                    } else {
+                        pe.state = "landed"
+                        pe.deflateSide = if (snowGust > 6f * d) 1f else if (snowGust < -6f * d) -1f else if (pe.vx >= 0f) 1f else -1f
+                        emitSnowBurstAt(pe.x, gy + 2f * d, 12, 62f * d)
+                        emitFunPopups(pe.x, gy - 26f * pe.scale, 4, true)
+                        vibratePattern(longArrayOf(0L, 16L))
+                    }
                 }
             }
 
@@ -18121,9 +18577,28 @@ class SnowWallpaperService : WallpaperService() {
                     val winTop = 21.0f
                     val winBot = 36.2f
 
+                    val isParty = ch.partyMode
+                    val discoPalette = intArrayOf(
+                        0xFFFF2E93.toInt(),
+                        0xFF00F0FF.toInt(),
+                        0xFFA855F7.toInt(),
+                        0xFFFFE600.toInt(),
+                        0xFF38BDF8.toInt(),
+                        0xFF4ADE80.toInt()
+                    )
+                    val colorStep = t * 2.8f + ch.seed
+                    val cIdxA = ((colorStep.toInt() % discoPalette.size) + discoPalette.size) % discoPalette.size
+                    val cIdxB = (cIdxA + 2) % discoPalette.size
+                    val cIdxC = (cIdxA + 4) % discoPalette.size
+                    val discoColA = discoPalette[cIdxA]
+                    val discoColB = discoPalette[cIdxB]
+                    val discoColC = discoPalette[cIdxC]
+                    val beat = 0.5f + 0.5f * sin(t * 10.5f + ch.seed)
+                    val beatBounce = if (isParty) -abs(sin(t * 9.5f + ch.seed)) * 0.9f else 0f
+
                     c.save()
                     c.translate(ch.x, cableY)
-                    c.rotate(swing * 57.29578f)
+                    c.rotate((swing + if (isParty) sin(t * 7.5f + ch.seed) * 0.025f else 0f) * 57.29578f)
                     c.scale(chScale, chScale)
 
                     // Dual-roller heavy alpine grip clamp
@@ -18150,8 +18625,10 @@ class SnowWallpaperService : WallpaperService() {
                     paint.strokeWidth = 1.0f
                     c.drawLine(0.8f, 2.2f, 0.8f, 9.5f, paint)
 
-                    // Warm golden ambient glow softly radiating around the cozy gondola at night
-                    if (nightF > 0.35f && goldBmp != null) {
+                    if (isParty) c.translate(0f, beatBounce)
+
+                    // Ambient glow radiating around normal cabins at night (party cabins keep disco light strictly inside the 3 windows!)
+                    if (!isParty && nightF > 0.35f && goldBmp != null) {
                         glowBmpPaint.xfermode = null
                         glowBmpPaint.colorFilter = null
                         glowBmpPaint.alpha = (min(0.68f, nightF * 0.56f) * 255f).toInt().coerceIn(0, 255)
@@ -18160,7 +18637,7 @@ class SnowWallpaperService : WallpaperService() {
                         glowBmpPaint.alpha = 255
                     }
 
-                    // Roof mount plate & cozy amber roof beacon
+                    // Roof mount plate & realistic beacon
                     paint.style = Paint.Style.FILL
                     paint.color = 0xFF1E293B.toInt()
                     rect.set(-9f, cabTop - 2.6f, 9f, cabTop + 1.0f)
@@ -18181,37 +18658,96 @@ class SnowWallpaperService : WallpaperService() {
                     paint.strokeWidth = 2.6f
                     c.drawLine(rackX - dir * 3.1f, 25f, rackX - dir * 3.1f, 44f, paint)
 
-                    // Rounded retro-modern alpine cabin capsule
+                    // Rounded retro-modern alpine cabin capsule (always realistic exterior color)
                     paint.style = Paint.Style.FILL
                     paint.color = ch.cabinColor
                     rect.set(-cabW * 0.5f, cabTop, cabW * 0.5f, cabBot)
                     c.drawRoundRect(rect, 9.5f, 9.5f, paint)
 
-                    // Cozy illuminated interior window cavity
-                    val topCol = if (nightF > 0.35f) 0xFFFFF3C4.toInt() else 0xFFE0F2FE.toInt()
-                    val botCol = if (nightF > 0.35f) 0xFFF59E0B.toInt() else 0xFFFEF3C7.toInt()
-                    paint.shader = LinearGradient(0f, winTop, 0f, winBot, topCol, botCol, Shader.TileMode.CLAMP)
+                    // Interior window cavity (nightclub neon backdrop OR cozy warm golden interior)
+                    if (isParty) {
+                        paint.shader = LinearGradient(
+                            0f, winTop, 0f, winBot,
+                            intArrayOf(0xFF120526.toInt(), discoColB, discoColA),
+                            floatArrayOf(0f, 0.55f, 1f),
+                            Shader.TileMode.CLAMP
+                        )
+                    } else {
+                        val topCol = if (nightF > 0.35f) 0xFFFFF3C4.toInt() else 0xFFE0F2FE.toInt()
+                        val botCol = if (nightF > 0.35f) 0xFFF59E0B.toInt() else 0xFFFEF3C7.toInt()
+                        paint.shader = LinearGradient(0f, winTop, 0f, winBot, topCol, botCol, Shader.TileMode.CLAMP)
+                    }
                     rect.set(-cabW * 0.44f, winTop, cabW * 0.44f, winBot)
                     c.drawRoundRect(rect, 5.2f, 5.2f, paint)
                     paint.shader = null
 
-                    // Clip elves inside the panoramic cabin glass
+                    // Clip interior effects & elves inside the panoramic cabin glass
                     c.save()
                     path.reset()
                     rect.set(-cabW * 0.44f, winTop, cabW * 0.44f, winBot)
                     path.addRoundRect(rect, 5.2f, 5.2f, Path.Direction.CW)
                     c.clipPath(path)
 
+                    if (isParty) {
+                        paint.style = Paint.Style.FILL
+                        val glassX0 = -cabW * 0.44f
+                        val glassW = cabW * 0.88f
+                        val paneW = glassW / 3f
+                        for (pi in 0..2) {
+                            val flash = 0.5f + 0.5f * sin(t * (8.5f + pi * 1.9f) + pi * 2.0f + ch.seed)
+                            val paneCol = when (pi) {
+                                0 -> discoColA
+                                1 -> discoColB
+                                else -> discoColC
+                            }
+                            paint.color = withAlpha(paneCol, ((0.52f + flash * 0.40f) * 255f).toInt().coerceIn(0, 255))
+                            c.drawRect(glassX0 + pi * paneW, winTop, glassX0 + (pi + 1) * paneW + 0.4f, winBot, paint)
+                        }
+                        paint.color = Color.argb(108, 11, 3, 24)
+                        c.drawRect(-cabW * 0.46f, winTop, cabW * 0.46f, winBot, paint)
+
+                        val dbY = winTop + 3.8f
+                        for (bi in 0..2) {
+                            val sweep = sin(t * (3.4f + bi * 0.9f) + bi * 2.1f + ch.seed) * (cabW * 0.46f)
+                            val beamCol = when (bi) {
+                                0 -> discoColA
+                                1 -> discoColB
+                                else -> discoColC
+                            }
+                            paint.color = withAlpha(beamCol, ((0.38f + beat * 0.22f) * 255f).toInt().coerceIn(0, 255))
+                            path.reset()
+                            path.moveTo(0f, dbY)
+                            path.lineTo(sweep - 5.5f, winBot + 1f)
+                            path.lineTo(sweep + 5.5f, winBot + 1f)
+                            path.close()
+                            c.drawPath(path, paint)
+                        }
+                        for (di in 0..5) {
+                            val bx = sin(t * (2.1f + di * 0.45f) + di * 1.7f + ch.seed) * (cabW * 0.36f)
+                            val by = winTop + 2.8f + ((di * 3.1f + t * 4.2f) % (winBot - winTop - 3.5f))
+                            val ba = ((0.5f + 0.4f * sin(t * 9f + di * 2.3f)) * 255f).toInt().coerceIn(0, 255)
+                            paint.color = withAlpha(discoPalette[(cIdxA + di) % discoPalette.size], ba)
+                            c.drawCircle(bx, by, 1.05f, paint)
+                        }
+                    }
+
                     for (idx in ch.riders.indices) {
                         val rider = ch.riders[idx]
                         if (draggingChairRider?.rider === rider) continue
                         val si = rider.style.coerceIn(0, 9)
                         val rx = chairRiderSlotX(ch, idx)
-                        val laughing = ch.laughTimer > 0f || rider.attitude == "laugh" || rider.reliefTimer > 0f
-                        val bob = sin(t * (if (laughing) 12f else 3.2f) + rider.phase + idx) * (if (laughing) 1.1f else 0.45f)
+                        val laughing = isParty || ch.laughTimer > 0f || rider.attitude == "laugh" || rider.reliefTimer > 0f
+                        val danceSway = if (isParty) sin(t * 6.8f + rider.phase + idx * 1.7f) * 0.22f else 0f
+                        val bob = if (isParty) {
+                            abs(sin(t * 10.2f + rider.phase + idx * 1.25f)) * 2.8f
+                        } else {
+                            abs(sin(t * (if (laughing) 12f else 3.2f) + rider.phase + idx) * (if (laughing) 1.1f else 0.45f))
+                        }
+                        val danceShiftX = if (isParty) sin(t * 6.8f + rider.phase + idx * 1.7f) * 1.35f else 0f
 
                         c.save()
-                        c.translate(rx, winBot + 5.8f - abs(bob))
+                        c.translate(rx + danceShiftX, winBot + 5.8f - bob)
+                        if (isParty) c.rotate(danceSway * 57.29578f)
                         c.scale(0.76f, 0.76f)
 
                         // Cozy shoulders & scarf visible inside glass
@@ -18223,7 +18759,24 @@ class SnowWallpaperService : WallpaperService() {
                         rect.set(-5.0f, -11.4f, 5.0f, -8.6f)
                         c.drawRoundRect(rect, 1.3f, 1.3f, paint)
 
-                        if (rider.attitude == "wave" || ch.laughTimer > 0f) {
+                        if (isParty) {
+                            for (armSide in chairSides) {
+                                val sgn = armSide.toFloat()
+                                val pump = sin(t * 10.8f + rider.phase + idx * 1.4f + (if (armSide < 0) 0f else PI.toFloat())) * 0.55f
+                                c.save()
+                                c.translate(sgn * 4.8f, -9.2f)
+                                c.rotate(sgn * (2.25f + pump) * 57.29578f)
+                                paint.style = Paint.Style.STROKE
+                                paint.strokeCap = Paint.Cap.ROUND
+                                paint.color = eTunics[si]
+                                paint.strokeWidth = 2.6f
+                                c.drawLine(0f, 0f, 0f, 6.4f, paint)
+                                paint.style = Paint.Style.FILL
+                                paint.color = discoPalette[(cIdxA + idx + (if (armSide > 0) 1 else 0)) % discoPalette.size]
+                                c.drawCircle(0f, 6.8f, 1.75f, paint)
+                                c.restore()
+                            }
+                        } else if (rider.attitude == "wave" || ch.laughTimer > 0f) {
                             val wAng = sin(t * 14f + idx) * 0.45f
                             c.save()
                             c.translate(dir * 4.8f, -9.2f)
@@ -18280,7 +18833,7 @@ class SnowWallpaperService : WallpaperService() {
                         c.drawArc(rect, 22f, 136f, false, paint)
 
                         // Pointed winter hat + fluffy fur brim + pom-pom
-                        val pomSw = sin(t * 6.0f + rider.phase) * 1.1f
+                        val pomSw = sin(t * (if (isParty) 12.0f else 6.0f) + rider.phase) * (if (isParty) 2.1f else 1.1f)
                         paint.style = Paint.Style.FILL
                         paint.color = eHats[si]
                         path.reset()
@@ -18299,13 +18852,74 @@ class SnowWallpaperService : WallpaperService() {
                         val gY = if (rider.gogglesUp) -20.0f else -15.7f
                         rect.set(-4.4f, gY - 1.9f, 4.4f, gY + 1.7f)
                         paint.style = Paint.Style.FILL
-                        paint.color = rider.goggleColor
+                        paint.color = if (isParty) discoColC else rider.goggleColor
                         c.drawRoundRect(rect, 1.5f, 1.5f, paint)
                         paint.style = Paint.Style.STROKE
                         paint.color = 0xFF0F172A.toInt()
                         paint.strokeWidth = 1.05f
                         c.drawRoundRect(rect, 1.5f, 1.5f, paint)
                         c.restore()
+                    }
+
+                    // Spinning Mirror Disco Ball hanging from the ceiling inside the nightclub gondola
+                    if (isParty) {
+                        val dbY = winTop + 3.9f
+                        val dbR = 2.95f
+                        paint.style = Paint.Style.STROKE
+                        paint.color = 0xFFCBD5E1.toInt()
+                        paint.strokeWidth = 0.7f
+                        c.drawLine(0f, winTop - 0.5f, 0f, dbY - dbR + 0.2f, paint)
+
+                        c.save()
+                        path.reset()
+                        path.addCircle(0f, dbY, dbR, Path.Direction.CW)
+                        c.clipPath(path)
+                        paint.style = Paint.Style.FILL
+                        paint.color = 0xFF475569.toInt()
+                        c.drawRect(-dbR, dbY - dbR, dbR, dbY + dbR, paint)
+                        val spinShift = (t * 3.8f + ch.seed) % 1.4f
+                        val tileW = 1.4f
+                        val tileH = 1.3f
+                        val tickFloor = floor(t * 5.5f)
+                        for (row in -2..2) {
+                            for (col in -3..3) {
+                                val tx = col * tileW + spinShift - 0.7f
+                                val ty = dbY + row * tileH - 0.65f
+                                val hVal = abs(sin(row * 12.7f + col * 5.3f + tickFloor))
+                                paint.color = when {
+                                    hVal > 0.72f -> Color.WHITE
+                                    hVal > 0.42f -> discoPalette[(cIdxA + row + col + 12) % discoPalette.size]
+                                    else -> 0xFF94A3B8.toInt()
+                                }
+                                c.drawRect(tx, ty, tx + tileW - 0.2f, ty + tileH - 0.2f, paint)
+                            }
+                        }
+                        c.restore()
+
+                        paint.style = Paint.Style.STROKE
+                        paint.color = Color.argb(200, 255, 255, 255)
+                        paint.strokeWidth = 0.45f
+                        c.drawCircle(0f, dbY, dbR, paint)
+                        if (beat > 0.45f) {
+                            val gx = cos(t * 8f + ch.seed) * 1.4f
+                            val gy = dbY - 1.1f
+                            val sr = 1.6f + beat * 1.1f
+                            paint.color = Color.WHITE
+                            paint.strokeWidth = 0.65f
+                            c.drawLine(gx - sr, gy, gx + sr, gy, paint)
+                            c.drawLine(gx, gy - sr, gx, gy + sr, paint)
+                        }
+
+                        // Pulsing neon mini-equalizer bar strip along bottom sill
+                        paint.style = Paint.Style.FILL
+                        val eqCount = 9
+                        val eqW = (cabW * 0.76f) / eqCount
+                        for (ei in 0 until eqCount) {
+                            val eh = 0.9f + abs(sin(t * 11f + ei * 1.1f + ch.seed)) * 2.2f
+                            paint.color = withAlpha(discoPalette[(cIdxA + ei) % discoPalette.size], 192)
+                            val ex0 = -cabW * 0.38f + ei * eqW + 0.3f
+                            c.drawRect(ex0, winBot - eh, ex0 + eqW - 0.6f, winBot, paint)
+                        }
                     }
                     c.restore()
 
@@ -18320,21 +18934,27 @@ class SnowWallpaperService : WallpaperService() {
                     path.close()
                     c.drawPath(path, paint)
 
-                    // Thin metallic window mullions & center sliding door seam
+                    // Realistic dark metallic window frame & mullions (3 clean windows on party gondolas!)
                     paint.style = Paint.Style.STROKE
-                    paint.color = Color.argb(184, 30, 41, 59)
+                    paint.color = Color.argb(199, 30, 41, 59)
                     paint.strokeWidth = 1.25f
                     rect.set(-cabW * 0.44f, winTop, cabW * 0.44f, winBot)
                     c.drawRoundRect(rect, 5.2f, 5.2f, paint)
-                    paint.color = Color.argb(140, 15, 23, 42)
-                    paint.strokeWidth = 1.0f
-                    c.drawLine(0f, winTop, 0f, cabBot - 1f, paint)
-                    if (ch.riders.size >= 3) {
-                        c.drawLine(-cabW * 0.16f, winTop, -cabW * 0.16f, winBot, paint)
-                        c.drawLine(cabW * 0.16f, winTop, cabW * 0.16f, winBot, paint)
+                    paint.color = Color.argb(184, 15, 23, 42)
+                    paint.strokeWidth = 1.1f
+                    if (isParty) {
+                        val mulOffset = (cabW * 0.88f) / 6f
+                        c.drawLine(-mulOffset, winTop, -mulOffset, winBot, paint)
+                        c.drawLine(mulOffset, winTop, mulOffset, winBot, paint)
+                    } else {
+                        c.drawLine(0f, winTop, 0f, cabBot - 1f, paint)
+                        if (ch.riders.size >= 3) {
+                            c.drawLine(-cabW * 0.16f, winTop, -cabW * 0.16f, winBot, paint)
+                            c.drawLine(cabW * 0.16f, winTop, cabW * 0.16f, winBot, paint)
+                        }
                     }
 
-                    // Festive cream waist stripe & glossy roof highlight
+                    // Realistic waist stripe & glossy roof highlight
                     paint.style = Paint.Style.FILL
                     paint.color = ch.cabinStripe
                     c.drawRect(-cabW * 0.5f + 0.5f, winBot + 2.2f, cabW * 0.5f - 0.5f, winBot + 4.8f, paint)
@@ -18733,22 +19353,64 @@ class SnowWallpaperService : WallpaperService() {
                 }
             }
 
-            // 7. Elves falling, parachuting, then skiing with poles OR carving on snowboards!
+            // 7. Elves falling, parachuting, puncturing/crashing, then skiing with poles OR carving on snowboards!
             for (pe in parachuteElves) {
-                val onGround = pe.state == "landed" || pe.state == "walk"
-                val slopeTilt = if (onGround) {
+                val isCrashed = pe.state == "crashed"
+                val onGround = pe.state == "landed" || pe.state == "walk" || isCrashed
+                val gy = h - 4f * d - pileAt(pe.x) - 6f * pe.scale
+                val groundDist = max(0f, gy - pe.y)
+                val slopeTilt = if (isCrashed) {
+                    val wiggle = if (pe.stateTimer > 0.95f && pe.stateTimer < 1.38f) {
+                        sin(pe.stateTimer * 36f) * 0.16f
+                    } else 0f
+                    pe.swayAng + wiggle
+                } else if (onGround) {
                     val yL = pileAt(pe.x - 10f * d)
                     val yR = pileAt(pe.x + 10f * d)
                     atan2(yL - yR, 20f * d).coerceIn(-0.28f, 0.28f)
                 } else {
                     pe.swayAng
                 }
+                // Altitude ground shadow directly on snow while descending
+                if (!onGround && groundDist < 280f * d) {
+                    val shadowT = max(0f, 1f - groundDist / (280f * d))
+                    val shadAlpha = (0.04f + shadowT * 0.20f) * (0.4f + min(1f, pe.chuteOpen) * 0.6f)
+                    val shadRx = (10f + min(1f, pe.chuteOpen) * 18f) * pe.scale * (0.55f + shadowT * 0.55f)
+                    val shadRy = (2.0f + shadowT * 2.2f) * pe.scale
+                    paint.style = Paint.Style.FILL
+                    paint.color = Color.argb((shadAlpha * 255f).toInt().coerceIn(0, 255), 15, 23, 42)
+                    rect.set(pe.x - shadRx, gy + 6.2f * pe.scale - shadRy, pe.x + shadRx, gy + 6.2f * pe.scale + shadRy)
+                    c.drawOval(rect, paint)
+                }
+                val canopyLag = if (pe.state == "parachute" || pe.state == "punctured") {
+                    (-pe.swayVel * 0.065f - (pe.vx / (85f * d)) * 0.12f).coerceIn(-0.26f, 0.26f)
+                } else 0f
+                val landCrouch = if (pe.state == "landed" && pe.stateTimer < 0.34f) {
+                    sin((pe.stateTimer / 0.34f) * PI.toFloat()) * 2.4f
+                } else 0f
+                val buryOffset = if (isCrashed) {
+                    (1f - ((pe.stateTimer - 0.72f) / 0.45f).coerceIn(0f, 1f)) * 3.0f * pe.scale
+                } else 0f
                 drawDetachedChairElf(
-                    c, pe.rider, pe.x, pe.y, pe.dir, pe.scale, slopeTilt,
-                    pe.state == "fall", pe.chuteOpen, onGround,
+                    c, pe.rider, pe.x, pe.y + buryOffset, pe.dir, pe.scale, slopeTilt,
+                    pe.state == "fall" || pe.state == "punctured", pe.chuteOpen, onGround,
                     eTunics, eBelts, eBuckles, eHats, eTrims, eBoots, eSkins, eScarves, goldBmp,
-                    pe.state == "walk", pe.glidePhase
+                    pe.state == "walk", pe.glidePhase,
+                    pe.chuteDeflate, pe.deflateSide, canopyLag, landCrouch, groundDist / max(0.1f, pe.scale),
+                    pe.punctured, pe.tearU, pe.tearProgress
                 )
+                // Soft disturbed snow furrow around the sliding elf (no cartoon stars)
+                if (isCrashed && pe.stateTimer < 1.45f) {
+                    val cAlpha = (if (pe.stateTimer < 0.9f) 1f else max(0f, 1f - (pe.stateTimer - 0.9f) / 0.55f)) * 0.85f
+                    paint.style = Paint.Style.FILL
+                    paint.color = Color.argb((cAlpha * 0.28f * 255f).toInt().coerceIn(0, 255), 148, 163, 184)
+                    rect.set(pe.x - 15f * pe.scale, gy + 5.8f * pe.scale - 2.8f * pe.scale, pe.x + 15f * pe.scale, gy + 5.8f * pe.scale + 2.8f * pe.scale)
+                    c.drawOval(rect, paint)
+                    val sDir = if (pe.vx != 0f) (if (pe.vx > 0f) 1f else -1f) else pe.tearSide
+                    paint.color = Color.argb((cAlpha * 255f).toInt().coerceIn(0, 255), 241, 245, 249)
+                    rect.set(pe.x + sDir * 6f * pe.scale - 9f * pe.scale, gy + 5.2f * pe.scale - 3.2f * pe.scale, pe.x + sDir * 6f * pe.scale + 9f * pe.scale, gy + 5.2f * pe.scale + 3.2f * pe.scale)
+                    c.drawOval(rect, paint)
+                }
             }
 
             paint.colorFilter = savedFilter
@@ -18798,11 +19460,20 @@ class SnowWallpaperService : WallpaperService() {
             eScarves: IntArray,
             goldBmp: Bitmap?,
             isGliding: Boolean = false,
-            glidePhase: Float = 0f
+            glidePhase: Float = 0f,
+            chuteDeflate: Float = 0f,
+            deflateSide: Float = 1f,
+            canopyLag: Float = 0f,
+            landCrouch: Float = 0f,
+            groundDistLocal: Float = 999f,
+            punctured: Boolean = false,
+            tearU: Float = 0f,
+            tearProgress: Float = 0f
         ) {
             val si = rider.style.coerceIn(0, 9)
             val dSign = if (dir >= 0) 1f else -1f
             val isBoard = rider.gear == "snowboard"
+            val ripT = if (punctured) tearProgress.coerceIn(0f, 1f) else 0f
 
             val pushSin = if (isGliding) sin(glidePhase) else 0f
             val pushCos = if (isGliding) cos(glidePhase) else 0f
@@ -18811,76 +19482,347 @@ class SnowWallpaperService : WallpaperService() {
                 if (isBoard) dSign * (0.06f + sin(glidePhase * 0.9f) * 0.08f)
                 else dSign * (if (isGliding) 0.12f + pushForce * 0.14f else 0.04f)
             } else 0f
-            val bodyBob = if (onGround && isGliding) {
+            val bodyBob = (if (onGround && isGliding) {
                 if (isBoard) abs(sin(glidePhase * 0.9f)) * 1.4f else pushForce * 1.8f
-            } else 0f
+            } else 0f) + landCrouch
 
             c.save()
             c.translate(x, y)
             c.rotate(tiltAng * 57.29578f)
             c.scale(sc, sc)
 
-            // 1. Mini red Christmas umbrella / parachute
-            if (chuteOpen > 0.04f) {
-                val open = min(1.08f, chuteOpen)
-                val canopyY = -36f
-                val canopyR = 20f * open
-                val canopyH = 13f * open
+            val showChute = chuteOpen > 0.04f
+            val deflate = chuteDeflate.coerceIn(0f, 1f)
+            val handDrop = deflate * 5.2f
+            val handLX = -6.8f + deflateSide * deflate * 1.8f
+            val handRX = 6.8f + deflateSide * deflate * 1.8f
+            val handLY = -16.8f + handDrop + bodyBob * 0.6f
+            val handRY = -16.8f + handDrop + bodyBob * 0.6f
 
-                paint.style = Paint.Style.STROKE
-                paint.color = 0xFF78350F.toInt()
-                paint.strokeWidth = 1.6f
-                paint.strokeCap = Paint.Cap.ROUND
-                c.drawLine(0f, -10f, 0f, canopyY - canopyH - 2f, paint)
+            // 1. Realistic multi-gore festive parachute canopy, vent, cavity, rigging & airflow wisps
+            if (showChute) {
+                val open = min(1.22f, chuteOpen)
+                val inflate = min(1f, open)
+                // Calm damping reaches exact 0 on the snow so fabric, ribs & torn shreds come smoothly to rest
+                val calm = (1f - deflate) * (1f - deflate)
+                val isSettling = deflate > 0.01f
+                val breath = 1f + sin(t * (if (punctured) 20f else 4.8f) + rider.phase) * (0.024f + ripT * 0.045f) * inflate * calm
+                val ripNarrow = 1f - ripT * 0.54f
+                val widthScale = if (isSettling) {
+                    max(0.85f, inflate).pow(0.72f) * (1f + deflate * 0.05f) * ripNarrow
+                } else {
+                    inflate.pow(0.72f) * (if (open > 1f) 1f + (open - 1f) * 0.85f else 1f) * ripNarrow
+                }
+                val elong = 1f + (1f - inflate) * 0.42f * (1f - deflate) + ripT * 0.24f * (1f - deflate)
+                val canopyR = 30.5f * widthScale * breath
+                val canopyH = max(2.8f, 19.2f * (if (isSettling) 1f else min(1.14f, open)) * elong * (2f - breath) * (1f - deflate * 0.82f))
+                // Gentle resting placement just behind the elf — never jumps sideways or dives underground during fade
+                val canopyX = deflateSide * deflate * 11f + canopyLag * 12f * calm
+                val canopyY = -55f + (1f - inflate) * 20f * (1f - deflate) - ripT * 4.5f * calm + deflate * 58.2f
+                val canopyTilt = canopyLag * calm + deflateSide * deflate * 0.14f
+                val cosT = cos(canopyTilt)
+                val sinT = sin(canopyTilt)
+                val rimAlpha = if (isSettling) {
+                    ((chuteOpen - 0.04f) / 0.58f).coerceIn(0f, 1f)
+                } else {
+                    ((chuteOpen - 0.04f) / 0.18f).coerceIn(0f, 1f)
+                }
 
+                // Compute 7 curved anchor points along scalloped front skirt
+                for (k in 0 until 7) {
+                    val u = chuteTabU[k]
+                    val arch = (1f - u * u) * 3.0f * (1f - deflate * 0.85f)
+                    val ripIndent = if (punctured) max(0f, 1f - abs(u - tearU) * 2.2f) * ripT * -6.5f * (1f - deflate * 0.72f) else 0f
+                    val flutter = sin(t * (if (punctured) 26f else 12.5f) + rider.phase + k * 1.12f) * (0.95f + ripT * 3.2f) * inflate * calm
+                    val lx = u * canopyR
+                    val ly = arch + flutter + ripIndent
+                    chuteSkirtLy[k] = ly
+                    chuteFrontTabX[k] = canopyX + lx * cosT - ly * sinT
+                    chuteFrontTabY[k] = canopyY + lx * sinT + ly * cosT
+                }
+
+                // Soft warm night rim glow behind canopy
                 if (nightF > 0.35f && goldBmp != null) {
                     glowBmpPaint.xfermode = null
                     glowBmpPaint.colorFilter = null
-                    glowBmpPaint.alpha = (nightF * 0.42f * open * 255f).toInt().coerceIn(0, 255)
-                    rect.set(-26f, canopyY - canopyH - 20f, 26f, canopyY - canopyH + 32f)
+                    glowBmpPaint.alpha = (nightF * 0.32f * rimAlpha * (1f - deflate * 0.55f) * 255f).toInt().coerceIn(0, 255)
+                    rect.set(canopyX - canopyR * 1.35f, canopyY - canopyH - 22f, canopyX + canopyR * 1.35f, canopyY + 32f)
                     c.drawBitmap(goldBmp, null, rect, glowBmpPaint)
                     glowBmpPaint.alpha = 255
                 }
 
-                paint.style = Paint.Style.FILL
-                paint.color = 0xFFDC2626.toInt()
-                path.reset()
-                path.moveTo(-canopyR, canopyY)
-                path.quadTo(-canopyR * 0.85f, canopyY - canopyH * 1.15f, 0f, canopyY - canopyH)
-                path.quadTo(canopyR * 0.85f, canopyY - canopyH * 1.15f, canopyR, canopyY)
-                for (s in 3 downTo 0) {
-                    val x1 = -canopyR + (s + 0.5f) * (canopyR * 0.5f)
-                    val x0 = -canopyR + s * (canopyR * 0.5f)
-                    path.quadTo(x1, canopyY - 3.6f * open, x0, canopyY)
+                // Delicate upward airflow slipstream wisps curving past canopy edges
+                if (deflate < 0.35f && inflate > 0.35f) {
+                    val wispA = ((1f - deflate / 0.35f) * 0.28f * rimAlpha * 255f).toInt().coerceIn(0, 255)
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeCap = Paint.Cap.ROUND
+                    paint.strokeWidth = 0.85f
+                    paint.color = Color.argb(wispA, 241, 245, 249)
+                    for (side in chairSides) {
+                        val drift = ((t * 2.4f + rider.phase * 0.7f + (if (side > 0) 0.5f else 0f)) % 1f + 1f) % 1f
+                        val wy0 = canopyY + 12f - drift * 18f
+                        val wx0 = canopyX + side * (canopyR + 2.5f + sin(drift * PI.toFloat()) * 3.5f)
+                        path.reset()
+                        path.moveTo(wx0, wy0 + 7f)
+                        path.quadTo(wx0 + side * 1.8f, wy0 - 1f, wx0 - side * 2.2f, wy0 - 10f)
+                        c.drawPath(path, paint)
+                    }
                 }
-                path.close()
-                c.drawPath(path, paint)
 
-                paint.color = 0xFFF8FAFC.toInt()
+                // Rear suspension lines behind dark inner cavity
+                val rearA = ((if (nightF > 0.4f) 0.42f else 0.48f) * rimAlpha * 255f).toInt().coerceIn(0, 255)
+                paint.style = Paint.Style.STROKE
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeWidth = 0.65f
+                paint.color = Color.argb(rearA, 203, 213, 225)
                 path.reset()
-                path.moveTo(-canopyR * 0.48f, canopyY - 1.2f * open)
-                path.quadTo(-canopyR * 0.36f, canopyY - canopyH * 0.9f, 0f, canopyY - canopyH)
-                path.quadTo(canopyR * 0.36f, canopyY - canopyH * 0.9f, canopyR * 0.48f, canopyY - 1.2f * open)
-                path.quadTo(0f, canopyY - 4.2f * open, -canopyR * 0.48f, canopyY - 1.2f * open)
-                path.close()
+                for (k in 0 until 5) {
+                    val u = chuteRearU[k]
+                    val lrx = u * canopyR * 0.94f
+                    val lry = -2.8f * inflate * (1f - deflate * 0.8f)
+                    val rx = canopyX + lrx * cosT - lry * sinT
+                    val ry = canopyY + lrx * sinT + lry * cosT
+                    val hx = if (k < 2) handLX else if (k > 2) handRX else if (u < 0f) handLX else handRX
+                    val hy = if (k < 2) handLY else if (k > 2) handRY else handLY
+                    val bow = (1f - inflate) * 5.0f * (1f - deflate) * (if (u < 0f) -1f else 1f) + deflate * 2.6f * deflateSide
+                    path.moveTo(rx, ry)
+                    path.quadTo((rx + hx) * 0.5f + bow * 0.6f, (ry + hy) * 0.5f + deflate * 3.0f, hx, hy)
+                }
                 c.drawPath(path, paint)
 
-                paint.style = Paint.Style.STROKE
-                paint.color = 0xFFFBBF24.toInt()
-                paint.strokeWidth = 1.0f
-                c.drawLine(-canopyR, canopyY, canopyR, canopyY, paint)
-                paint.style = Paint.Style.FILL
-                paint.color = 0xFFFDE68A.toInt()
-                c.drawCircle(0f, canopyY - canopyH - 2.4f, 2.0f, paint)
+                // Canopy local dome geometry
+                c.save()
+                c.translate(canopyX, canopyY)
+                c.rotate(canopyTilt * 57.29578f)
 
-                paint.style = Paint.Style.STROKE
-                paint.color = 0xFFFBBF24.toInt()
-                paint.strokeWidth = 0.85f
-                for (side in chairSides) {
-                    val rw = sin(t * 9f + side + rider.phase) * 2.5f
+                val alphaInt = (rimAlpha * 255f).toInt().coerceIn(0, 255)
+
+                // Recessed dark concave inner cavity for 3D dome volume
+                if (deflate < 0.92f) {
+                    val cavRy = max(1.4f, (4.8f * inflate + 0.6f) * (1f - deflate * 0.65f))
+                    paint.style = Paint.Style.FILL
+                    paint.color = Color.argb(alphaInt, 82, 14, 18)
+                    rect.set(-canopyR * 0.985f, 0.4f * (1f - deflate) - cavRy, canopyR * 0.985f, 0.4f * (1f - deflate) + cavRy)
+                    c.drawOval(rect, paint)
+                    // Deeper center shadow pocket
+                    paint.color = Color.argb((rimAlpha * 170f).toInt().coerceIn(0, 255), 45, 10, 15)
+                    rect.set(-canopyR * 0.72f, -cavRy * 0.65f, canopyR * 0.72f, cavRy * 0.65f)
+                    c.drawOval(rect, paint)
+
+                    // Faint interior radial seam ribs
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = 0.6f
+                    paint.color = Color.argb((rimAlpha * 41f).toInt().coerceIn(0, 255), 255, 240, 220)
+                    for (k in 1 until 6) {
+                        val u = chuteTabU[k]
+                        path.reset()
+                        path.moveTo(u * canopyR * 0.9f, -0.4f)
+                        path.quadTo(u * canopyR * 0.42f, -cavRy * 0.88f, 0f, -cavRy * 0.95f)
+                        c.drawPath(path, paint)
+                    }
+                }
+
+                // 6 volumetric curved gores radiating from apex vent to scalloped skirt rim
+                val apexW = max(1.8f, canopyR * 0.14f)
+                val apexY = -canopyH
+                val scallopRise = 3.2f * inflate * (1f - deflate * 0.72f)
+                paint.style = Paint.Style.FILL
+                for (g in 0 until 6) {
+                    val u0 = chuteTabU[g]
+                    val u1 = chuteTabU[g + 1]
+                    val x0 = u0 * canopyR
+                    val y0 = chuteSkirtLy[g]
+                    val x1 = u1 * canopyR
+                    val y1 = chuteSkirtLy[g + 1]
+                    val ax0 = u0 * apexW
+                    val ax1 = u1 * apexW
+                    val c0x = x0 * 0.92f
+                    val c0y = apexY + (y0 - apexY) * 0.16f
+                    val c1x = x1 * 0.92f
+                    val c1y = apexY + (y1 - apexY) * 0.16f
+                    val midX = (x0 + x1) * 0.5f
+                    val midY = (y0 + y1) * 0.5f - scallopRise
+
+                    // Zero-allocation dual-tone gore fill (base shaded + sunlit upper puff)
+                    val botCol = chuteGoreBot[g]
+                    val topCol = chuteGoreTop[g]
+                    paint.color = Color.argb(alphaInt, Color.red(botCol), Color.green(botCol), Color.blue(botCol))
                     path.reset()
-                    path.moveTo(side * canopyR * 0.82f, canopyY)
-                    path.quadTo(side * canopyR * 0.82f + rw, canopyY + 6f, side * canopyR * 0.72f - rw, canopyY + 12f)
+                    path.moveTo(ax0, apexY)
+                    path.quadTo(c0x, c0y, x0, y0)
+                    path.quadTo(midX, midY, x1, y1)
+                    path.quadTo(c1x, c1y, ax1, apexY)
+                    path.close()
+                    c.drawPath(path, paint)
+
+                    // Upper sunlit panel band for crisp cylindrical shading without Shader allocations
+                    paint.color = Color.argb((rimAlpha * 215f).toInt().coerceIn(0, 255), Color.red(topCol), Color.green(topCol), Color.blue(topCol))
+                    path.reset()
+                    path.moveTo(ax0, apexY)
+                    path.quadTo(c0x * 0.94f, apexY + (y0 - apexY) * 0.16f, x0 * 0.86f, apexY + (y0 - apexY) * 0.62f)
+                    path.quadTo(midX * 0.86f, apexY + canopyH * 0.52f, x1 * 0.86f, apexY + (y1 - apexY) * 0.62f)
+                    path.quadTo(c1x * 0.94f, apexY + (y1 - apexY) * 0.16f, ax1, apexY)
+                    path.close()
+                    c.drawPath(path, paint)
+
+                    if (g in 1..3 && deflate < 0.7f) {
+                        val sheenA = ((if (g == 2) 0.16f else 0.10f) * (1f - deflate) * rimAlpha * 255f).toInt().coerceIn(0, 255)
+                        paint.color = Color.argb(sheenA, 255, 255, 255)
+                        path.reset()
+                        path.moveTo(ax0, apexY + 0.6f)
+                        path.quadTo(c0x * 0.94f, c0y, midX * 0.92f, (y0 + y1) * 0.5f - scallopRise * 0.85f)
+                        path.quadTo((ax0 + ax1) * 0.5f, apexY + canopyH * 0.34f, ax0, apexY + 0.6f)
+                        path.close()
+                        c.drawPath(path, paint)
+                    }
+                }
+
+                // Stitched vertical radial seam ribs + highlight thread
+                paint.style = Paint.Style.STROKE
+                for (k in 1 until 6) {
+                    val u = chuteTabU[k]
+                    val xk = u * canopyR
+                    val yk = chuteSkirtLy[k]
+                    val axk = u * apexW
+                    val cxk = xk * 0.92f
+                    val cyk = apexY + (yk - apexY) * 0.16f
+                    paint.strokeWidth = 0.72f
+                    paint.color = Color.argb((rimAlpha * 97f).toInt().coerceIn(0, 255), 69, 10, 10)
+                    path.reset()
+                    path.moveTo(axk, apexY)
+                    path.quadTo(cxk, cyk, xk, yk)
+                    c.drawPath(path, paint)
+
+                    paint.strokeWidth = 0.38f
+                    paint.color = Color.argb((rimAlpha * 107f).toInt().coerceIn(0, 255), 254, 243, 199)
+                    path.reset()
+                    path.moveTo(axk + 0.4f, apexY)
+                    path.quadTo(cxk + 0.5f, cyk, xk + 0.45f, yk)
+                    c.drawPath(path, paint)
+                }
+
+                // Soft directional specular highlight crescent on top-left dome
+                if (deflate < 0.85f) {
+                    val hlA = ((if (nightF > 0.45f) 0.16f else 0.22f) * (1f - deflate * 0.8f) * rimAlpha * 255f).toInt().coerceIn(0, 255)
+                    paint.style = Paint.Style.FILL
+                    paint.color = Color.argb(hlA, 255, 255, 255)
+                    c.save()
+                    c.translate(-canopyR * 0.28f, apexY + canopyH * 0.34f)
+                    c.rotate(-19.5f)
+                    rect.set(-canopyR * 0.26f, -canopyH * 0.13f, canopyR * 0.26f, canopyH * 0.13f)
+                    c.drawOval(rect, paint)
+                    c.restore()
+                }
+
+                // Reinforced scalloped gold-stitched hem tape along lower skirt rim
+                paint.style = Paint.Style.STROKE
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeWidth = 1.05f
+                paint.color = Color.argb(alphaInt, 245, 158, 11)
+                path.reset()
+                path.moveTo(chuteTabU[0] * canopyR, chuteSkirtLy[0])
+                for (g in 0 until 6) {
+                    val x0 = chuteTabU[g] * canopyR
+                    val y0 = chuteSkirtLy[g]
+                    val x1 = chuteTabU[g + 1] * canopyR
+                    val y1 = chuteSkirtLy[g + 1]
+                    path.quadTo((x0 + x1) * 0.5f, (y0 + y1) * 0.5f - scallopRise, x1, y1)
+                }
+                c.drawPath(path, paint)
+
+                // Reinforced apex vent (stabilizer air hole) & top bridle ring
+                val ventRx = apexW * 1.05f
+                val ventRy = max(1.0f, 2.0f * (1f - deflate * 0.5f))
+                rect.set(-ventRx, apexY + 0.4f - ventRy, ventRx, apexY + 0.4f + ventRy)
+                paint.style = Paint.Style.FILL
+                paint.color = Color.argb(alphaInt, 59, 7, 18)
+                c.drawOval(rect, paint)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 0.85f
+                paint.color = Color.argb(alphaInt, 253, 230, 138)
+                c.drawOval(rect, paint)
+                paint.style = Paint.Style.FILL
+                paint.color = Color.argb(alphaInt, 251, 191, 36)
+                c.drawCircle(0f, apexY - 1.3f * (1f - deflate * 0.5f), 1.3f, paint)
+
+                // Tiny black webbing tabs at each suspension line attachment
+                paint.color = Color.argb(alphaInt, 30, 41, 59)
+                for (k in 0 until 7) {
+                    c.drawCircle(chuteTabU[k] * canopyR, chuteSkirtLy[k] + 0.3f, 0.9f, paint)
+                }
+
+                // Jagged visible puncture rip cavity + frayed ripstop teeth + fluttering torn nylon ribbons!
+                if (punctured) {
+                    val hx = tearU * canopyR * 0.78f
+                    val hy = -canopyH * 0.46f
+                    val hW = (3.4f + ripT * 5.2f) * (1f - deflate * 0.35f)
+                    val hH = (2.6f + ripT * 4.4f) * (1f - deflate * 0.45f)
+                    path.reset()
+                    path.moveTo(hx - hW, hy + hH * 0.15f)
+                    path.lineTo(hx - hW * 0.42f, hy - hH * 0.85f)
+                    path.lineTo(hx + hW * 0.08f, hy - hH * 0.38f)
+                    path.lineTo(hx + hW * 0.56f, hy - hH)
+                    path.lineTo(hx + hW, hy + hH * 0.10f)
+                    path.lineTo(hx + hW * 0.45f, hy + hH * 0.82f)
+                    path.lineTo(hx - hW * 0.18f, hy + hH * 0.46f)
+                    path.lineTo(hx - hW * 0.62f, hy + hH * 0.95f)
+                    path.close()
+                    paint.style = Paint.Style.FILL
+                    paint.color = Color.argb(alphaInt, 31, 6, 9)
+                    c.drawPath(path, paint)
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = 0.75f
+                    paint.color = Color.argb(alphaInt, 254, 243, 199)
+                    c.drawPath(path, paint)
+
+                    // 3 frayed fabric shreds settle calmly onto the collapsed canopy
+                    paint.strokeCap = Paint.Cap.ROUND
+                    for (rsi in 0 until 3) {
+                        val sx0 = hx + (rsi - 1) * hW * 0.45f
+                        val sy0 = hy - hH * 0.35f
+                        val whip = sin(t * 30f + rsi * 2.1f + rider.phase) * (2.6f + ripT * 3.2f) * calm
+                        val len = (5.2f + ripT * 6.5f) * (1f - deflate * 0.65f)
+                        paint.color = if (rsi == 1) Color.argb(alphaInt, 248, 250, 252) else Color.argb(alphaInt, 220, 38, 38)
+                        paint.strokeWidth = if (rsi == 1) 1.15f else 1.45f
+                        path.reset()
+                        path.moveTo(sx0, sy0)
+                        path.quadTo(sx0 + whip * 0.7f, sy0 - len * 0.5f, sx0 - whip, sy0 - len)
+                        c.drawPath(path, paint)
+                    }
+                }
+                c.restore() // end canopy local transform
+
+                // Front taut suspension lines (subtle dark casing + crisp cream nylon cord)
+                paint.style = Paint.Style.STROKE
+                paint.strokeCap = Paint.Cap.ROUND
+                for (pass in 0 until 2) {
+                    if (pass == 0) {
+                        paint.strokeWidth = 1.25f
+                        paint.color = Color.argb((rimAlpha * 72f).toInt().coerceIn(0, 255), 15, 23, 42)
+                    } else {
+                        paint.strokeWidth = 0.72f
+                        paint.color = if (nightF > 0.4f) {
+                            Color.argb((rimAlpha * 235f).toInt().coerceIn(0, 255), 254, 243, 199)
+                        } else {
+                            Color.argb((rimAlpha * 240f).toInt().coerceIn(0, 255), 248, 250, 252)
+                        }
+                    }
+                    path.reset()
+                    for (k in 0 until 7) {
+                        val tx = chuteFrontTabX[k]
+                        val ty = chuteFrontTabY[k]
+                        val startTgt = if (k <= 3) 0 else 1
+                        val endTgt = if (k >= 3) 1 else 0
+                        for (tgt in startTgt..endTgt) {
+                            val hx = if (tgt == 0) handLX else handRX
+                            val hy = if (tgt == 0) handLY else handRY
+                            val bowDir = if (k < 3) -1f else if (k > 3) 1f else if (tgt == 0) -0.4f else 0.4f
+                            val bow = (1f - inflate) * 5.8f * (1f - deflate) * bowDir + deflate * (2.2f * deflateSide + 0.9f * bowDir)
+                            val sagY = deflate * 3.2f
+                            path.moveTo(tx, ty)
+                            path.quadTo((tx + hx) * 0.5f + bow, (ty + hy) * 0.5f + sagY, hx, hy)
+                        }
+                    }
                     c.drawPath(path, paint)
                 }
             }
@@ -18966,8 +19908,10 @@ class SnowWallpaperService : WallpaperService() {
                 }
             }
 
-            // 3. Boots
+            // 3. Boots (gentle brace right before touchdown)
+            val bracing = !onGround && chuteOpen > 0.25f && groundDistLocal < 58f
             val legShift = if (panicking) sin(t * 17f + rider.phase) * 2.6f else 0f
+            val braceLift = if (bracing) -1.4f else 0f
             paint.style = Paint.Style.FILL
             paint.color = eBoots[si]
             if (isBoard && onGround) {
@@ -18980,9 +19924,9 @@ class SnowWallpaperService : WallpaperService() {
                 c.drawRect(2.0f, 0.7f, 5.8f, 1.8f, paint)
             } else {
                 val sOff = if (onGround && isGliding) pushCos * 1.4f else 0f
-                rect.set(-4.6f + legShift * 0.5f - sOff * dSign, 1.0f, -0.4f + legShift * 0.5f - sOff * dSign, 5.8f)
+                rect.set(-4.6f + legShift * 0.5f - sOff * dSign, 1.0f + braceLift, -0.4f + legShift * 0.5f - sOff * dSign, 5.8f + braceLift)
                 c.drawRoundRect(rect, 1.6f, 1.6f, paint)
-                rect.set(0.6f - legShift * 0.5f + sOff * dSign, 1.0f, 4.8f - legShift * 0.5f + sOff * dSign, 5.8f)
+                rect.set(0.6f - legShift * 0.5f + sOff * dSign, 1.0f + braceLift, 4.8f - legShift * 0.5f + sOff * dSign, 5.8f + braceLift)
                 c.drawRoundRect(rect, 1.6f, 1.6f, paint)
             }
 
@@ -18990,6 +19934,19 @@ class SnowWallpaperService : WallpaperService() {
             c.save()
             c.translate(0f, bodyBob)
             c.rotate(bodyLean * 57.29578f)
+
+            // Compact packed parachute rig peeking behind shoulders during freefall
+            if (panicking && chuteOpen <= 0.06f) {
+                val px0 = -dSign * 7.2f - 1.8f
+                rect.set(px0, -10.2f, px0 + 3.6f, -2.0f)
+                paint.style = Paint.Style.FILL
+                paint.color = 0xFF7F1D1D.toInt()
+                c.drawRoundRect(rect, 1.4f, 1.4f, paint)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 0.7f
+                paint.color = 0xFFF59E0B.toInt()
+                c.drawRoundRect(rect, 1.4f, 1.4f, paint)
+            }
 
             // Back arm raised for balance on snowboard
             if (onGround && isBoard && chuteOpen <= 0.06f) {
@@ -19018,6 +19975,20 @@ class SnowWallpaperService : WallpaperService() {
             paint.color = eBuckles[si]
             c.drawRect(-1.5f, -3.7f, 1.5f, -1.1f, paint)
 
+            // Parachute shoulder & chest harness with metallic quick-release buckle
+            if (chuteOpen > 0.06f || panicking) {
+                paint.style = Paint.Style.STROKE
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeWidth = 1.15f
+                paint.color = 0xFF451A03.toInt()
+                c.drawLine(-4.1f, -10.3f, -2.7f, -2.5f, paint)
+                c.drawLine(4.1f, -10.3f, 2.7f, -2.5f, paint)
+                c.drawLine(-3.4f, -6.8f, 3.4f, -6.8f, paint)
+                paint.style = Paint.Style.FILL
+                paint.color = 0xFFCBD5E1.toInt()
+                c.drawRect(-1.1f, -7.8f, 1.1f, -5.8f, paint)
+            }
+
             // 5. Fluttering scarf
             val sWave = sin(t * (if (isGliding) 14f else 12f) + rider.phase) * 3.0f
             paint.style = Paint.Style.STROKE
@@ -19034,15 +20005,40 @@ class SnowWallpaperService : WallpaperService() {
             }
             c.drawPath(path, paint)
 
-            // 6. Arms: umbrella / panic / carving snowboard / gripping ski pole
+            // 6. Both arms gripping parachute risers & steering toggles / panic / snowboard / ski pole
             if (chuteOpen > 0.06f) {
+                val hlxLocal = handLX
+                val hrxLocal = handRX
+                val hlyLocal = handLY - bodyBob
+                val hryLocal = handRY - bodyBob
+                // Dual dark woven risers linking shoulders to control rings
                 paint.style = Paint.Style.STROKE
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeWidth = 1.25f
+                paint.color = 0xFF57280B.toInt()
+                c.drawLine(-4.1f, -9.8f, hlxLocal, hlyLocal, paint)
+                c.drawLine(4.1f, -9.8f, hrxLocal, hryLocal, paint)
+
+                // Both arms raised symmetrically to grip the steering toggles
                 paint.color = eTunics[si]
-                paint.strokeWidth = 2.8f
-                c.drawLine(2.5f, -9.2f, 0f, -13.5f, paint)
+                paint.strokeWidth = 2.55f
+                path.reset()
+                path.moveTo(-4.8f, -8.8f)
+                path.quadTo(-7.2f, -12.6f, hlxLocal, hlyLocal)
+                path.moveTo(4.8f, -8.8f)
+                path.quadTo(7.2f, -12.6f, hrxLocal, hryLocal)
+                c.drawPath(path, paint)
+
+                // Tiny metallic/gold D-rings inside gloved hands
+                paint.color = 0xFFF59E0B.toInt()
+                paint.strokeWidth = 0.9f
+                c.drawCircle(hlxLocal, hlyLocal - 0.6f, 1.35f, paint)
+                c.drawCircle(hrxLocal, hryLocal - 0.6f, 1.35f, paint)
+
                 paint.style = Paint.Style.FILL
                 paint.color = eBelts[si]
-                c.drawCircle(0f, -13.5f, 1.7f, paint)
+                c.drawCircle(hlxLocal, hlyLocal, 1.65f, paint)
+                c.drawCircle(hrxLocal, hryLocal, 1.65f, paint)
             } else if (panicking) {
                 val wAng = sin(t * 19f + rider.phase) * 0.55f
                 c.save()
@@ -20558,13 +21554,19 @@ class SnowWallpaperService : WallpaperService() {
                 }
             }
 
+            // Only keep spectator elves during an active countdown/show, the 2s post-show pause,
+            // or ambient firework modes (NYE=2 / Gala=4) before dismissal — never in Christmas (3) with no fireworks!
             val effMode = getEffectiveEventMode()
-            val keepSpectators = nyePhase != "idle" || nyeLeaveTimer > 0f || (!nyeDismissed && (effMode == 2 || effMode == 3 || effMode == 4))
+            val keepSpectators = nyePhase != "idle" || nyeLeaveTimer > 0f || (!nyeDismissed && (effMode == 2 || effMode == 4))
             if (keepSpectators && nyeSpectators.isEmpty()) spawnNyeSpectators(false)
             val isHurry = nyePhase == "countdown" && nyeTimer > 25f
             for (i in nyeSpectators.indices.reversed()) {
                 val s = nyeSpectators[i]
                 if (!keepSpectators && s.state != "leaving") {
+                    if (s.state == "waiting") {
+                        nyeSpectators.removeAt(i)
+                        continue
+                    }
                     s.state = "leaving"
                     s.walkDir = if (s.xRatio < 0.5f) -1f else 1f
                 }
@@ -20608,8 +21610,10 @@ class SnowWallpaperService : WallpaperService() {
                         if (s.seatBlend > 0f) {
                             s.seatBlend = max(0f, s.seatBlend - dt * 2.8f)
                         } else {
-                            s.walkPhase += dt * 6.8f
-                            s.xRatio += s.walkDir * (s.walkSpeed * 1.1f) * dt
+                            val dir = if (s.walkDir == 0f) (if (s.xRatio < 0.5f) -1f else 1f) else if (s.walkDir > 0f) 1f else -1f
+                            s.walkDir = dir
+                            s.walkPhase += dt * 7.2f
+                            s.xRatio += dir * (max(0.06f, s.walkSpeed) * 1.25f) * dt
                             if (s.xRatio < -0.12f || s.xRatio > 1.12f) nyeSpectators.removeAt(i)
                         }
                     }
@@ -20675,7 +21679,11 @@ class SnowWallpaperService : WallpaperService() {
 
         private fun drawFestiveGarland(c: Canvas) {
             val effMode = getEffectiveEventMode()
-            if (effMode != 2 && effMode != 3 && effMode != 4 && nyePhase == "idle") return
+            val showGarland = nyePhase != "idle" ||
+                nyeLeaveTimer > 0f ||
+                nyeSpectators.isNotEmpty() ||
+                (!nyeDismissed && (eventMode == 2 || eventMode == 3 || eventMode == 4))
+            if (!showGarland) return
             val colors = if (effMode == 3) {
                 intArrayOf(0xFFEF4444.toInt(), 0xFFFBBF24.toInt(), 0xFF22C55E.toInt(), 0xFFFFFBEB.toInt())
             } else {

@@ -530,4 +530,50 @@ export class CozyAudio {
       src.stop(t0 + (heavy ? 0.46 : 0.26));
     });
   }
+
+  public playParachuteTear() {
+    this.withRunningCtx(false, (ctx, dest) => {
+      const t0 = ctx.currentTime + 0.005;
+      const noiseBuf = this.getNoiseBuffer(ctx);
+
+      // 1. Crisp ripstop nylon tear burst (high bandpass rip)
+      const rip = ctx.createBufferSource();
+      rip.buffer = noiseBuf;
+      const ripBp = ctx.createBiquadFilter();
+      ripBp.type = 'bandpass';
+      ripBp.Q.setValueAtTime(2.6, t0);
+      ripBp.frequency.setValueAtTime(2600, t0);
+      ripBp.frequency.exponentialRampToValueAtTime(1100, t0 + 0.14);
+      const ripG = ctx.createGain();
+      ripG.gain.setValueAtTime(0.001, t0);
+      ripG.gain.linearRampToValueAtTime(0.24, t0 + 0.014);
+      ripG.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.16);
+      rip.connect(ripBp);
+      ripBp.connect(ripG);
+      ripG.connect(dest);
+      rip.start(t0);
+      rip.stop(t0 + 0.18);
+
+      // 2. Pressurized escaping air hiss / deflation whoosh
+      const hiss = ctx.createBufferSource();
+      hiss.buffer = noiseBuf;
+      const hissBp = ctx.createBiquadFilter();
+      hissBp.type = 'bandpass';
+      hissBp.Q.setValueAtTime(1.1, t0 + 0.03);
+      hissBp.frequency.setValueAtTime(2200, t0 + 0.03);
+      hissBp.frequency.exponentialRampToValueAtTime(420, t0 + 0.72);
+      const hissG = ctx.createGain();
+      hissG.gain.setValueAtTime(0.001, t0 + 0.02);
+      hissG.gain.linearRampToValueAtTime(0.14, t0 + 0.06);
+      hissG.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.76);
+      hiss.connect(hissBp);
+      hissBp.connect(hissG);
+      hissG.connect(dest);
+      hiss.start(t0 + 0.02);
+      hiss.stop(t0 + 0.78);
+
+      // 3. Soft falling deflation pitch cue
+      this.tone(ctx, dest, t0 + 0.04, 0, 520, 'triangle', 0.055, 0.42, 130);
+    });
+  }
 }

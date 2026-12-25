@@ -30,6 +30,7 @@ import android.media.AudioTrack
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.os.VibrationEffect
@@ -37,6 +38,7 @@ import android.os.Vibrator
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -1153,8 +1155,39 @@ class MainActivity : Activity() {
         return rebuild
     }
 
+    private fun enableHighRefreshRate() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                @Suppress("DEPRECATION")
+                val disp: Display = windowManager?.defaultDisplay ?: return
+                val cur = disp.mode ?: return
+                var bestMode = cur
+                val modes = disp.supportedModes
+                if (modes != null) {
+                    for (m in modes) {
+                        if (m.physicalWidth == cur.physicalWidth &&
+                            m.physicalHeight == cur.physicalHeight &&
+                            m.refreshRate > bestMode.refreshRate &&
+                            m.refreshRate <= 144f
+                        ) {
+                            bestMode = m
+                        }
+                    }
+                }
+                if (bestMode.modeId != cur.modeId) {
+                    val attrs = window.attributes
+                    attrs.preferredDisplayModeId = bestMode.modeId
+                    window.attributes = attrs
+                }
+            }
+        } catch (_: Throwable) {
+            // Keep default refresh mode if unsupported
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableHighRefreshRate()
         bellPreviewPlayer.setVisible(true)
         val sp = getSharedPreferences("cozy", MODE_PRIVATE)
 
@@ -1345,6 +1378,28 @@ class MainActivity : Activity() {
         refreshLbl.setTextColor(cText)
         cWeather.addView(refreshLbl, lp(8, 2))
         choiceGrid(cWeather, "weather_refresh_idx", WeatherPopupHelper.refreshLabels, 0, 3)
+
+        val prefAppTv = TextView(this)
+        prefAppTv.textSize = 12.5f
+        prefAppTv.setTextColor(Color.parseColor("#BFE3D8"))
+        fun updatePrefAppLabel() {
+            val savedLbl = sp.getString("weather_preferred_label", "") ?: ""
+            prefAppTv.text = if (savedLbl.isNotEmpty()) {
+                "Application météo par défaut : $savedLbl"
+            } else {
+                "Application météo par défaut : Demander à chaque fois"
+            }
+        }
+        updatePrefAppLabel()
+        cWeather.addView(prefAppTv, lp(8, 2))
+        button(cWeather, "Réinitialiser le choix d'application météo", Color.parseColor("#37474F")) {
+            sp.edit()
+                .remove("weather_preferred_pkg")
+                .remove("weather_preferred_label")
+                .apply()
+            updatePrefAppLabel()
+            Toast.makeText(this, "Le choix de l'application météo te sera redemandé", Toast.LENGTH_SHORT).show()
+        }
 
         val countryCodes = arrayOf("", "FR", "BE", "CH", "CA", "LU", "MC", "DE", "IT", "ES", "GB", "NL", "PT", "AT", "US", "JP", "NO", "SE", "FI", "IS", "MA", "RE", "GP", "MQ")
         val countryLabels = arrayOf("Tous les pays", "France", "Belgique", "Suisse", "Canada", "Luxembourg", "Monaco", "Allemagne", "Italie", "Espagne", "Royaume-Uni", "Pays-Bas", "Portugal", "Autriche", "États-Unis", "Japon", "Norvège", "Suède", "Finlande", "Islande", "Maroc", "La Réunion", "Guadeloupe", "Martinique")
